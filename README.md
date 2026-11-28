@@ -8,6 +8,7 @@
 [![Android APK](https://img.shields.io/badge/Android%20APK-Download%20v1.2.0-3DDC84?style=for-the-badge&logo=android&logoColor=black)](https://github.com/Ultron20U/PH-Explorer/releases/latest/download/PH-Explorer-Android.apk)
 [![Total Downloads](https://img.shields.io/github/downloads/Ultron20U/PH-Explorer/total?style=for-the-badge&logo=github&label=Total%20Downloads&color=FF9900)](https://github.com/Ultron20U/PH-Explorer/releases/latest)
 [![GitHub Stars](https://img.shields.io/github/stars/Ultron20U/PH-Explorer?style=for-the-badge&logo=github&color=FFB84D)](https://github.com/Ultron20U/PH-Explorer/stargazers)
+[![Anonymous Feedback](https://img.shields.io/badge/Feedback-100%25%20Anonymous%20Form-8B5CF6?style=for-the-badge)](https://forms.gle/uM6TshWm4QYj7kRDA)
 [![Local AI](https://img.shields.io/badge/Subtitles-Whisper.cpp%20Offline%20AI-FF9900?style=for-the-badge)](#2-hybrid-subtitle-engine-official--local-ai)
 [![License: MIT](https://img.shields.io/badge/License-MIT-white?style=for-the-badge)](LICENSE)
 
