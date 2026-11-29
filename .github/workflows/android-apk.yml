@@ -2,6 +2,11 @@ name: Build Desktop ZIP & Android APK
 
 on:
   workflow_dispatch:
+    inputs:
+      force_reupload:
+        description: 'Overwrite existing release assets if tag already exists'
+        required: false
+        default: 'false'
   push:
     branches: [ main ]
     paths:
@@ -22,6 +27,13 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Read release version from Android build.gradle.kts
+        id: ver
+        run: |
+          V=$(grep -oP 'versionName\s*=\s*"\K[^"]+' android/app/build.gradle.kts)
+          echo "tag=v${V}" >> "$GITHUB_OUTPUT"
+          echo "version=${V}" >> "$GITHUB_OUTPUT"
 
       - name: Package Desktop Edition ZIP (Windows / macOS / Linux)
         run: |
@@ -86,32 +98,39 @@ jobs:
             PH-Explorer-Desktop.zip
             PH-Explorer-Android.apk
 
-      - name: Publish v1.2.0 Release (Desktop ZIP + Android APK)
+      - name: Publish Release (Preserving Download Counters)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          VER: ${{ steps.ver.outputs.version }}
+          FORCE: ${{ github.event.inputs.force_reupload || 'false' }}
         run: |
-          cat << 'EOF' > /tmp/release_notes.md
-          ### PH-Explorer v1.2.0 — Alternative Pornhub Frontend & Downloader (PC + Android)
-
-          #### 💻 Download Desktop Edition (Windows / macOS / Linux)
-          - Download **`PH-Explorer-Desktop.zip`** below, extract it, and double-click **`start_server.bat`** (Windows) or run **`./start.sh`** (macOS / Linux).
-          - Includes optional 1-click **`setup_ai.bat` / `setup_ai.py`** for offline local CPU Whisper AI subtitles!
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            if [ "$FORCE" = "true" ]; then
+              gh release upload "$TAG" PH-Explorer-Desktop.zip PH-Explorer-Android.apk --clobber
+            else
+              echo "Release $TAG already exists — skipping asset overwrite to preserve GitHub download counters (bump versionName in build.gradle.kts for a new release)."
+            fi
+          else
+            cat << EOF > /tmp/release_notes.md
+          ### PH-Explorer ${TAG} — Mobile UX Overhaul, Granular Speed & Player Upgrade (PC + Android)
 
           #### 📱 Download Native Android Edition
-          - Tap **`PH-Explorer-Android.apk`** below on your Android phone or tablet (Android 8.0+) to install directly — no Play Store needed!
+          - Tap **\`PH-Explorer-Android.apk\`** below on your Android phone or tablet (Android 8.0+) to install directly!
 
-          #### ✨ What's New in v1.2.0
-          - **Fixed Multi-Reply Comment Threads**: All 2nd, 3rd, and deeper replies now stay cleanly nested inside their parent comment thread.
-          - **Profile Pictures (PFPs) & Verified Checkmarks**: Displays real profile avatars and verified badges (`Verified Model`, `Content Partner`, `Verified Pornstar`) across commenters, video uploaders, video cards, and performer profile banners.
-          - **Tracked Desktop Package (`PH-Explorer-Desktop.zip`)**: Dedicated 1-click PC download package alongside `PH-Explorer-Android.apk`.
+          #### 💻 Download Desktop Edition (Windows / macOS / Linux)
+          - Download **\`PH-Explorer-Desktop.zip\`** below, extract it, and run \`start_server.bat\` (Windows) or \`./start.sh\` (macOS / Linux).
+
+          #### ✨ What's New in ${TAG}
+          - **Scrollable Mobile Top Navigation Bar**: Smooth left-to-right touch scrolling so sort dropdowns, Downloads, Feedback, Boss-Key, and Refresh are never clipped on portrait screens.
+          - **Scrollable Player Bar + Pinned Fullscreen & PiP**: Fullscreen stays pinned and reachable in portrait mode while the full control bar (\`Loop\`, \`A-B Repeat\`, \`PiP\`, \`Screenshot\`, \`CC\`, \`Quality\`) scrolls smoothly.
+          - **Unclipped Mobile Settings Sheet + Granular Playback Speed (\`0.25x\`–\`3.00x\`)**: Fine-tune playback speed in \`0.05x\` steps with a live slider and \`+/-\` steppers, plus quick Loop, A-B Repeat, PiP, and Fullscreen controls.
+          - **Clear Boss-Key ("Chores" Stealth Mode) Onboarding**: First-time explainer card + subtle return hint so users never get stuck on the Household Chores screen.
           EOF
-          sed -i 's/^          //' /tmp/release_notes.md
+            sed -i 's/^          //' /tmp/release_notes.md
 
-          if gh release view v1.2.0 >/dev/null 2>&1; then
-            gh release upload v1.2.0 PH-Explorer-Desktop.zip PH-Explorer-Android.apk --clobber
-          else
-            gh release create v1.2.0 PH-Explorer-Desktop.zip PH-Explorer-Android.apk \
+            gh release create "$TAG" PH-Explorer-Desktop.zip PH-Explorer-Android.apk \
               --target "${{ github.sha }}" \
-              --title "v1.2.0 — Alternative Pornhub Frontend (Desktop ZIP + Android APK)" \
+              --title "${TAG} — Mobile UX Overhaul, Granular Speed & Player Controls" \
               --notes-file /tmp/release_notes.md
           fi

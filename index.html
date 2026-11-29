@@ -1507,13 +1507,31 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
+      gap: 6px;
+      overflow-x: auto;
+      overflow-y: hidden;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: none;
+      touch-action: pan-x;
+    }
+
+    .controls-bar::-webkit-scrollbar {
+      display: none;
     }
 
     .ctrl-group {
       display: flex;
       align-items: center;
       gap: 4px;
+      flex-shrink: 0;
+    }
+
+    #fullscreenBtn {
+      position: sticky;
+      right: 0;
+      z-index: 3;
+      background: rgba(16, 16, 16, 0.82);
+      backdrop-filter: blur(4px);
     }
 
     .pbtn {
@@ -1585,17 +1603,53 @@
       position: absolute;
       right: 14px;
       bottom: 54px;
-      width: 235px;
-      background: rgba(20, 20, 20, 0.96);
-      backdrop-filter: blur(10px);
+      width: 272px;
+      max-height: calc(100% - 64px);
+      overflow-y: auto;
+      background: rgba(20, 20, 20, 0.97);
+      backdrop-filter: blur(12px);
       border: 1px solid #333333;
-      border-radius: 6px;
-      padding: 10px;
+      border-radius: 8px;
+      padding: 11px 12px;
       display: none;
       flex-direction: column;
       gap: 10px;
       z-index: 30;
-      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.7);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.75);
+    }
+
+    .settings-menu-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 6px;
+      border-bottom: 1px solid #2b2b33;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #f3f3f7;
+    }
+
+    .speed-fine-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 6px;
+    }
+
+    .speed-fine-slider {
+      flex: 1;
+      accent-color: var(--accent);
+      height: 4px;
+      cursor: pointer;
+    }
+
+    .speed-readout-pill {
+      font-size: 11.5px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--accent);
+      min-width: 40px;
+      text-align: right;
     }
 
     .settings-menu.open {
@@ -2307,7 +2361,26 @@
         width: 100%;
       }
       .topbar-right {
+        order: 2;
+        width: 100%;
+        max-width: 100%;
+        overflow-x: auto;
+        overflow-y: hidden;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
         gap: 6px;
+        flex-shrink: 1;
+        padding-bottom: 2px;
+      }
+      .topbar-right::-webkit-scrollbar {
+        display: none;
+      }
+      .topbar-right > * {
+        flex-shrink: 0;
+      }
+      .ui-select {
+        padding: 0 8px;
+        font-size: 12px;
       }
       #downloadsNavBtn span:not(.dl-nav-badge),
       #feedbackNavBtn span {
@@ -2319,21 +2392,37 @@
       .video-grid {
         grid-template-columns: 1fr;
       }
+      .watch-nav-row,
       .watch-top-nav,
       .watch-primary-bar,
       .watch-actions {
         flex-wrap: wrap;
         gap: 8px;
       }
+      #backToBrowseLabel {
+        max-width: 210px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
       .scrub-container {
         height: 22px;
+      }
+      /* Prevent portrait 16:9 player from clipping the settings popup */
+      .player-stage:not(.pseudo-fullscreen):not(:fullscreen) .settings-menu {
+        position: fixed;
+        left: 12px;
+        right: 12px;
+        bottom: 16px;
+        width: auto;
+        max-height: 78dvh;
+        z-index: 9600;
+        border-color: #3e3e4a;
+        box-shadow: 0 20px 55px rgba(0, 0, 0, 0.88);
       }
     }
 
     @media (max-width: 580px) {
-      #abLoopBtn,
-      #loopToggleBtn,
-      #screenshotBtn,
       #theaterBtn,
       #helpBtn {
         display: none;
@@ -2343,7 +2432,7 @@
         font-size: 11px;
       }
       .pbtn {
-        min-width: 28px;
+        min-width: 30px;
         padding: 0 5px;
       }
     }
@@ -2449,6 +2538,33 @@
         <button type="submit">Add Task</button>
       </form>
       <ul class="chores-list" id="choresList"></ul>
+      <div id="choresSubtleHint" style="display:none; margin-top:12px; text-align:center; font-size:11.5px; color:#94a3b8;">
+        Tip: Double-tap the "Household Chores" title above to switch workspace.
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== FIRST-TIME BOSS-KEY INTRO MODAL ==================== -->
+  <div class="feedback-modal-backdrop" id="stealthIntroModal">
+    <div class="feedback-modal-card" role="dialog" aria-modal="true" aria-labelledby="stealthIntroHeading">
+      <div class="feedback-modal-head">
+        <div class="feedback-modal-title" id="stealthIntroHeading">
+          <span>Quick-Hide "Boss Key"</span>
+          <span class="feedback-pill">Stealth Mode</span>
+        </div>
+        <button type="button" class="pbtn" id="closeStealthIntroBtn" title="Close">&times;</button>
+      </div>
+      <p class="feedback-modal-body">
+        Need privacy fast? Tapping this button instantly pauses playback and disguises your screen as a harmless <strong>Household Chores</strong> checklist.
+      </p>
+      <div style="background:#212129; border:1px solid #343442; border-radius:7px; padding:10px 12px; font-size:12.5px; line-height:1.45; color:#e4e4ec;">
+        <strong style="color:var(--accent);">How to return to PH-Explorer:</strong><br />
+        Simply <strong>double-tap the "Household Chores" title</strong> at the top of the checklist (or press <kbd style="background:#141418; padding:1px 5px; border-radius:3px; border:1px solid #3a3a46;">Esc</kbd> twice on PC).
+      </div>
+      <div class="feedback-modal-actions">
+        <button type="button" class="ui-btn" id="cancelStealthIntroBtn">Cancel</button>
+        <button type="button" class="ui-btn ui-btn-primary" id="confirmStealthIntroBtn">Got It — Hide Now</button>
+      </div>
     </div>
   </div>
 
@@ -2717,6 +2833,10 @@
 
               <!-- Settings Menu -->
               <div class="settings-menu" id="settingsMenu">
+                <div class="settings-menu-head">
+                  <span>Player Settings</span>
+                  <button type="button" class="pbtn" id="closeSettingsMenuBtn" title="Close">&times;</button>
+                </div>
                 <div>
                   <div class="settings-section-label">Quality</div>
                   <div class="settings-options" id="qualityOptions"></div>
@@ -2724,6 +2844,21 @@
                 <div>
                   <div class="settings-section-label">Playback Speed</div>
                   <div class="settings-options" id="speedOptions"></div>
+                  <div class="speed-fine-row">
+                    <button type="button" class="s-opt" id="speedMinusBtn" title="-0.05x">&minus;</button>
+                    <input type="range" class="speed-fine-slider" id="speedFineSlider" min="0.25" max="3" step="0.05" value="1" />
+                    <button type="button" class="s-opt" id="speedPlusBtn" title="+0.05x">+</button>
+                    <span class="speed-readout-pill" id="speedReadoutPill">1.00x</span>
+                  </div>
+                </div>
+                <div>
+                  <div class="settings-section-label">Player Tools</div>
+                  <div class="settings-options">
+                    <button type="button" class="s-opt" id="menuLoopBtn">Loop: Off</button>
+                    <button type="button" class="s-opt" id="menuAbBtn">A-B Repeat</button>
+                    <button type="button" class="s-opt" id="menuPipBtn">PiP Mode</button>
+                    <button type="button" class="s-opt" id="menuFsBtn">Fullscreen</button>
+                  </div>
                 </div>
                 <div>
                   <div class="settings-section-label">Subtitles</div>
@@ -3648,7 +3783,43 @@
       }
     }
 
-    document.getElementById("stealthQuickBtn").addEventListener("click", toggleStealthMode);
+    const elStealthIntroModal = document.getElementById("stealthIntroModal");
+    const elChoresSubtleHint = document.getElementById("choresSubtleHint");
+    let choresHintTimer = null;
+
+    function flashChoresReturnHint() {
+      if (!elChoresSubtleHint) return;
+      elChoresSubtleHint.style.display = "block";
+      clearTimeout(choresHintTimer);
+      choresHintTimer = setTimeout(() => {
+        elChoresSubtleHint.style.display = "none";
+      }, 3000);
+    }
+
+    document.getElementById("choresProgressText").addEventListener("click", flashChoresReturnHint);
+
+    document.getElementById("stealthQuickBtn").addEventListener("click", () => {
+      if (!state.stealthMode && localStorage.getItem("phx_stealth_intro_seen") !== "1") {
+        if (!elVideo.paused && state.activeView === "watch") elVideo.pause();
+        elStealthIntroModal.classList.add("open");
+        return;
+      }
+      toggleStealthMode();
+    });
+
+    function closeStealthIntro() {
+      elStealthIntroModal.classList.remove("open");
+    }
+    document.getElementById("closeStealthIntroBtn").addEventListener("click", closeStealthIntro);
+    document.getElementById("cancelStealthIntroBtn").addEventListener("click", closeStealthIntro);
+    document.getElementById("confirmStealthIntroBtn").addEventListener("click", () => {
+      localStorage.setItem("phx_stealth_intro_seen", "1");
+      closeStealthIntro();
+      if (!state.stealthMode) toggleStealthMode();
+    });
+    elStealthIntroModal.addEventListener("click", (e) => {
+      if (e.target === elStealthIntroModal) closeStealthIntro();
+    });
 
     // Polite Anonymous Feedback Modal
     const elFeedbackModal = document.getElementById("feedbackModal");
@@ -5013,24 +5184,54 @@
       elToggleEmbedBtn.textContent = "Use Custom Player";
     }
 
+    function setPlaybackSpeed(rawSp, showToast = true) {
+      const clamped = Math.round(Math.min(3, Math.max(0.25, Number(rawSp) || 1)) * 20) / 20;
+      state.playbackRate = clamped;
+      if (!isHolding2x) elVideo.playbackRate = clamped;
+      if (showToast) showPlayerToast(`Speed: ${clamped}x`);
+      renderSpeedButtons();
+    }
+
+    function syncMenuToolsState() {
+      const mLoop = document.getElementById("menuLoopBtn");
+      const mAb = document.getElementById("menuAbBtn");
+      if (mLoop) {
+        mLoop.textContent = elVideo.loop ? "Loop: On" : "Loop: Off";
+        mLoop.classList.toggle("selected", !!elVideo.loop);
+      }
+      if (mAb) {
+        const hasAb = state.abStart !== null;
+        mAb.textContent =
+          state.abStart !== null && state.abEnd !== null
+            ? "A-B: Active"
+            : state.abStart !== null
+            ? "Set B Point"
+            : "A-B Repeat";
+        mAb.classList.toggle("selected", hasAb);
+      }
+    }
+
     function renderSpeedButtons() {
-      const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2];
+      const speeds = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
       elSpeedOptions.innerHTML = speeds
         .map(
           (sp) =>
-            `<button type="button" class="s-opt ${sp === state.playbackRate ? "selected" : ""}" data-sp="${sp}">${sp}x</button>`
+            `<button type="button" class="s-opt ${Math.abs(sp - state.playbackRate) < 0.01 ? "selected" : ""}" data-sp="${sp}">${sp}x</button>`
         )
         .join("");
 
       elSpeedOptions.querySelectorAll("[data-sp]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const sp = Number(btn.getAttribute("data-sp"));
-          state.playbackRate = sp;
-          if (!isHolding2x) elVideo.playbackRate = sp;
-          showPlayerToast(`Speed: ${sp}x`);
-          renderSpeedButtons();
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          setPlaybackSpeed(Number(btn.getAttribute("data-sp")));
         });
       });
+
+      const sl = document.getElementById("speedFineSlider");
+      const pill = document.getElementById("speedReadoutPill");
+      if (sl) sl.value = String(state.playbackRate);
+      if (pill) pill.textContent = `${Number(state.playbackRate).toFixed(2).replace(/\.00$/, ".0")}x`;
+      syncMenuToolsState();
     }
 
     function renderSettingsMenu() {
@@ -5642,9 +5843,53 @@
 
     elSettingsBtn.addEventListener("click", (e) => {
       e.stopPropagation();
+      syncMenuToolsState();
       const open = elSettingsMenu.classList.toggle("open");
       elPlayerStage.classList.toggle("menu-open", open);
     });
+
+    document.getElementById("closeSettingsMenuBtn").addEventListener("click", (e) => {
+      e.stopPropagation();
+      elSettingsMenu.classList.remove("open");
+      elPlayerStage.classList.remove("menu-open");
+    });
+
+    elSettingsMenu.addEventListener("click", (e) => e.stopPropagation());
+
+    document.getElementById("speedMinusBtn").addEventListener("click", () => {
+      setPlaybackSpeed((state.playbackRate || 1) - 0.05);
+    });
+    document.getElementById("speedPlusBtn").addEventListener("click", () => {
+      setPlaybackSpeed((state.playbackRate || 1) + 0.05);
+    });
+    document.getElementById("speedFineSlider").addEventListener("input", (e) => {
+      setPlaybackSpeed(Number(e.target.value), false);
+    });
+    document.getElementById("speedFineSlider").addEventListener("change", (e) => {
+      showPlayerToast(`Speed: ${state.playbackRate}x`);
+    });
+    document.getElementById("menuLoopBtn").addEventListener("click", () => {
+      elLoopToggleBtn.click();
+      syncMenuToolsState();
+    });
+    document.getElementById("menuAbBtn").addEventListener("click", () => {
+      elAbLoopBtn.click();
+      syncMenuToolsState();
+    });
+    document.getElementById("menuPipBtn").addEventListener("click", () => {
+      elSettingsMenu.classList.remove("open");
+      elPlayerStage.classList.remove("menu-open");
+      elPipBtn.click();
+    });
+    document.getElementById("menuFsBtn").addEventListener("click", () => {
+      elSettingsMenu.classList.remove("open");
+      elPlayerStage.classList.remove("menu-open");
+      toggleFullscreen();
+    });
+
+    // Keep mobile player chrome visible while scrolling or tapping inside player controls bar
+    elPlayerChrome.addEventListener("touchstart", showTouchControlsTemporarily, { passive: true });
+    elPlayerChrome.addEventListener("touchmove", showTouchControlsTemporarily, { passive: true });
 
     // Mobile touch gestures: Touch-and-hold 2x speed, single-tap controls toggle, double-tap +/-10s seek
     let touchHoldTimer = null;
@@ -5855,7 +6100,14 @@
 
     // Android hardware Back-button navigation handler
     window.__handleAndroidBack = function () {
-      if (state.stealthMode) return "exit";
+      if (state.stealthMode) {
+        flashChoresReturnHint();
+        return "handled";
+      }
+      if (elStealthIntroModal.classList.contains("open")) {
+        closeStealthIntro();
+        return "handled";
+      }
       if (elFeedbackModal.classList.contains("open")) {
         closeFeedbackModal();
         return "handled";
