@@ -1,0 +1,318 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 700" width="1200" height="700" role="img" aria-label="PH-Explorer Custom Theater Player SFW Preview">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b0d10" />
+      <stop offset="100%" stop-color="#101318" />
+    </linearGradient>
+    <linearGradient id="stageBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1c2230" />
+      <stop offset="50%" stop-color="#2a1d19" />
+      <stop offset="100%" stop-color="#141821" />
+    </linearGradient>
+    <linearGradient id="heatFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ff9900" stop-opacity="0.55" />
+      <stop offset="100%" stop-color="#ff9900" stop-opacity="0.05" />
+    </linearGradient>
+    <linearGradient id="thumb1" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#293245" />
+      <stop offset="100%" stop-color="#4b2f1f" />
+    </linearGradient>
+    <linearGradient id="thumb2" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#24353d" />
+      <stop offset="100%" stop-color="#3d2b3b" />
+    </linearGradient>
+    <linearGradient id="thumb3" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#352c22" />
+      <stop offset="100%" stop-color="#1f2c3d" />
+    </linearGradient>
+    <linearGradient id="thumb4" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#282a3e" />
+      <stop offset="100%" stop-color="#3f2c21" />
+    </linearGradient>
+    <filter id="bokehBlur" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="24" />
+    </filter>
+    <filter id="thumbBlur" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="10" />
+    </filter>
+    <filter id="cardShadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000000" flood-opacity="0.65" />
+    </filter>
+    <clipPath id="stageClip">
+      <rect x="28" y="82" width="800" height="450" rx="12" />
+    </clipPath>
+    <clipPath id="tClip1"><rect x="862" y="122" width="128" height="72" rx="8" /></clipPath>
+    <clipPath id="tClip2"><rect x="862" y="214" width="128" height="72" rx="8" /></clipPath>
+    <clipPath id="tClip3"><rect x="862" y="306" width="128" height="72" rx="8" /></clipPath>
+    <clipPath id="tClip4"><rect x="862" y="398" width="128" height="72" rx="8" /></clipPath>
+  </defs>
+
+  <style>
+    .font { font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+  </style>
+
+  <!-- App Background -->
+  <rect width="1200" height="700" fill="url(#bgGrad)" />
+
+  <!-- Top Navigation Bar -->
+  <rect x="0" y="0" width="1200" height="62" fill="#13161b" />
+  <line x1="0" y1="62" x2="1200" y2="62" stroke="#232832" stroke-width="1" />
+
+  <!-- Brand Logo -->
+  <rect x="28" y="15" width="38" height="32" rx="6" fill="#ff9900" />
+  <text x="47" y="37" text-anchor="middle" class="font" font-size="16" font-weight="800" fill="#0b0d10">PH</text>
+  <text x="76" y="38" class="font" font-size="18" font-weight="700" fill="#f3f4f6">Explorer</text>
+
+  <!-- Search Input Pill -->
+  <rect x="180" y="13" width="440" height="36" rx="18" fill="#0b0d10" stroke="#282f3c" stroke-width="1.2" />
+  <circle cx="204" cy="31" r="6" fill="none" stroke="#9ca3af" stroke-width="1.6" />
+  <line x1="208.5" y1="35.5" x2="213" y2="40" stroke="#9ca3af" stroke-width="1.6" stroke-linecap="round" />
+  <text x="222" y="36" class="font" font-size="13" fill="#9ca3af">Search videos, performers, or paste URL...</text>
+
+  <!-- Top Bar Right Controls -->
+  <rect x="646" y="15" width="112" height="32" rx="16" fill="#1b2029" stroke="#2d3544" stroke-width="1" />
+  <circle cx="664" cy="31" r="5" fill="none" stroke="#ffb84d" stroke-width="1.4" />
+  <ellipse cx="664" cy="31" rx="2.4" ry="5" fill="none" stroke="#ffb84d" stroke-width="1.1" />
+  <line x1="659" y1="31" x2="669" y2="31" stroke="#ffb84d" stroke-width="1.1" />
+  <text x="676" y="35.5" class="font" font-size="12" font-weight="600" fill="#e5e7eb">Worldwide</text>
+
+  <rect x="770" y="15" width="144" height="32" rx="16" fill="#1b2029" stroke="#2d3544" stroke-width="1" />
+  <text x="842" y="35.5" text-anchor="middle" class="font" font-size="12" font-weight="600" fill="#e5e7eb">Offline Library (12)</text>
+
+  <!-- Stealth Checklist Icon Button -->
+  <rect x="926" y="15" width="96" height="32" rx="16" fill="#1b2029" stroke="#2d3544" stroke-width="1" />
+  <rect x="940" y="24" width="13" height="14" rx="2.5" fill="none" stroke="#3ddc84" stroke-width="1.5" />
+  <polyline points="943,31 945.5,33.5 950,28.5" fill="none" stroke="#3ddc84" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="984" y="35.5" text-anchor="middle" class="font" font-size="12" font-weight="600" fill="#e5e7eb">Stealth</text>
+
+  <!-- Feedback Button -->
+  <rect x="1034" y="15" width="138" height="32" rx="16" fill="#231c35" stroke="#6d4aff" stroke-width="1" />
+  <text x="1103" y="35.5" text-anchor="middle" class="font" font-size="12" font-weight="600" fill="#ddd6fe">Feedback (Anon)</text>
+
+  <!-- Main Player Stage (16:9) -->
+  <rect x="28" y="82" width="800" height="450" rx="12" fill="url(#stageBg)" stroke="#232832" stroke-width="1.2" />
+
+  <!-- Blurred Abstract SFW Bokeh Background -->
+  <g clip-path="url(#stageClip)" filter="url(#bokehBlur)">
+    <circle cx="210" cy="210" r="145" fill="#ff9900" opacity="0.22" />
+    <circle cx="560" cy="180" r="170" fill="#3b82f6" opacity="0.18" />
+    <circle cx="410" cy="360" r="160" fill="#8b5cf6" opacity="0.20" />
+    <circle cx="720" cy="370" r="130" fill="#ffb84d" opacity="0.16" />
+    <rect x="120" y="150" width="540" height="220" rx="40" fill="#1f2937" opacity="0.35" />
+  </g>
+
+  <!-- Subtle Dark Gradient Overlay at Bottom of Player -->
+  <rect x="28" y="350" width="800" height="182" rx="12" fill="#0b0d10" opacity="0.58" />
+
+  <!-- Centered SFW Blurred Preview Pill -->
+  <rect x="256" y="218" width="344" height="40" rx="20" fill="#0b0d10" fill-opacity="0.72" stroke="#374151" stroke-width="1" />
+  <circle cx="280" cy="238" r="5" fill="#3ddc84" />
+  <text x="438" y="243" text-anchor="middle" class="font" font-size="13.5" font-weight="600" fill="#f3f4f6">SFW Blurred Preview • 1080p HLS Ad-Free</text>
+
+  <!-- Top-Right Hold Space Speed Indicator -->
+  <rect x="674" y="100" width="136" height="30" rx="15" fill="#0b0d10" fill-opacity="0.82" stroke="#ff9900" stroke-width="1.2" />
+  <text x="742" y="119.5" text-anchor="middle" class="font" font-size="12" font-weight="700" fill="#ffb84d">2.0× Hold Space</text>
+
+  <!-- Local Whisper AI Subtitle Overlay Bar -->
+  <rect x="158" y="394" width="540" height="42" rx="8" fill="#0b0d10" fill-opacity="0.86" stroke="#2d3544" stroke-width="1" />
+  <text x="380" y="420" text-anchor="middle" class="font" font-size="14" font-weight="600" fill="#ffffff">"Offline Whisper AI subtitles running locally on CPU"</text>
+  <rect x="594" y="403" width="94" height="24" rx="5" fill="#ff9900" fill-opacity="0.16" stroke="#ff9900" stroke-opacity="0.6" stroke-width="1" />
+  <text x="641" y="419" text-anchor="middle" class="font" font-size="10.5" font-weight="700" fill="#ffb84d">EN Accurate • CC</text>
+
+  <!-- Most-Replayed Orange Heatmap Curve above Timeline -->
+  <path d="M 48 474 L 48 470 Q 90 468, 125 458 T 195 466 T 275 446 T 345 463 T 430 436 T 515 462 T 605 445 T 690 467 T 770 462 L 808 470 L 808 474 Z" fill="url(#heatFill)" />
+  <path d="M 48 470 Q 90 468, 125 458 T 195 466 T 275 446 T 345 463 T 430 436 T 515 462 T 605 445 T 690 467 T 770 462 L 808 470" fill="none" stroke="#ff9900" stroke-width="1.8" stroke-opacity="0.85" />
+
+  <!-- Timeline Progress Bar & Playhead -->
+  <rect x="48" y="476" width="760" height="5" rx="2.5" fill="#374151" />
+  <rect x="48" y="476" width="262" height="5" rx="2.5" fill="#ff9900" />
+  <circle cx="310" cy="478.5" r="8" fill="#ff9900" fill-opacity="0.28" />
+  <circle cx="310" cy="478.5" r="5" fill="#ffb84d" stroke="#ffffff" stroke-width="1.5" />
+
+  <!-- Custom Player Bottom Control Bar -->
+  <!-- Play / Pause (showing Pause bars) -->
+  <rect x="52" y="497" width="4" height="16" rx="1.5" fill="#f9fafb" />
+  <rect x="60" y="497" width="4" height="16" rx="1.5" fill="#f9fafb" />
+  <!-- -10s / +10s -->
+  <text x="88" y="510" class="font" font-size="12" font-weight="700" fill="#d1d5db">-10s</text>
+  <text x="128" y="510" class="font" font-size="12" font-weight="700" fill="#d1d5db">+10s</text>
+  <!-- Volume Icon + Slider -->
+  <polygon points="174,502 180,502 186,496 186,514 180,508 174,508" fill="#d1d5db" />
+  <path d="M 190 500 Q 194 505 190 510" fill="none" stroke="#d1d5db" stroke-width="1.6" stroke-linecap="round" />
+  <rect x="200" y="503" width="54" height="4" rx="2" fill="#374151" />
+  <rect x="200" y="503" width="38" height="4" rx="2" fill="#e5e7eb" />
+  <circle cx="238" cy="505" r="4.5" fill="#ffffff" />
+
+  <!-- Timestamp -->
+  <text x="272" y="509.5" class="font" font-size="12.5" font-weight="600" fill="#e5e7eb">04:18 <tspan fill="#9ca3af">/ 12:45</tspan></text>
+
+  <!-- Right Control Buttons -->
+  <!-- CC Active Orange Pill -->
+  <rect x="556" y="494" width="36" height="23" rx="6" fill="#ff9900" />
+  <text x="574" y="510" text-anchor="middle" class="font" font-size="11.5" font-weight="800" fill="#0b0d10">CC</text>
+
+  <!-- 1080p Settings Badge (highlighted as open) -->
+  <rect x="602" y="494" width="56" height="23" rx="6" fill="#252c37" stroke="#ff9900" stroke-width="1.3" />
+  <text x="630" y="510" text-anchor="middle" class="font" font-size="11.5" font-weight="700" fill="#ffb84d">1080p</text>
+
+  <!-- PiP -->
+  <rect x="668" y="494" width="36" height="23" rx="6" fill="#1b2029" stroke="#323b4a" stroke-width="1" />
+  <text x="686" y="510" text-anchor="middle" class="font" font-size="11" font-weight="600" fill="#e5e7eb">PiP</text>
+
+  <!-- Theater -->
+  <rect x="714" y="494" width="56" height="23" rx="6" fill="#1b2029" stroke="#323b4a" stroke-width="1" />
+  <text x="742" y="510" text-anchor="middle" class="font" font-size="11" font-weight="600" fill="#e5e7eb">Theater</text>
+
+  <!-- Fullscreen Icon -->
+  <rect x="780" y="494" width="28" height="23" rx="6" fill="#1b2029" stroke="#323b4a" stroke-width="1" />
+  <polyline points="788,502 788,499 791,499" fill="none" stroke="#e5e7eb" stroke-width="1.5" />
+  <polyline points="797,499 800,499 800,502" fill="none" stroke="#e5e7eb" stroke-width="1.5" />
+  <polyline points="788,509 788,512 791,512" fill="none" stroke="#e5e7eb" stroke-width="1.5" />
+  <polyline points="797,512 800,512 800,509" fill="none" stroke="#e5e7eb" stroke-width="1.5" />
+
+  <!-- Open Player Settings Popup Card -->
+  <g filter="url(#cardShadow)">
+    <rect x="520" y="182" width="288" height="288" rx="12" fill="#13161b" fill-opacity="0.96" stroke="#2d3544" stroke-width="1.2" />
+    <text x="536" y="206" class="font" font-size="13" font-weight="700" fill="#f3f4f6">Player Settings</text>
+    <text x="792" y="206" text-anchor="end" class="font" font-size="11" font-weight="600" fill="#9ca3af">HLS Stream</text>
+    <line x1="536" y1="216" x2="792" y2="216" stroke="#232832" stroke-width="1" />
+
+    <!-- Quality Pills -->
+    <text x="536" y="236" class="font" font-size="11" font-weight="600" fill="#9ca3af">QUALITY</text>
+    <rect x="536" y="244" width="76" height="26" rx="6" fill="#ff9900" />
+    <text x="574" y="261" text-anchor="middle" class="font" font-size="11.5" font-weight="800" fill="#0b0d10">1080p</text>
+    <rect x="620" y="244" width="76" height="26" rx="6" fill="#1c212b" stroke="#2d3544" stroke-width="1" />
+    <text x="658" y="261" text-anchor="middle" class="font" font-size="11.5" font-weight="600" fill="#d1d5db">720p</text>
+    <rect x="704" y="244" width="76" height="26" rx="6" fill="#1c212b" stroke="#2d3544" stroke-width="1" />
+    <text x="742" y="261" text-anchor="middle" class="font" font-size="11.5" font-weight="600" fill="#d1d5db">480p</text>
+
+    <!-- Granular 0.05x Speed Slider -->
+    <text x="536" y="292" class="font" font-size="11" font-weight="600" fill="#9ca3af">SPEED (0.05× STEP)</text>
+    <text x="792" y="292" text-anchor="end" class="font" font-size="12" font-weight="700" fill="#ffb84d">1.25×</text>
+    <rect x="536" y="305" width="256" height="6" rx="3" fill="#252c37" />
+    <rect x="536" y="305" width="102" height="6" rx="3" fill="#ff9900" />
+    <circle cx="638" cy="308" r="7" fill="#ffb84d" stroke="#0b0d10" stroke-width="2" />
+    <text x="536" y="325" class="font" font-size="10" fill="#6b7280">0.25×</text>
+    <text x="664" y="325" text-anchor="middle" class="font" font-size="10" fill="#6b7280">1.50×</text>
+    <text x="792" y="325" text-anchor="end" class="font" font-size="10" fill="#6b7280">3.00×</text>
+
+    <!-- Playback Tools Row -->
+    <text x="536" y="348" class="font" font-size="11" font-weight="600" fill="#9ca3af">TOOLS</text>
+    <rect x="536" y="356" width="58" height="26" rx="6" fill="#1c212b" stroke="#2d3544" stroke-width="1" />
+    <text x="565" y="373" text-anchor="middle" class="font" font-size="11" font-weight="600" fill="#e5e7eb">Loop</text>
+    <rect x="602" y="356" width="58" height="26" rx="6" fill="#1c212b" stroke="#2d3544" stroke-width="1" />
+    <text x="631" y="373" text-anchor="middle" class="font" font-size="11" font-weight="600" fill="#e5e7eb">A–B</text>
+    <rect x="668" y="356" width="58" height="26" rx="6" fill="#1c212b" stroke="#2d3544" stroke-width="1" />
+    <text x="697" y="373" text-anchor="middle" class="font" font-size="11" font-weight="600" fill="#e5e7eb">PiP</text>
+    <rect x="734" y="356" width="58" height="26" rx="6" fill="#1c212b" stroke="#2d3544" stroke-width="1" />
+    <text x="763" y="373" text-anchor="middle" class="font" font-size="11" font-weight="600" fill="#e5e7eb">Shot</text>
+
+    <!-- Hybrid Subtitles Selector -->
+    <text x="536" y="405" class="font" font-size="11" font-weight="600" fill="#9ca3af">SUBTITLES (LOCAL AI)</text>
+    <rect x="536" y="414" width="38" height="26" rx="6" fill="#1c212b" stroke="#2d3544" stroke-width="1" />
+    <text x="555" y="431" text-anchor="middle" class="font" font-size="10.5" font-weight="600" fill="#9ca3af">Off</text>
+    <rect x="580" y="414" width="34" height="26" rx="6" fill="#1c212b" stroke="#2d3544" stroke-width="1" />
+    <text x="597" y="431" text-anchor="middle" class="font" font-size="10.5" font-weight="600" fill="#d1d5db">PH</text>
+    <rect x="620" y="414" width="54" height="26" rx="6" fill="#1c212b" stroke="#2d3544" stroke-width="1" />
+    <text x="647" y="431" text-anchor="middle" class="font" font-size="10.5" font-weight="600" fill="#d1d5db">EN Fast</text>
+    <rect x="680" y="414" width="52" height="26" rx="6" fill="#ff9900" />
+    <text x="706" y="431" text-anchor="middle" class="font" font-size="10.5" font-weight="800" fill="#0b0d10">EN Acc</text>
+    <rect x="738" y="414" width="54" height="26" rx="6" fill="#1c212b" stroke="#2d3544" stroke-width="1" />
+    <text x="765" y="431" text-anchor="middle" class="font" font-size="10" font-weight="600" fill="#d1d5db">Any→EN</text>
+  </g>
+
+  <!-- Video Info & Action Row Below Player -->
+  <rect x="28" y="548" width="800" height="124" rx="12" fill="#13161b" stroke="#232832" stroke-width="1" />
+  <text x="48" y="582" class="font" font-size="18" font-weight="700" fill="#f9fafb">Sample 1080p Stream — Ad-Free Custom Theater Player</text>
+
+  <!-- Channel Avatar + Verified Checkmark -->
+  <circle cx="64" cy="624" r="18" fill="#232832" stroke="#ff9900" stroke-width="1.4" />
+  <text x="64" y="629" text-anchor="middle" class="font" font-size="12" font-weight="700" fill="#ffb84d">CS</text>
+  <text x="92" y="621" class="font" font-size="14" font-weight="600" fill="#f3f4f6">Creator Studio</text>
+  <circle cx="198" cy="616" r="7" fill="#3b82f6" />
+  <polyline points="194.5,616 197,618.5 201.5,613.5" fill="none" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="92" y="641" class="font" font-size="12" fill="#9ca3af">1.2M views • 98% rating • Zero trackers • HTTP-206 &amp; HLS proxy</text>
+
+  <!-- Turbo Download CTA Button -->
+  <rect x="498" y="596" width="310" height="44" rx="10" fill="#ff9900" />
+  <path d="M 522 610 L 522 622 M 517 617 L 522 622 L 527 617 M 515 626 L 529 626" fill="none" stroke="#0b0d10" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="662" y="623" text-anchor="middle" class="font" font-size="13.5" font-weight="800" fill="#0b0d10">Turbo Download (1080p MP4 • 18.4 MB/s)</text>
+
+  <!-- Right Sidebar: Up Next -->
+  <rect x="846" y="82" width="326" height="590" rx="12" fill="#13161b" stroke="#232832" stroke-width="1" />
+  <text x="862" y="109" class="font" font-size="15" font-weight="700" fill="#f3f4f6">Up Next</text>
+  <text x="1154" y="109" text-anchor="end" class="font" font-size="11.5" font-weight="600" fill="#ffb84d">Ad-Free Queue</text>
+
+  <!-- Card 1 -->
+  <g clip-path="url(#tClip1)">
+    <rect x="862" y="122" width="128" height="72" fill="url(#thumb1)" />
+    <g filter="url(#thumbBlur)">
+      <circle cx="902" cy="152" r="24" fill="#ff9900" opacity="0.35" />
+      <circle cx="956" cy="166" r="22" fill="#60a5fa" opacity="0.28" />
+    </g>
+  </g>
+  <rect x="948" y="173" width="36" height="16" rx="4" fill="#0b0d10" fill-opacity="0.86" />
+  <text x="966" y="184.5" text-anchor="middle" class="font" font-size="10" font-weight="700" fill="#f9fafb">10:24</text>
+  <text x="1002" y="140" class="font" font-size="13" font-weight="600" fill="#f3f4f6">Related Stream #1</text>
+  <text x="1002" y="160" class="font" font-size="11.5" fill="#9ca3af">Creator Studio</text>
+  <circle cx="1091" cy="156" r="5.5" fill="#3b82f6" />
+  <polyline points="1088.5,156 1090.5,158 1093.8,154" fill="none" stroke="#ffffff" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="1002" y="179" class="font" font-size="11" fill="#6b7280">840K views • 1080p</text>
+
+  <!-- Card 2 -->
+  <g clip-path="url(#tClip2)">
+    <rect x="862" y="214" width="128" height="72" fill="url(#thumb2)" />
+    <g filter="url(#thumbBlur)">
+      <circle cx="910" cy="245" r="24" fill="#a78bfa" opacity="0.35" />
+      <circle cx="958" cy="252" r="20" fill="#ffb84d" opacity="0.28" />
+    </g>
+  </g>
+  <rect x="948" y="265" width="36" height="16" rx="4" fill="#0b0d10" fill-opacity="0.86" />
+  <text x="966" y="276.5" text-anchor="middle" class="font" font-size="10" font-weight="700" fill="#f9fafb">14:05</text>
+  <text x="1002" y="232" class="font" font-size="13" font-weight="600" fill="#f3f4f6">Related Stream #2</text>
+  <text x="1002" y="252" class="font" font-size="11.5" fill="#9ca3af">Verified Channel</text>
+  <circle cx="1099" cy="248" r="5.5" fill="#ff9900" />
+  <polyline points="1096.5,248 1098.5,250 1101.8,246" fill="none" stroke="#0b0d10" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="1002" y="271" class="font" font-size="11" fill="#6b7280">512K views • CC</text>
+
+  <!-- Card 3 -->
+  <g clip-path="url(#tClip3)">
+    <rect x="862" y="306" width="128" height="72" fill="url(#thumb3)" />
+    <g filter="url(#thumbBlur)">
+      <circle cx="915" cy="340" r="25" fill="#34d399" opacity="0.26" />
+      <circle cx="955" cy="336" r="22" fill="#ff9900" opacity="0.32" />
+    </g>
+  </g>
+  <rect x="948" y="357" width="36" height="16" rx="4" fill="#0b0d10" fill-opacity="0.86" />
+  <text x="966" y="368.5" text-anchor="middle" class="font" font-size="10" font-weight="700" fill="#f9fafb">08:42</text>
+  <text x="1002" y="324" class="font" font-size="13" font-weight="600" fill="#f3f4f6">Related Stream #3</text>
+  <text x="1002" y="344" class="font" font-size="11.5" fill="#9ca3af">Partner Network</text>
+  <circle cx="1097" cy="340" r="5.5" fill="#3b82f6" />
+  <polyline points="1094.5,340 1096.5,342 1099.8,338" fill="none" stroke="#ffffff" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="1002" y="363" class="font" font-size="11" fill="#6b7280">1.9M views • 1080p</text>
+
+  <!-- Card 4 -->
+  <g clip-path="url(#tClip4)">
+    <rect x="862" y="398" width="128" height="72" fill="url(#thumb4)" />
+    <g filter="url(#thumbBlur)">
+      <circle cx="905" cy="434" r="24" fill="#f472b6" opacity="0.24" />
+      <circle cx="954" cy="428" r="22" fill="#60a5fa" opacity="0.30" />
+    </g>
+  </g>
+  <rect x="948" y="449" width="36" height="16" rx="4" fill="#0b0d10" fill-opacity="0.86" />
+  <text x="966" y="460.5" text-anchor="middle" class="font" font-size="10" font-weight="700" fill="#f9fafb">19:11</text>
+  <text x="1002" y="416" class="font" font-size="13" font-weight="600" fill="#f3f4f6">Related Stream #4</text>
+  <text x="1002" y="436" class="font" font-size="11.5" fill="#9ca3af">Creator Studio</text>
+  <circle cx="1091" cy="432" r="5.5" fill="#3b82f6" />
+  <polyline points="1088.5,432 1090.5,434 1093.8,430" fill="none" stroke="#ffffff" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="1002" y="455" class="font" font-size="11" fill="#6b7280">320K views • 720p</text>
+
+  <!-- Sidebar Tip Box -->
+  <rect x="862" y="496" width="294" height="156" rx="10" fill="#0b0d10" stroke="#232832" stroke-width="1" />
+  <text x="878" y="523" class="font" font-size="12.5" font-weight="700" fill="#ffb84d">Privacy &amp; Speed Highlights</text>
+  <text x="878" y="547" class="font" font-size="11.5" fill="#d1d5db">• Zero third-party ads, trackers, or popups</text>
+  <text x="878" y="569" class="font" font-size="11.5" fill="#d1d5db">• Real-time frame scrub thumbnails</text>
+  <text x="878" y="591" class="font" font-size="11.5" fill="#d1d5db">• Multi-threaded MP4 range downloader</text>
+  <text x="878" y="613" class="font" font-size="11.5" fill="#d1d5db">• Double-Esc instant Boss-Key hide</text>
+  <text x="878" y="635" class="font" font-size="11.5" fill="#d1d5db">• Same codebase runs on PC &amp; Android APK</text>
+</svg>

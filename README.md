@@ -41,6 +41,15 @@ Visiting **Pornhub** in a normal browser means dealing with aggressive ad script
 
 ---
 
+## Interface Previews *(SFW)*
+
+| Custom Theater Player & Settings | Double-`Esc` "Chores" Stealth Mode |
+| :---: | :---: |
+| <img src="assets/preview-player.svg" alt="PH-Explorer Custom Theater Player SFW Preview" width="100%" /> | <img src="assets/preview-stealth.svg" alt="PH-Explorer Boss-Key Stealth Mode Preview" width="100%" /> |
+| *Ad-free 1080p player with Most-Replayed heatmap, `0.05×` speed slider, local Whisper AI subtitles & Turbo Downloader* | *Press `Esc` twice (or tap the checklist icon on mobile) to instantly mute & switch to a clean Chores checklist* |
+
+---
+
 ## Feature Breakdown
 
 ### 1. Custom Power-User Theater Player
@@ -123,6 +132,15 @@ Run the full PH-Explorer experience natively on any Android phone or tablet (And
 - **Turbo Downloader & Offline Library on Phone** — Multi-threaded downloads save to app storage with zero invasive storage permissions and play offline anytime.
 - **Mobile Boss-Key Stealth Mode** — Tap the discreet **Checklist** icon in the top bar to switch instantly to the *Household Chores* screen; **double-tap** the *Household Chores* title to return.
 - *(Note: Official & hidden closed captions (`CC`) work out of the box on Android; heavy CPU `whisper.cpp` AI transcription is a Desktop-only feature.)*
+
+### Automatic Android Updates via Obtainium
+Keep PH-Explorer automatically up to date directly from GitHub Releases using **[Obtainium](https://github.com/ImranR98/Obtainium)**:
+1. Install **[Obtainium](https://github.com/ImranR98/Obtainium/releases/latest)** on your Android device.
+2. Open Obtainium, tap **Add App**, and paste this repository URL:
+   ```text
+   https://github.com/Ultron20U/PH-Explorer
+   ```
+3. Tap **Add** — Obtainium will automatically detect `PH-Explorer-Android.apk` from GitHub Releases and notify/update you whenever a new version ships.
 
 ---
 
@@ -236,7 +254,9 @@ Once installed:
 ```text
 PH-Explorer/
 ├── assets/
-│   └── banner.svg     # Vector hero banner for documentation
+│   ├── banner.svg          # Vector hero banner for documentation
+│   ├── preview-player.svg  # SFW preview of Custom Theater Player & Settings
+│   └── preview-stealth.svg # SFW preview of Double-Esc "Chores" Stealth Mode
 ├── index.html         # Complete single-file frontend UI, styles & custom video player
 ├── server.py          # Zero-dependency Python local proxy, scraper, downloader & AI runner
 ├── setup_ai.py        # Cross-platform installer for FFmpeg, whisper.cpp & quantized models
