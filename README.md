@@ -45,7 +45,7 @@ Visiting **Pornhub** in a normal browser means dealing with aggressive ad script
 
 | Custom Theater Player & Settings | Double-`Esc` "Chores" Stealth Mode |
 | :---: | :---: |
-| <img src="assets/preview-player.png" alt="PH-Explorer Custom Theater Player SFW Preview" width="100%" /> | <img src="assets/preview-stealth.svg" alt="PH-Explorer Boss-Key Stealth Mode Preview" width="100%" /> |
+| <img src="assets/preview-player.png" alt="PH-Explorer Custom Theater Player SFW Preview" width="100%" /> | <img src="assets/preview-stealth.png" alt="PH-Explorer Boss-Key Stealth Mode Preview" width="100%" /> |
 | *Ad-free 1080p player with Most-Replayed heatmap, `0.05×` speed slider, local Whisper AI subtitles & Turbo Downloader* | *Press `Esc` twice (or tap the checklist icon on mobile) to instantly mute & switch to a clean Chores checklist* |
 
 ---
