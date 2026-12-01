@@ -2522,9 +2522,514 @@
       gap: 8px;
       margin-top: 4px;
     }
+
+    /* ======================================================================
+       v1.4.0: MODERN SIDE DRAWER, CLASSIC TOGGLE, SETTINGS, HISTORY & FIXES
+       ====================================================================== */
+    body.stealth-active #sideNavDrawer,
+    body.stealth-active #sideNavBackdrop,
+    body.stealth-active #appSettingsModal,
+    body.stealth-active #updatePromptModal {
+      display: none !important;
+    }
+
+    /* DPO-001 Fix: Prevent Download Picker left-side clipping */
+    .dl-menu.align-left {
+      right: auto;
+      left: 0;
+    }
+    .dl-menu-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .dl-menu-close {
+      display: none;
+      background: transparent;
+      border: none;
+      color: var(--text-secondary);
+      font-size: 18px;
+      line-height: 1;
+      padding: 0 4px;
+      cursor: pointer;
+    }
+    @media (max-width: 780px) {
+      .dl-menu {
+        position: fixed;
+        left: 12px !important;
+        right: 12px !important;
+        bottom: 16px;
+        top: auto;
+        min-width: 0;
+        width: auto;
+        max-height: 76dvh;
+        overflow-y: auto;
+        z-index: 9600;
+        padding: 10px 12px;
+        border-radius: 10px;
+        border-color: #3e3e4a;
+        box-shadow: 0 22px 60px rgba(0, 0, 0, 0.92);
+      }
+      .dl-menu-close {
+        display: inline-flex;
+      }
+      .dl-item-row {
+        padding: 7px 8px;
+      }
+      .dl-turbo-trigger {
+        font-size: 13.5px;
+      }
+    }
+
+    /* Hamburger Button & Modern vs PH Classic Topbar Layout */
+    .nav-hamburger-btn {
+      position: relative;
+      width: 36px;
+      height: 36px;
+      border-radius: 6px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      color: var(--text);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background 0.12s, border-color 0.12s;
+    }
+    .nav-hamburger-btn:hover {
+      background: var(--bg-control);
+      border-color: #3e3e3e;
+    }
+    .nav-drawer-dot {
+      position: absolute;
+      top: 5px;
+      right: 5px;
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--accent);
+      box-shadow: 0 0 0 2px #141414;
+      display: none;
+    }
+    .nav-drawer-dot.visible {
+      display: block;
+    }
+
+    body.ui-classic .nav-hamburger-btn,
+    body.ui-classic .modern-sort-slot {
+      display: none !important;
+    }
+
+    body.ui-modern .classic-only-nav {
+      display: none !important;
+    }
+
+    .modern-sort-slot {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    @media (max-width: 780px) {
+      body.ui-modern .topbar-right {
+        width: auto;
+        max-width: none;
+        overflow: visible;
+        padding-bottom: 0;
+      }
+      body.ui-classic #classicHistoryBtn span:not(.dl-nav-badge),
+      body.ui-classic #classicSettingsBtn span {
+        display: none;
+      }
+    }
+
+    /* Slide-Out Vertical Side Navigation Drawer */
+    .side-drawer-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.68);
+      backdrop-filter: blur(3px);
+      z-index: 9440;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+    }
+    .side-drawer-backdrop.open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .side-drawer {
+      position: fixed;
+      top: 0;
+      left: 0;
+      bottom: 0;
+      width: 292px;
+      max-width: 85vw;
+      background: #141418;
+      border-right: 1px solid #2b2b34;
+      z-index: 9450;
+      display: flex;
+      flex-direction: column;
+      transform: translateX(-104%);
+      transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+      box-shadow: 16px 0 44px rgba(0, 0, 0, 0.72);
+    }
+    .side-drawer.open {
+      transform: translateX(0);
+    }
+
+    .drawer-head {
+      height: 56px;
+      padding: 0 16px;
+      border-bottom: 1px solid #25252e;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+    .drawer-ver-pill {
+      font-size: 10.5px;
+      font-weight: 700;
+      color: var(--text-secondary);
+      background: #22222a;
+      border: 1px solid #32323e;
+      padding: 1px 6px;
+      border-radius: 999px;
+      margin-left: 6px;
+    }
+
+    .drawer-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .drawer-section-label {
+      font-size: 10.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+      padding: 10px 10px 4px;
+    }
+    .drawer-divider {
+      height: 1px;
+      background: #24242c;
+      margin: 6px 4px;
+    }
+
+    .drawer-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: transparent;
+      border: 1px solid transparent;
+      color: #e4e4ec;
+      padding: 9px 11px;
+      border-radius: 7px;
+      font-size: 13.5px;
+      font-weight: 500;
+      cursor: pointer;
+      text-align: left;
+      transition: background 0.12s, color 0.12s, border-color 0.12s;
+    }
+    .drawer-item:hover {
+      background: #202028;
+      color: #ffffff;
+    }
+    .drawer-item.active {
+      background: rgba(255, 144, 0, 0.11);
+      border-color: rgba(255, 144, 0, 0.32);
+      color: var(--accent);
+      font-weight: 700;
+    }
+    .drawer-item-left {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      min-width: 0;
+    }
+    .drawer-item-left svg {
+      flex-shrink: 0;
+      opacity: 0.9;
+    }
+    .drawer-badge {
+      background: #262630;
+      border: 1px solid #363644;
+      color: #d4d4df;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-variant-numeric: tabular-nums;
+    }
+    .drawer-badge.accent {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #000000;
+    }
+
+    .drawer-region-sub {
+      display: none;
+      flex-direction: column;
+      gap: 2px;
+      margin: 2px 0 6px 14px;
+      padding-left: 10px;
+      border-left: 2px solid #2b2b36;
+      max-height: 210px;
+      overflow-y: auto;
+    }
+    .drawer-region-sub.open {
+      display: flex;
+    }
+
+    .drawer-foot {
+      padding: 10px 14px;
+      border-top: 1px solid #25252e;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11.5px;
+      color: var(--text-muted);
+      flex-shrink: 0;
+    }
+
+    /* Watch History View & Card Enhancements */
+    #historyView {
+      display: none;
+    }
+    .history-toolbar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .history-filter-input {
+      height: 34px;
+      background: #121216;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 0 11px;
+      color: var(--text);
+      font-size: 12.5px;
+      outline: none;
+      min-width: 190px;
+    }
+    .history-filter-input:focus {
+      border-color: #4d4d5a;
+    }
+    .vcard-watched-track {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 3.5px;
+      background: rgba(255, 255, 255, 0.22);
+      z-index: 4;
+      pointer-events: none;
+    }
+    .vcard-watched-fill {
+      height: 100%;
+      background: var(--accent);
+    }
+    .vcard-remove-hist {
+      position: absolute;
+      top: 7px;
+      right: 7px;
+      z-index: 5;
+      width: 26px;
+      height: 26px;
+      border-radius: 999px;
+      background: rgba(10, 10, 12, 0.82);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      color: #e5e7eb;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 15px;
+      line-height: 1;
+      cursor: pointer;
+      transition: background 0.12s, color 0.12s;
+    }
+    .vcard-remove-hist:hover {
+      background: var(--danger);
+      border-color: var(--danger);
+      color: #ffffff;
+    }
+    .vcard-hist-when {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    /* Recent Search History Rows inside Autocomplete */
+    .ac-head-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 5px 9px 3px;
+    }
+    .ac-clear-btn {
+      background: transparent;
+      border: none;
+      color: var(--text-muted);
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .ac-clear-btn:hover {
+      color: var(--accent);
+    }
+    .ac-hist-del {
+      background: transparent;
+      border: none;
+      color: var(--text-muted);
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 14px;
+      line-height: 1;
+      cursor: pointer;
+    }
+    .ac-hist-del:hover {
+      background: rgba(239, 68, 68, 0.16);
+      color: #fca5a5;
+    }
+
+    /* App Settings Modal & Update Prompt Modal */
+    .settings-modal-card {
+      max-width: 510px;
+      max-height: 88dvh;
+      overflow-y: auto;
+      gap: 15px;
+    }
+    .pref-block {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      padding-bottom: 13px;
+      border-bottom: 1px solid #262630;
+    }
+    .pref-block:last-of-type {
+      border-bottom: none;
+      padding-bottom: 2px;
+    }
+    .pref-title {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #f3f4f6;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .pref-desc {
+      font-size: 12px;
+      color: var(--text-secondary);
+      line-height: 1.45;
+    }
+    .layout-choice-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    @media (max-width: 480px) {
+      .layout-choice-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+    .layout-choice-card {
+      background: #1e1e26;
+      border: 1.5px solid #30303c;
+      border-radius: 8px;
+      padding: 10px 12px;
+      text-align: left;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      transition: border-color 0.12s, background 0.12s;
+    }
+    .layout-choice-card:hover {
+      background: #252530;
+    }
+    .layout-choice-card.selected {
+      border-color: var(--accent);
+      background: rgba(255, 144, 0, 0.09);
+    }
+    .layout-choice-name {
+      font-size: 13px;
+      font-weight: 700;
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .layout-choice-sub {
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      line-height: 1.35;
+    }
+    .pref-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .pref-pill {
+      height: 32px;
+      padding: 0 13px;
+      border-radius: 6px;
+      background: #202028;
+      border: 1px solid #323240;
+      color: #e4e4ec;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.12s, border-color 0.12s, color 0.12s;
+    }
+    .pref-pill:hover {
+      background: #282833;
+    }
+    .pref-pill.selected {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #000000;
+      font-weight: 800;
+    }
+    .pref-row-inline {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      background: #1d1d24;
+      border: 1px solid #2c2c38;
+      border-radius: 7px;
+      padding: 8px 11px;
+    }
+    .debug-pre {
+      background: #101014;
+      border: 1px solid #292934;
+      border-radius: 6px;
+      padding: 9px 11px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11.5px;
+      color: #cbd5e1;
+      white-space: pre-wrap;
+      word-break: break-all;
+      max-height: 170px;
+      overflow-y: auto;
+    }
   </style>
 </head>
-<body>
+<body class="ui-modern">
 
   <!-- ==================== DOUBLE-ESC STEALTH CHORES VIEW ==================== -->
   <div id="choresStealthApp">
@@ -2602,10 +3107,277 @@
     </div>
   </div>
 
+  <!-- ==================== NEW VERSION UPDATE PROMPT MODAL ==================== -->
+  <div class="feedback-modal-backdrop" id="updatePromptModal">
+    <div class="feedback-modal-card" role="dialog" aria-modal="true" aria-labelledby="updatePromptHeading">
+      <div class="feedback-modal-head">
+        <div class="feedback-modal-title" id="updatePromptHeading">
+          <span>New Update Available</span>
+          <span class="feedback-pill" id="updateVersionPill">v1.4.0 &rarr; v1.5.0</span>
+        </div>
+        <button type="button" class="pbtn" id="closeUpdateModalBtn" title="Dismiss">&times;</button>
+      </div>
+      <p class="feedback-modal-body" id="updateModalDesc">
+        A newer version of <strong>PH-Explorer</strong> is available on GitHub with new features, fixes, and improvements!
+      </p>
+      <div id="updateReleaseTitleBox" style="background:#202028; border:1px solid #323240; border-radius:7px; padding:9px 11px; font-size:12.5px; color:#e4e4ec; font-weight:600;">
+        Latest Release
+      </div>
+      <div class="feedback-modal-actions" style="justify-content:space-between; align-items:center; flex-wrap:wrap;">
+        <button type="button" class="ac-clear-btn" id="skipUpdateVersionBtn" title="Don't remind me again for this specific version">Skip this version</button>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <button type="button" class="ui-btn" id="dismissUpdateBtn">Later</button>
+          <a
+            href="https://github.com/Ultron20U/PH-Explorer/releases/latest"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="ui-btn ui-btn-primary"
+            id="openLatestReleaseLink"
+          >
+            <span>Get Latest Release</span>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+              <path d="M7 17L17 7M9 7h8v8"/>
+            </svg>
+          </a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== APP SETTINGS MODAL ==================== -->
+  <div class="feedback-modal-backdrop" id="appSettingsModal">
+    <div class="feedback-modal-card settings-modal-card" role="dialog" aria-modal="true" aria-labelledby="appSettingsHeading">
+      <div class="feedback-modal-head">
+        <div class="feedback-modal-title" id="appSettingsHeading">
+          <span>Explorer Settings</span>
+          <span class="feedback-pill" id="settingsVerBadge">v1.4.0</span>
+        </div>
+        <button type="button" class="pbtn" id="closeAppSettingsBtn" title="Close">&times;</button>
+      </div>
+
+      <!-- 1. UI Layout Style -->
+      <div class="pref-block">
+        <div class="pref-title">Interface Style</div>
+        <div class="pref-desc">Choose between the clean slide-out side menu or the classic horizontal toolbar.</div>
+        <div class="layout-choice-grid" id="uiLayoutChoices">
+          <button type="button" class="layout-choice-card selected" data-ui-mode="modern">
+            <span class="layout-choice-name">
+              <span>Modern</span>
+              <span style="font-size:10.5px; color:var(--accent);">Default</span>
+            </span>
+            <span class="layout-choice-sub">Clean top bar with a vertical slide-out navigation drawer.</span>
+          </button>
+          <button type="button" class="layout-choice-card" data-ui-mode="classic">
+            <span class="layout-choice-name">
+              <span>PH Classic</span>
+            </span>
+            <span class="layout-choice-sub">Classic crowded top bar with all quick-action buttons inline.</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 2. Preferred Video Quality -->
+      <div class="pref-block">
+        <div class="pref-title">
+          <span>Preferred Video Quality</span>
+          <span style="font-size:11.5px; color:var(--accent);" id="prefQualityCurrentLabel">1080p</span>
+        </div>
+        <div class="pref-desc">
+          Videos open automatically in this resolution. If unavailable on a video, PH-Explorer steps down to the next highest quality (e.g., 1080p &rarr; 720p &rarr; 480p).
+        </div>
+        <div class="pref-pills" id="prefQualityPills">
+          <button type="button" class="pref-pill selected" data-pref-q="1080">1080p (Default)</button>
+          <button type="button" class="pref-pill" data-pref-q="720">720p</button>
+          <button type="button" class="pref-pill" data-pref-q="480">480p</button>
+          <button type="button" class="pref-pill" data-pref-q="240">240p</button>
+        </div>
+      </div>
+
+      <!-- 3. History & Privacy -->
+      <div class="pref-block">
+        <div class="pref-title">History &amp; Privacy</div>
+        <div class="pref-row-inline">
+          <label style="display:flex; align-items:center; gap:8px; font-size:13px; cursor:pointer;">
+            <input type="checkbox" id="prefSaveWatchHistToggle" checked style="width:15px; height:15px; accent-color:var(--accent);" />
+            <span>Save Watch History (<span id="settingsWatchCount">0</span>)</span>
+          </label>
+          <button type="button" class="ui-btn" id="settingsClearWatchHistBtn" style="height:28px; font-size:11.5px;">Clear Watch</button>
+        </div>
+        <div class="pref-row-inline">
+          <label style="display:flex; align-items:center; gap:8px; font-size:13px; cursor:pointer;">
+            <input type="checkbox" id="prefSaveSearchHistToggle" checked style="width:15px; height:15px; accent-color:var(--accent);" />
+            <span>Save Search History (<span id="settingsSearchCount">0</span>)</span>
+          </label>
+          <button type="button" class="ui-btn" id="settingsClearSearchHistBtn" style="height:28px; font-size:11.5px;">Clear Searches</button>
+        </div>
+      </div>
+
+      <!-- 4. Updates -->
+      <div class="pref-block">
+        <div class="pref-title">Updates &amp; Releases</div>
+        <div class="pref-row-inline">
+          <div style="font-size:12.5px; color:#d4d4df;" id="settingsUpdateStatusText">
+            Running <strong>v1.4.0</strong>
+          </div>
+          <div style="display:flex; gap:6px; align-items:center;">
+            <button type="button" class="ui-btn" id="manualCheckUpdateBtn" style="height:30px; font-size:12px;">Check for Updates</button>
+            <a href="https://github.com/Ultron20U/PH-Explorer/releases/latest" target="_blank" rel="noopener noreferrer" class="ui-btn" style="height:30px; font-size:12px;">Releases &nearr;</a>
+          </div>
+        </div>
+      </div>
+
+      <!-- 5. Optional Diagnostics & Debug Menu (DPO-001) -->
+      <div class="pref-block">
+        <details id="settingsDebugDetails">
+          <summary style="cursor:pointer; font-size:12px; font-weight:600; color:var(--text-secondary); user-select:none;">
+            Diagnostics &amp; Debug Menu (Troubleshooting)
+          </summary>
+          <div style="margin-top:8px; display:flex; flex-direction:column; gap:8px;">
+            <pre class="debug-pre" id="debugInfoPre">Loading diagnostics...</pre>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button type="button" class="ui-btn" id="copyDebugInfoBtn" style="height:28px; font-size:11.5px;">Copy Debug Info</button>
+              <button type="button" class="ui-btn" id="previewUpdatePopupBtn" style="height:28px; font-size:11.5px;">Preview Update Pop-up</button>
+            </div>
+          </div>
+        </details>
+      </div>
+
+      <div class="feedback-modal-actions">
+        <button type="button" class="ui-btn ui-btn-primary" id="doneAppSettingsBtn">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== VERTICAL SLIDE-OUT SIDE DRAWER ==================== -->
+  <div class="side-drawer-backdrop" id="sideNavBackdrop"></div>
+  <aside class="side-drawer" id="sideNavDrawer" aria-label="Main Navigation">
+    <div class="drawer-head">
+      <div style="display:flex; align-items:center;">
+        <div class="brand" id="drawerBrandHome">
+          <span class="brand-main">PH</span>
+          <span class="brand-tag">Explorer</span>
+        </div>
+        <span class="drawer-ver-pill" id="drawerVerPill">v1.4.0</span>
+      </div>
+      <button type="button" class="pbtn" id="closeSideDrawerBtn" title="Close Menu">&times;</button>
+    </div>
+
+    <div class="drawer-scroll">
+      <div class="drawer-section-label">Browse &amp; Library</div>
+
+      <button type="button" class="drawer-item active" id="drawerHomeBtn">
+        <span class="drawer-item-left">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M3 9.5L12 3l9 6.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1V9.5z"/>
+          </svg>
+          <span>Hottest Feed</span>
+        </span>
+      </button>
+
+      <button type="button" class="drawer-item" id="drawerHistoryBtn">
+        <span class="drawer-item-left">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/>
+          </svg>
+          <span>Watch History</span>
+        </span>
+        <span class="drawer-badge" id="drawerHistoryBadge">0</span>
+      </button>
+
+      <button type="button" class="drawer-item" id="drawerDownloadsBtn">
+        <span class="drawer-item-left">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
+          </svg>
+          <span>Downloads &amp; Offline</span>
+        </span>
+        <span class="drawer-badge" id="drawerDownloadsBadge">0</span>
+      </button>
+
+      <div class="drawer-divider"></div>
+      <div class="drawer-section-label">Controls &amp; Preferences</div>
+
+      <button type="button" class="drawer-item" id="drawerRegionToggleBtn">
+        <span class="drawer-item-left">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a14.5 14.5 0 0 1 0 18 14.5 14.5 0 0 1 0-18"/>
+          </svg>
+          <span>Feed Region</span>
+        </span>
+        <span class="drawer-badge" id="drawerRegionLabel">Auto</span>
+      </button>
+      <div class="drawer-region-sub" id="drawerRegionList"></div>
+
+      <button type="button" class="drawer-item" id="drawerSettingsBtn">
+        <span class="drawer-item-left">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+          <span>Settings</span>
+        </span>
+        <span class="drawer-badge" id="drawerQualityBadge">1080p</span>
+      </button>
+
+      <button type="button" class="drawer-item" id="drawerRefreshBtn">
+        <span class="drawer-item-left">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/>
+          </svg>
+          <span>Reload Current Page</span>
+        </span>
+      </button>
+
+      <button type="button" class="drawer-item" id="drawerStealthBtn">
+        <span class="drawer-item-left">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
+          </svg>
+          <span>Boss-Key "Chores" Hide</span>
+        </span>
+        <span style="font-size:10.5px; color:var(--text-muted);">Esc&times;2</span>
+      </button>
+
+      <div class="drawer-divider"></div>
+
+      <button type="button" class="drawer-item" id="drawerFeedbackBtn">
+        <span class="drawer-item-left">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>
+          </svg>
+          <span>Anonymous Feedback</span>
+        </span>
+      </button>
+
+      <button type="button" class="drawer-item" id="drawerUpdateItemBtn" style="display:none;">
+        <span class="drawer-item-left" style="color:var(--accent); font-weight:700;">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <circle cx="12" cy="12" r="9"/><line x1="12" y1="16" x2="12" y2="8"/><polyline points="8.5 11.5 12 8 15.5 11.5"/>
+          </svg>
+          <span id="drawerUpdateItemText">Update Available!</span>
+        </span>
+        <span class="drawer-badge accent">NEW</span>
+      </button>
+    </div>
+
+    <div class="drawer-foot">
+      <span id="drawerFooterVer">PH-Explorer v1.4.0</span>
+      <a href="https://github.com/Ultron20U/PH-Explorer" target="_blank" rel="noopener noreferrer" style="color:var(--accent); font-weight:600;">GitHub &nearr;</a>
+    </div>
+  </aside>
+
   <!-- ==================== MAIN APPLICATION ROOT ==================== -->
   <div id="appRoot">
     <header class="topbar">
       <div class="topbar-left">
+        <button type="button" class="nav-hamburger-btn" id="navDrawerToggleBtn" title="Open Menu">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+            <line x1="3" y1="6" x2="21" y2="6"/>
+            <line x1="3" y1="12" x2="21" y2="12"/>
+            <line x1="3" y1="18" x2="21" y2="18"/>
+          </svg>
+          <span class="nav-drawer-dot" id="navDrawerDot"></span>
+        </button>
+
         <div class="brand" id="brandHome" title="Return to Hottest feed">
           <span class="brand-main">PH</span>
           <span class="brand-tag">Explorer</span>
@@ -2650,7 +3422,7 @@
       </form>
 
       <div class="topbar-right">
-        <select class="ui-select" id="sortSelect" title="Sort loaded cards">
+        <select class="ui-select classic-only-nav" id="sortSelect" title="Sort loaded cards">
           <option value="rank">Order: Default</option>
           <option value="likes">Most Liked</option>
           <option value="rating">Top Rated %</option>
@@ -2659,7 +3431,7 @@
           <option value="shortest">Shortest</option>
         </select>
 
-        <select class="ui-select" id="globalOrderSelect" style="display:none" title="Pornhub search sort">
+        <select class="ui-select classic-only-nav" id="globalOrderSelect" style="display:none" title="Pornhub search sort">
           <option value="relevant">PH: Most Relevant</option>
           <option value="mostviewed">PH: Most Viewed</option>
           <option value="rating">PH: Top Rated</option>
@@ -2667,14 +3439,21 @@
           <option value="longest">PH: Longest</option>
         </select>
 
-        <select class="ui-select" id="performerOrderSelect" style="display:none" title="Performer videos sort">
+        <select class="ui-select classic-only-nav" id="performerOrderSelect" style="display:none" title="Performer videos sort">
           <option value="newest">Profile: Newest</option>
           <option value="mostviewed">Profile: Most Viewed</option>
           <option value="rating">Profile: Top Rated</option>
           <option value="longest">Profile: Longest</option>
         </select>
 
-        <button type="button" class="ui-btn" id="downloadsNavBtn" title="Turbo Downloads & Offline Library">
+        <button type="button" class="ui-btn classic-only-nav" id="classicHistoryBtn" title="Watch History">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/>
+          </svg>
+          <span>History</span>
+        </button>
+
+        <button type="button" class="ui-btn classic-only-nav" id="downloadsNavBtn" title="Turbo Downloads & Offline Library">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
           </svg>
@@ -2682,7 +3461,14 @@
           <span class="dl-nav-badge" id="dlNavBadge">0</span>
         </button>
 
-        <button type="button" class="ui-btn" id="feedbackNavBtn" title="Send Anonymous Feedback or Report a Bug">
+        <button type="button" class="ui-btn classic-only-nav" id="classicSettingsBtn" title="Explorer Settings">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+          <span>Settings</span>
+        </button>
+
+        <button type="button" class="ui-btn classic-only-nav" id="feedbackNavBtn" title="Send Anonymous Feedback or Report a Bug">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>
           </svg>
@@ -2695,7 +3481,7 @@
           </svg>
         </button>
 
-        <button type="button" class="ui-btn" id="refreshBtn" title="Reload">
+        <button type="button" class="ui-btn classic-only-nav" id="refreshBtn" title="Reload">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/>
           </svg>
@@ -2728,7 +3514,15 @@
               <div class="perf-stats" id="perfStatsRow"></div>
             </div>
           </div>
-          <div style="display:flex; gap:8px; align-items:center;">
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <div class="modern-sort-slot">
+              <select class="ui-select" id="modernPerfOrderSelect" title="Performer videos sort">
+                <option value="newest">Profile: Newest</option>
+                <option value="mostviewed">Profile: Most Viewed</option>
+                <option value="rating">Profile: Top Rated</option>
+                <option value="longest">Profile: Longest</option>
+              </select>
+            </div>
             <button type="button" class="ui-btn" id="perfExitBtn">&larr; Hottest Feed</button>
             <a id="perfPhLink" href="https://www.pornhub.com" target="_blank" rel="noopener noreferrer" class="ui-btn ui-btn-primary">
               <span>View on PH</span>
@@ -2743,6 +3537,23 @@
           <div class="browse-title-group">
             <h1 id="browseHeading">Hottest Videos</h1>
             <span class="browse-count" id="browseStats">Loading...</span>
+          </div>
+          <div class="modern-sort-slot">
+            <select class="ui-select" id="modernGlobalOrderSelect" style="display:none" title="Pornhub search sort">
+              <option value="relevant">PH: Most Relevant</option>
+              <option value="mostviewed">PH: Most Viewed</option>
+              <option value="rating">PH: Top Rated</option>
+              <option value="newest">PH: Most Recent</option>
+              <option value="longest">PH: Longest</option>
+            </select>
+            <select class="ui-select" id="modernSortSelect" title="Sort loaded cards">
+              <option value="rank">Order: Default</option>
+              <option value="likes">Most Liked</option>
+              <option value="rating">Top Rated %</option>
+              <option value="views">Most Viewed</option>
+              <option value="longest">Longest</option>
+              <option value="shortest">Shortest</option>
+            </select>
           </div>
         </div>
 
@@ -2761,6 +3572,23 @@
           <span class="page-num" id="pageIndicator">Page 1</span>
           <button type="button" class="ui-btn" id="nextPageBtn">Next</button>
         </div>
+      </section>
+
+      <!-- ======================= WATCH HISTORY VIEW ======================= -->
+      <section id="historyView">
+        <div class="browse-header">
+          <div class="browse-title-group">
+            <h1>Watch History</h1>
+            <span class="browse-count" id="historyCountLabel">0 watched videos</span>
+          </div>
+          <div class="history-toolbar">
+            <input type="text" class="history-filter-input" id="historyFilterInput" placeholder="Filter history..." autocomplete="off" />
+            <button type="button" class="ui-btn" id="historyPauseToggleBtn" title="Pause or resume Watch History">Pause History</button>
+            <button type="button" class="ui-btn" id="historyClearAllBtn" title="Clear all watched videos">Clear All</button>
+            <button type="button" class="ui-btn" id="historyBackBtn">&larr; Back to Browse</button>
+          </div>
+        </div>
+        <div class="video-grid" id="historyGrid"></div>
       </section>
 
       <!-- ======================= DOWNLOADS & OFFLINE LIBRARY ======================= -->
@@ -3052,7 +3880,10 @@
                       </svg>
                     </button>
                     <div class="dl-menu" id="dlQualityMenu">
-                      <div class="dl-menu-header">Turbo Download (12x Threads)</div>
+                      <div class="dl-menu-header">
+                        <span>Turbo Download (12x Threads)</span>
+                        <button type="button" class="dl-menu-close" id="closeDlMenuBtn" title="Close">&times;</button>
+                      </div>
                       <div id="dlQualityItems"></div>
                     </div>
                   </div>
@@ -3869,6 +4700,585 @@
     );
 
     /* ======================================================================
+       v1.4.0: PREFERENCES, SIDE DRAWER, SETTINGS, HISTORY & UPDATE CHECKER
+       ====================================================================== */
+    let APP_VERSION = "1.4.0";
+    const GITHUB_RELEASES_URL = "https://github.com/Ultron20U/PH-Explorer/releases/latest";
+    const WATCH_HISTORY_KEY = "phx_watch_history";
+    const SEARCH_HISTORY_KEY = "phx_search_history";
+    let lastApiErrorMsg = "";
+    let latestUpdateInfo = null;
+    let lastHistProgressSaveTs = 0;
+
+    const userPrefs = {
+      uiLayout: localStorage.getItem("phx_ui_layout") === "classic" ? "classic" : "modern",
+      preferredQuality: Number(localStorage.getItem("phx_pref_quality") || "1080") || 1080,
+      saveWatchHistory: localStorage.getItem("phx_save_watch_hist") !== "0",
+      saveSearchHistory: localStorage.getItem("phx_save_search_hist") !== "0",
+    };
+
+    const elHistoryView = document.getElementById("historyView");
+    const elHistoryGrid = document.getElementById("historyGrid");
+    const elHistoryCountLabel = document.getElementById("historyCountLabel");
+    const elHistoryFilterInput = document.getElementById("historyFilterInput");
+    const elHistoryPauseToggleBtn = document.getElementById("historyPauseToggleBtn");
+    const elHistoryClearAllBtn = document.getElementById("historyClearAllBtn");
+    const elHistoryBackBtn = document.getElementById("historyBackBtn");
+
+    const elNavDrawerToggleBtn = document.getElementById("navDrawerToggleBtn");
+    const elNavDrawerDot = document.getElementById("navDrawerDot");
+    const elSideNavBackdrop = document.getElementById("sideNavBackdrop");
+    const elSideNavDrawer = document.getElementById("sideNavDrawer");
+    const elCloseSideDrawerBtn = document.getElementById("closeSideDrawerBtn");
+    const elDrawerBrandHome = document.getElementById("drawerBrandHome");
+    const elDrawerHomeBtn = document.getElementById("drawerHomeBtn");
+    const elDrawerHistoryBtn = document.getElementById("drawerHistoryBtn");
+    const elDrawerHistoryBadge = document.getElementById("drawerHistoryBadge");
+    const elDrawerDownloadsBtn = document.getElementById("drawerDownloadsBtn");
+    const elDrawerDownloadsBadge = document.getElementById("drawerDownloadsBadge");
+    const elDrawerRegionToggleBtn = document.getElementById("drawerRegionToggleBtn");
+    const elDrawerRegionLabel = document.getElementById("drawerRegionLabel");
+    const elDrawerRegionList = document.getElementById("drawerRegionList");
+    const elDrawerSettingsBtn = document.getElementById("drawerSettingsBtn");
+    const elDrawerQualityBadge = document.getElementById("drawerQualityBadge");
+    const elDrawerRefreshBtn = document.getElementById("drawerRefreshBtn");
+    const elDrawerStealthBtn = document.getElementById("drawerStealthBtn");
+    const elDrawerFeedbackBtn = document.getElementById("drawerFeedbackBtn");
+    const elDrawerUpdateItemBtn = document.getElementById("drawerUpdateItemBtn");
+    const elDrawerUpdateItemText = document.getElementById("drawerUpdateItemText");
+    const elDrawerVerPill = document.getElementById("drawerVerPill");
+    const elDrawerFooterVer = document.getElementById("drawerFooterVer");
+
+    const elClassicHistoryBtn = document.getElementById("classicHistoryBtn");
+    const elClassicSettingsBtn = document.getElementById("classicSettingsBtn");
+    const elModernSortSelect = document.getElementById("modernSortSelect");
+    const elModernGlobalOrderSelect = document.getElementById("modernGlobalOrderSelect");
+    const elModernPerfOrderSelect = document.getElementById("modernPerfOrderSelect");
+
+    const elAppSettingsModal = document.getElementById("appSettingsModal");
+    const elSettingsVerBadge = document.getElementById("settingsVerBadge");
+    const elUiLayoutChoices = document.getElementById("uiLayoutChoices");
+    const elPrefQualityPills = document.getElementById("prefQualityPills");
+    const elPrefQualityCurrentLabel = document.getElementById("prefQualityCurrentLabel");
+    const elPrefSaveWatchHistToggle = document.getElementById("prefSaveWatchHistToggle");
+    const elPrefSaveSearchHistToggle = document.getElementById("prefSaveSearchHistToggle");
+    const elSettingsWatchCount = document.getElementById("settingsWatchCount");
+    const elSettingsSearchCount = document.getElementById("settingsSearchCount");
+    const elSettingsUpdateStatusText = document.getElementById("settingsUpdateStatusText");
+    const elSettingsDebugDetails = document.getElementById("settingsDebugDetails");
+    const elDebugInfoPre = document.getElementById("debugInfoPre");
+
+    const elUpdatePromptModal = document.getElementById("updatePromptModal");
+    const elUpdateVersionPill = document.getElementById("updateVersionPill");
+    const elUpdateReleaseTitleBox = document.getElementById("updateReleaseTitleBox");
+    const elOpenLatestReleaseLink = document.getElementById("openLatestReleaseLink");
+
+    function applyUiLayout(mode) {
+      userPrefs.uiLayout = mode === "classic" ? "classic" : "modern";
+      localStorage.setItem("phx_ui_layout", userPrefs.uiLayout);
+      document.body.classList.toggle("ui-modern", userPrefs.uiLayout === "modern");
+      document.body.classList.toggle("ui-classic", userPrefs.uiLayout === "classic");
+      elUiLayoutChoices.querySelectorAll("[data-ui-mode]").forEach((btn) => {
+        btn.classList.toggle("selected", btn.getAttribute("data-ui-mode") === userPrefs.uiLayout);
+      });
+      if (userPrefs.uiLayout === "classic") closeSideDrawer();
+      syncTopbarControls();
+    }
+
+    function applyPreferredQuality(q) {
+      const valid = [1080, 720, 480, 240].includes(Number(q)) ? Number(q) : 1080;
+      userPrefs.preferredQuality = valid;
+      localStorage.setItem("phx_pref_quality", String(valid));
+      elPrefQualityCurrentLabel.textContent = `${valid}p`;
+      elDrawerQualityBadge.textContent = `${valid}p`;
+      elPrefQualityPills.querySelectorAll("[data-pref-q]").forEach((btn) => {
+        btn.classList.toggle("selected", Number(btn.getAttribute("data-pref-q")) === valid);
+      });
+    }
+
+    function pickPreferredStream(streamList, targetQ) {
+      if (!streamList || streamList.length === 0) return null;
+      const prefQ = Number(targetQ) || userPrefs.preferredQuality || 1080;
+      const sortedDesc = [...streamList].sort(
+        (a, b) => (Number(b.quality) || 0) - (Number(a.quality) || 0)
+      );
+      const bestAtOrBelow = sortedDesc.find((s) => (Number(s.quality) || 0) <= prefQ);
+      return bestAtOrBelow || sortedDesc[sortedDesc.length - 1];
+    }
+
+    function openSideDrawer() {
+      syncDrawerActiveStates();
+      renderDrawerCountries();
+      elSideNavBackdrop.classList.add("open");
+      elSideNavDrawer.classList.add("open");
+    }
+
+    function closeSideDrawer() {
+      elSideNavBackdrop.classList.remove("open");
+      elSideNavDrawer.classList.remove("open");
+      elDrawerRegionList.classList.remove("open");
+    }
+
+    function syncDrawerActiveStates() {
+      const v = state.activeView;
+      elDrawerHomeBtn.classList.toggle("active", v === "browse" && state.feedType === "hottest");
+      elDrawerHistoryBtn.classList.toggle("active", v === "history");
+      elDrawerDownloadsBtn.classList.toggle("active", v === "downloads");
+      elClassicHistoryBtn.classList.toggle("active-tab", v === "history");
+    }
+
+    function loadWatchHistoryList() {
+      try {
+        const raw = JSON.parse(localStorage.getItem(WATCH_HISTORY_KEY) || "[]");
+        return Array.isArray(raw) ? raw : [];
+      } catch (_) {
+        return [];
+      }
+    }
+
+    function saveWatchHistoryList(list) {
+      try {
+        localStorage.setItem(WATCH_HISTORY_KEY, JSON.stringify(list.slice(0, 200)));
+      } catch (_) {}
+      syncHistoryBadges();
+    }
+
+    function loadSearchHistoryList() {
+      try {
+        const raw = JSON.parse(localStorage.getItem(SEARCH_HISTORY_KEY) || "[]");
+        return Array.isArray(raw) ? raw : [];
+      } catch (_) {
+        return [];
+      }
+    }
+
+    function saveSearchHistoryList(list) {
+      try {
+        localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(list.slice(0, 20)));
+      } catch (_) {}
+      syncHistoryBadges();
+    }
+
+    function syncHistoryBadges() {
+      const wLen = loadWatchHistoryList().length;
+      const sLen = loadSearchHistoryList().length;
+      elDrawerHistoryBadge.textContent = String(wLen);
+      elSettingsWatchCount.textContent = String(wLen);
+      elSettingsSearchCount.textContent = String(sLen);
+      elHistoryPauseToggleBtn.textContent = userPrefs.saveWatchHistory
+        ? "Pause History"
+        : "Resume History (Paused)";
+      elHistoryPauseToggleBtn.classList.toggle("active-tab", !userPrefs.saveWatchHistory);
+    }
+
+    function recordWatchHistory(v) {
+      if (!userPrefs.saveWatchHistory || !v || !v.id) return;
+      const list = loadWatchHistoryList();
+      const prev = list.find((item) => item.id === v.id);
+      const entry = {
+        id: String(v.id),
+        title: v.title || (prev && prev.title) || "Untitled",
+        thumbnail: v.thumbnail || v.poster || (prev && prev.thumbnail) || "",
+        preview_video: v.preview_video || (prev && prev.preview_video) || "",
+        duration: v.duration || (prev && prev.duration) || "",
+        duration_seconds: Number(v.duration_seconds) || (prev && prev.duration_seconds) || 0,
+        views: v.views || (prev && prev.views) || 0,
+        views_text: v.views_text || (prev && prev.views_text) || "",
+        likes: v.likes || (prev && prev.likes) || 0,
+        rating_percent: v.rating_percent || (prev && prev.rating_percent) || 0,
+        uploader: v.uploader || (prev && prev.uploader) || "",
+        uploader_path: v.uploader_path || (prev && prev.uploader_path) || "",
+        uploader_verified: Boolean(v.uploader_verified || (prev && prev.uploader_verified)),
+        uploader_badge: v.uploader_badge || (prev && prev.uploader_badge) || "",
+        stars: Array.isArray(v.stars) && v.stars.length ? v.stars.slice(0, 4) : (prev && prev.stars) || [],
+        tags: Array.isArray(v.tags) && v.tags.length ? v.tags.slice(0, 6) : (prev && prev.tags) || [],
+        watched_at: Date.now(),
+        progress_sec: prev ? Number(prev.progress_sec || 0) : 0,
+      };
+      const filtered = list.filter((item) => item.id !== entry.id);
+      filtered.unshift(entry);
+      saveWatchHistoryList(filtered);
+    }
+
+    function maybeSaveWatchProgress(curSec, durSec) {
+      if (!userPrefs.saveWatchHistory || state.isLocalWatch || !state.currentWatchId) return;
+      if (!isFinite(curSec) || curSec < 2) return;
+      const now = Date.now();
+      if (now - lastHistProgressSaveTs < 5000) return;
+      lastHistProgressSaveTs = now;
+      const list = loadWatchHistoryList();
+      const idx = list.findIndex((item) => item.id === state.currentWatchId);
+      if (idx === -1) return;
+      list[idx].progress_sec = Math.floor(curSec);
+      if (isFinite(durSec) && durSec > 0) list[idx].duration_seconds = Math.floor(durSec);
+      saveWatchHistoryList(list);
+    }
+
+    function formatRelativeTimeAgo(ts) {
+      const diffSec = Math.max(0, Math.floor((Date.now() - (Number(ts) || 0)) / 1000));
+      if (diffSec < 60) return "Watched just now";
+      if (diffSec < 3600) return `Watched ${Math.floor(diffSec / 60)}m ago`;
+      if (diffSec < 86400) return `Watched ${Math.floor(diffSec / 3600)}h ago`;
+      const days = Math.floor(diffSec / 86400);
+      return days === 1 ? "Watched yesterday" : `Watched ${days}d ago`;
+    }
+
+    function renderHistoryView() {
+      const list = loadWatchHistoryList();
+      const filterQ = (elHistoryFilterInput.value || "").trim().toLowerCase();
+      const shown = filterQ
+        ? list.filter((v) => {
+            const hay = [
+              v.title || "",
+              v.uploader || "",
+              ...(v.stars || []),
+              ...(v.tags || []),
+            ]
+              .join(" ")
+              .toLowerCase();
+            return hay.includes(filterQ);
+          })
+        : list;
+
+      elHistoryCountLabel.textContent = filterQ
+        ? `${shown.length} of ${list.length} watched videos`
+        : `${list.length} watched video${list.length === 1 ? "" : "s"}${!userPrefs.saveWatchHistory ? " · Paused" : ""}`;
+      syncHistoryBadges();
+
+      if (shown.length === 0) {
+        elHistoryGrid.innerHTML = `
+          <div style="grid-column: 1 / -1; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 8px; padding: 36px 20px; text-align: center; color: var(--text-secondary);">
+            <strong style="display:block; color:var(--text); font-size:15px; margin-bottom:6px;">
+              ${list.length === 0 ? "No Watch History Yet" : "No Matching History Items"}
+            </strong>
+            <span style="font-size:13px;">
+              ${
+                list.length === 0
+                  ? userPrefs.saveWatchHistory
+                    ? "Videos you watch will appear here locally on your device for easy re-watching."
+                    : "Watch History is currently paused. Click 'Resume History' above to start recording."
+                  : "Try clearing the filter box above."
+              }
+            </span>
+          </div>`;
+        return;
+      }
+
+      elHistoryGrid.innerHTML = shown
+        .map((v) => {
+          let card = createVideoCardHtml(v, true);
+          const durSec = Number(v.duration_seconds) || 0;
+          const progSec = Number(v.progress_sec) || 0;
+          const pct = durSec > 0 && progSec > 0 ? Math.min(100, Math.max(3, Math.round((progSec / durSec) * 100))) : 0;
+          const extraThumb =
+            `<button type="button" class="vcard-remove-hist" data-del-hist="${esc(v.id)}" title="Remove from Watch History">&times;</button>` +
+            (pct > 0 ? `<div class="vcard-watched-track"><div class="vcard-watched-fill" style="width:${pct}%"></div></div>` : "");
+          card = card.replace("</a>", `${extraThumb}</a>`);
+          card = card.replace(
+            '<div class="vcard-subrow">',
+            `<div class="vcard-hist-when">${esc(formatRelativeTimeAgo(v.watched_at))}${progSec > 5 ? ` · Resumable (${fmtClock(progSec)})` : ""}</div><div class="vcard-subrow">`
+          );
+          return card;
+        })
+        .join("");
+
+      wireGridEvents(elHistoryGrid);
+      elHistoryGrid.querySelectorAll("[data-del-hist]").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const id = btn.getAttribute("data-del-hist");
+          const updated = loadWatchHistoryList().filter((item) => item.id !== id);
+          saveWatchHistoryList(updated);
+          renderHistoryView();
+        });
+      });
+    }
+
+    function recordSearchHistory(query) {
+      if (!userPrefs.saveSearchHistory) return;
+      const q = (query || "").trim();
+      if (q.length < 2) return;
+      const list = loadSearchHistoryList().filter((item) => item.toLowerCase() !== q.toLowerCase());
+      list.unshift(q);
+      saveSearchHistoryList(list);
+    }
+
+    function renderRecentSearchesDropdown() {
+      const list = loadSearchHistoryList();
+      if (!list.length || state.searchMode !== "global" && state.activeView === "browse") {
+        // Still show recent searches if user explicitly switched to Search PH or is outside browse
+      }
+      if (!list.length) {
+        elAcDropdown.classList.remove("open");
+        return;
+      }
+      let html = `
+        <div class="ac-head-row">
+          <span class="ac-group-label" style="padding:0;">Recent Searches</span>
+          <button type="button" class="ac-clear-btn" id="acClearRecentBtn">Clear All</button>
+        </div>`;
+      html += list
+        .slice(0, 8)
+        .map(
+          (term) => `
+          <div class="ac-row" data-ac-recent="${esc(term)}" style="cursor:pointer;">
+            <span style="display:flex; align-items:center; gap:8px; min-width:0; overflow:hidden; text-overflow:ellipsis;">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="opacity:0.65; flex-shrink:0;">
+                <circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/>
+              </svg>
+              <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(term)}</span>
+            </span>
+            <button type="button" class="ac-hist-del" data-del-recent="${esc(term)}" title="Remove">&times;</button>
+          </div>`
+        )
+        .join("");
+
+      elAcDropdown.innerHTML = html;
+      acFocusIdx = -1;
+      elAcDropdown.classList.add("open");
+
+      const clearBtn = document.getElementById("acClearRecentBtn");
+      if (clearBtn) {
+        clearBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          saveSearchHistoryList([]);
+          elAcDropdown.classList.remove("open");
+        });
+      }
+
+      elAcDropdown.querySelectorAll("[data-del-recent]").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const t = btn.getAttribute("data-del-recent") || "";
+          saveSearchHistoryList(loadSearchHistoryList().filter((x) => x !== t));
+          renderRecentSearchesDropdown();
+        });
+      });
+
+      elAcDropdown.querySelectorAll("[data-ac-recent]").forEach((row) => {
+        row.addEventListener("click", (e) => {
+          if (e.target.closest("[data-del-recent]")) return;
+          const term = row.getAttribute("data-ac-recent") || "";
+          elAcDropdown.classList.remove("open");
+          elSearchModeSelect.value = "global";
+          syncTopbarControls();
+          elSearchInput.value = term;
+          elSearchClearBtn.classList.add("visible");
+          fetchGlobalSearch(term, 1);
+        });
+      });
+    }
+
+    function parseSemverArr(vStr) {
+      const nums = String(vStr || "")
+        .replace(/^[vV]/, "")
+        .split(/[^0-9]+/)
+        .filter(Boolean)
+        .map((n) => Number(n) || 0);
+      while (nums.length < 3) nums.push(0);
+      return nums;
+    }
+
+    function isRemoteVersionNewer(remoteVer, localVer) {
+      const a = parseSemverArr(remoteVer);
+      const b = parseSemverArr(localVer);
+      for (let i = 0; i < 3; i++) {
+        if (a[i] > b[i]) return true;
+        if (a[i] < b[i]) return false;
+      }
+      return false;
+    }
+
+    function syncVersionBadges(ver) {
+      if (!ver) return;
+      APP_VERSION = String(ver).replace(/^[vV]/, "");
+      const label = `v${APP_VERSION}`;
+      elDrawerVerPill.textContent = label;
+      elSettingsVerBadge.textContent = label;
+      elDrawerFooterVer.textContent = `PH-Explorer ${label}`;
+    }
+
+    function showUpdatePromptModal(info, isPreview = false) {
+      const curTag = `v${info.current_version || APP_VERSION}`;
+      const nextTag = info.latest_tag || `v${info.latest_version}`;
+      elUpdateVersionPill.textContent = `${curTag} → ${nextTag}`;
+      elUpdateReleaseTitleBox.textContent =
+        info.release_name || `${nextTag} — Latest GitHub Release`;
+      elOpenLatestReleaseLink.href = info.release_url || GITHUB_RELEASES_URL;
+      document.getElementById("skipUpdateVersionBtn").style.display = isPreview ? "none" : "inline-block";
+      if (!state.stealthMode) {
+        if (!elVideo.paused && state.activeView === "watch") elVideo.pause();
+        elUpdatePromptModal.classList.add("open");
+      }
+    }
+
+    function dismissUpdatePrompt() {
+      elUpdatePromptModal.classList.remove("open");
+      try {
+        sessionStorage.setItem("phx_dismissed_update_session", "1");
+      } catch (_) {}
+    }
+
+    async function checkForAppUpdates({ manual = false, preview = false } = {}) {
+      if (preview) {
+        showUpdatePromptModal(
+          {
+            current_version: APP_VERSION,
+            latest_version: "9.9.0",
+            latest_tag: "vNext (Preview)",
+            release_name: "Preview Mode — This is how users are notified when a newer release lands on GitHub!",
+            release_url: GITHUB_RELEASES_URL,
+          },
+          true
+        );
+        return;
+      }
+
+      if (manual) {
+        elSettingsUpdateStatusText.innerHTML = "Checking GitHub Releases...";
+      }
+
+      let data = null;
+      try {
+        const resp = await fetch(apiUrl(`/api/update_check${manual ? "?force=1" : ""}`));
+        if (resp.ok) data = await resp.json();
+      } catch (_) {}
+
+      // Client-side direct GitHub fallback if needed
+      if (!data || !data.ok) {
+        try {
+          const ghResp = await fetch("https://api.github.com/repos/Ultron20U/PH-Explorer/releases/latest", {
+            headers: { Accept: "application/vnd.github+json" },
+          });
+          if (ghResp.ok) {
+            const ghJson = await ghResp.json();
+            const tag = String(ghJson.tag_name || "").trim();
+            const latestVer = tag.replace(/^[vV]/, "");
+            if (latestVer) {
+              data = {
+                ok: true,
+                current_version: APP_VERSION,
+                latest_version: latestVer,
+                latest_tag: tag.startsWith("v") ? tag : `v${latestVer}`,
+                release_name: ghJson.name || tag,
+                release_url: GITHUB_RELEASES_URL,
+                update_available: isRemoteVersionNewer(latestVer, APP_VERSION),
+              };
+            }
+          }
+        } catch (err) {
+          lastApiErrorMsg = String(err);
+        }
+      }
+
+      if (!data || !data.ok) {
+        if (manual) {
+          elSettingsUpdateStatusText.innerHTML = `Running <strong>v${esc(APP_VERSION)}</strong> · <span style="color:#fca5a5;">Could not reach GitHub</span>`;
+        }
+        return;
+      }
+
+      if (data.current_version) syncVersionBadges(data.current_version);
+      const hasNew = Boolean(
+        data.update_available || isRemoteVersionNewer(data.latest_version, APP_VERSION)
+      );
+      latestUpdateInfo = { ...data, update_available: hasNew };
+
+      if (hasNew) {
+        elNavDrawerDot.classList.add("visible");
+        elDrawerUpdateItemBtn.style.display = "flex";
+        elDrawerUpdateItemText.textContent = `Update to ${data.latest_tag}`;
+        elSettingsUpdateStatusText.innerHTML = `Update available: <strong style="color:var(--accent);">${esc(data.latest_tag)}</strong> (running v${esc(APP_VERSION)})`;
+
+        const skippedTag = localStorage.getItem("phx_skipped_update_tag") || "";
+        let dismissedSession = false;
+        try {
+          dismissedSession = sessionStorage.getItem("phx_dismissed_update_session") === "1";
+        } catch (_) {}
+
+        if (manual || (!dismissedSession && skippedTag !== data.latest_tag)) {
+          showUpdatePromptModal(latestUpdateInfo, false);
+        }
+      } else {
+        elDrawerUpdateItemBtn.style.display = "none";
+        elSettingsUpdateStatusText.innerHTML = `Up to date · Running <strong>v${esc(APP_VERSION)}</strong> (Latest on GitHub: ${esc(data.latest_tag || "v" + APP_VERSION)})`;
+        if (manual) {
+          showPlayerToast(`You're on the latest version (v${APP_VERSION})`);
+        }
+      }
+    }
+
+    function renderDebugDiagnostics() {
+      let lsBytes = 0;
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i) || "";
+          lsBytes += k.length + (localStorage.getItem(k) || "").length;
+        }
+      } catch (_) {}
+      const info = {
+        app_version: `v${APP_VERSION}`,
+        ui_layout: userPrefs.uiLayout,
+        preferred_quality: `${userPrefs.preferredQuality}p`,
+        active_view: state.activeView,
+        feed_type: state.feedType,
+        country: `${state.country || "Auto"} (${state.countryCode || state.selectedCc || "auto"})`,
+        stream_engine: state.streamEngine,
+        selected_stream_quality: state.selectedQuality ? `${state.selectedQuality}p` : "none",
+        watch_history_items: loadWatchHistoryList().length,
+        search_history_items: loadSearchHistoryList().length,
+        local_storage_kb: `${(lsBytes / 1024).toFixed(1)} KB`,
+        viewport: `${window.innerWidth}x${window.innerHeight} (dpr ${window.devicePixelRatio || 1})`,
+        android_bridge: Boolean(window.AndroidBridge),
+        hls_supported: Boolean(window.Hls && window.Hls.isSupported()),
+        latest_github_check: latestUpdateInfo ? latestUpdateInfo.latest_tag : "pending",
+        last_error: lastApiErrorMsg || subs.lastError || "none",
+      };
+      elDebugInfoPre.textContent = JSON.stringify(info, null, 2);
+      return info;
+    }
+
+    function openAppSettings() {
+      closeSideDrawer();
+      if (!elVideo.paused && state.activeView === "watch") elVideo.pause();
+      elPrefSaveWatchHistToggle.checked = userPrefs.saveWatchHistory;
+      elPrefSaveSearchHistToggle.checked = userPrefs.saveSearchHistory;
+      syncHistoryBadges();
+      applyPreferredQuality(userPrefs.preferredQuality);
+      if (elSettingsDebugDetails.open) renderDebugDiagnostics();
+      elAppSettingsModal.classList.add("open");
+    }
+
+    function closeAppSettings() {
+      elAppSettingsModal.classList.remove("open");
+    }
+
+    function renderDrawerCountries() {
+      const activeObj = COUNTRIES.find((c) => c.cc === state.selectedCc) || COUNTRIES[0];
+      elDrawerRegionLabel.textContent = state.selectedCc
+        ? state.selectedCc.toUpperCase()
+        : state.countryCode || "Auto";
+      elDrawerRegionList.innerHTML = COUNTRIES.map(
+        (c) => `
+        <button type="button" class="region-opt ${c.cc === state.selectedCc ? "active" : ""}" data-drawer-cc="${c.cc}">
+          <span>${esc(c.label)}</span>
+          ${c.cc ? `<span style="font-size:11px; opacity:0.65;">${esc(c.cc.toUpperCase())}</span>` : ""}
+        </button>`
+      ).join("");
+      elDrawerRegionList.querySelectorAll("[data-drawer-cc]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.selectedCc = btn.getAttribute("data-drawer-cc") || "";
+          renderCountryMenu();
+          renderDrawerCountries();
+          closeSideDrawer();
+          if (state.activeView !== "browse") switchMainView("browse");
+          fetchHottestFeed(1);
+        });
+      });
+    }
+
+    /* ======================================================================
        COUNTRY SWITCHER ("Hottest in ...")
        ====================================================================== */
     function renderCountryMenu() {
@@ -3885,6 +5295,7 @@
           state.selectedCc = btn.getAttribute("data-cc") || "";
           elRegionMenu.classList.remove("open");
           renderCountryMenu();
+          renderDrawerCountries();
           if (state.activeView !== "browse") switchMainView("browse");
           fetchHottestFeed(1);
         });
@@ -3912,7 +5323,8 @@
     async function runAutocomplete(q) {
       const trimmed = (q || "").trim();
       if (trimmed.length < 2) {
-        elAcDropdown.classList.remove("open");
+        if (!trimmed) renderRecentSearchesDropdown();
+        else elAcDropdown.classList.remove("open");
         return;
       }
       try {
@@ -3992,9 +5404,12 @@
       }
       state.activeView = targetView;
       elBrowseView.style.display = targetView === "browse" ? "block" : "none";
+      elHistoryView.style.display = targetView === "history" ? "block" : "none";
       elDownloadsView.style.display = targetView === "downloads" ? "block" : "none";
       elWatchView.style.display = targetView === "watch" ? "block" : "none";
       elDownloadsNavBtn.classList.toggle("active-tab", targetView === "downloads");
+      if (targetView === "history") renderHistoryView();
+      syncDrawerActiveStates();
       syncTopbarControls();
     }
 
@@ -4006,6 +5421,14 @@
       elPerformerOrderSelect.style.display =
         inBrowse && state.feedType === "performer" ? "inline-flex" : "none";
       elSortSelect.style.display = inBrowse ? "inline-flex" : "none";
+
+      elModernGlobalOrderSelect.style.display =
+        inBrowse && state.feedType === "search" ? "inline-flex" : "none";
+      elModernSortSelect.style.display = inBrowse ? "inline-flex" : "none";
+      elModernSortSelect.value = state.sortBy;
+      elModernGlobalOrderSelect.value = state.globalOrdering;
+      elModernPerfOrderSelect.value = state.performerOrdering;
+      syncDrawerActiveStates();
 
       elSearchInput.placeholder =
         state.searchMode === "global"
@@ -4057,9 +5480,13 @@
         } else {
           elRegionCode.style.display = "none";
         }
+        elDrawerRegionLabel.textContent = state.selectedCc
+          ? state.selectedCc.toUpperCase()
+          : state.countryCode || "Auto";
         renderBrowseView();
       } catch (err) {
         console.error(err);
+        lastApiErrorMsg = String(err);
         elOfflineAlert.classList.add("visible");
         elBrowseGrid.innerHTML = "";
         elBrowseStats.textContent = "Connection error";
@@ -4069,6 +5496,7 @@
     async function fetchGlobalSearch(query, page = 1) {
       const q = (query || "").trim();
       if (!q) return fetchHottestFeed(1);
+      if (page === 1) recordSearchHistory(q);
 
       state.feedType = "search";
       state.currentPerformer = null;
@@ -4493,8 +5921,12 @@
           );
           elDlNavBadge.textContent = `${avgPct}%`;
           elDlNavBadge.classList.add("visible");
+          elDrawerDownloadsBadge.textContent = `${avgPct}%`;
+          elDrawerDownloadsBadge.classList.add("accent");
           scheduleDownloadPoll(900);
         } else {
+          elDrawerDownloadsBadge.classList.remove("accent");
+          elDrawerDownloadsBadge.textContent = String(files.length);
           if (files.length > 0) {
             elDlNavBadge.textContent = String(files.length);
             elDlNavBadge.classList.add("visible");
@@ -4743,6 +6175,9 @@
 
     async function openWatchPlayer(vid, pushHash = true) {
       if (!vid) return;
+      if (state.activeView !== "watch") {
+        state.returnView = state.activeView;
+      }
       if (state.activeView === "browse") {
         state.savedScrollY = window.scrollY;
       }
@@ -4777,7 +6212,9 @@
         }
       }
 
-      if (state.feedType === "performer" && state.currentPerformer) {
+      if (state.returnView === "history") {
+        elBackToBrowseLabel.textContent = "Back to Watch History";
+      } else if (state.feedType === "performer" && state.currentPerformer) {
         elBackToBrowseLabel.textContent = `Back to ${state.currentPerformer.name}`;
       } else if (state.feedType === "search") {
         elBackToBrowseLabel.textContent = `Back to Search ("${state.globalQuery}")`;
@@ -4785,7 +6222,7 @@
         elBackToBrowseLabel.textContent = `Back to Hottest${state.country ? " in " + state.country : ""}`;
       }
 
-      const hint = findCachedVideo(vid);
+      const hint = findCachedVideo(vid) || loadWatchHistoryList().find((item) => item.id === vid);
       const phOriginalUrl = `https://www.pornhub.com/view_video.php?viewkey=${encodeURIComponent(vid)}`;
       elTopWatchPhBtn.href = phOriginalUrl;
       elMainWatchPhBtn.href = phOriginalUrl;
@@ -4813,6 +6250,7 @@
 
         state.watchData = data;
         const v = data.video;
+        recordWatchHistory(v);
         if (!state.stealthMode) {
           document.title = `${v.title} — PH Explorer`;
         } else {
@@ -4833,6 +6271,8 @@
         renderCommentsBlock(data.comments || { total: 0, items: [] });
       } catch (err) {
         console.error("Watch fetch failed:", err);
+        lastApiErrorMsg = String(err);
+        if (hint) recordWatchHistory(hint);
         elPlayerStage.classList.remove("buffering");
         showPlayerToast("Direct stream unavailable — switching to official embed");
         enableEmbedFallback();
@@ -4999,7 +6439,8 @@
         return;
       }
 
-      const chosen = mp4List.find((m) => m.quality === dlSelectedQuality) || mp4List[0];
+      const chosen =
+        pickPreferredStream(mp4List, dlSelectedQuality || userPrefs.preferredQuality) || mp4List[0];
       dlSelectedQuality = chosen.quality;
 
       const applySelection = (item) => {
@@ -5078,8 +6519,15 @@
       );
     }
 
+    document.getElementById("closeDlMenuBtn").addEventListener("click", (e) => {
+      e.stopPropagation();
+      elDlQualityMenu.classList.remove("open");
+    });
+
     elDlCaretBtn.addEventListener("click", (e) => {
       e.stopPropagation();
+      const rect = elDlSplitWrap.getBoundingClientRect();
+      elDlQualityMenu.classList.toggle("align-left", rect.right < 265);
       const isOpen = elDlQualityMenu.classList.toggle("open");
       if (isOpen) probeDownloadSizesOnce();
     });
@@ -5090,21 +6538,34 @@
 
       setupDownloadPicker(mp4List, titleStr, vid);
 
+      let startSec = 0;
+      if (state.returnView === "history") {
+        const histItem = loadWatchHistoryList().find((h) => h.id === vid);
+        if (histItem && Number(histItem.progress_sec) > 5) {
+          const d = Number(histItem.duration_seconds) || 0;
+          if (!d || histItem.progress_sec < d - 12) {
+            startSec = Number(histItem.progress_sec);
+            showPlayerToast(`Resumed at ${fmtClock(startSec)}`);
+          }
+        }
+      }
+
       const canUseHls = hlsList.length > 0 && window.Hls && window.Hls.isSupported();
       if (canUseHls) {
         state.streamEngine = "hls";
-        const pref = hlsList.find((x) => x.quality === 1080) || hlsList[0];
+        const pref = pickPreferredStream(hlsList, userPrefs.preferredQuality) || hlsList[0];
         state.selectedQuality = pref.quality;
-        loadStreamUrl(pref.url, "hls", 0, true);
+        loadStreamUrl(pref.url, "hls", startSec, true);
       } else if (mp4List.length > 0) {
         state.streamEngine = "mp4";
-        const pref = mp4List.find((x) => x.quality === 720) || mp4List[0];
+        const pref = pickPreferredStream(mp4List, userPrefs.preferredQuality) || mp4List[0];
         state.selectedQuality = pref.quality;
-        loadStreamUrl(pref.url, "mp4", 0, true);
+        loadStreamUrl(pref.url, "mp4", startSec, true);
       } else if (hlsList.length > 0 && elVideo.canPlayType("application/vnd.apple.mpegurl")) {
         state.streamEngine = "mp4";
-        state.selectedQuality = hlsList[0].quality;
-        loadStreamUrl(hlsList[0].url, "native-hls", 0, true);
+        const pref = pickPreferredStream(hlsList, userPrefs.preferredQuality) || hlsList[0];
+        state.selectedQuality = pref.quality;
+        loadStreamUrl(pref.url, "native-hls", startSec, true);
       } else {
         enableEmbedFallback();
         return;
@@ -5572,6 +7033,8 @@
       } else {
         elTimeReadout.textContent = `${fmtClock(cur)} / ${fmtClock(dur)}`;
       }
+
+      maybeSaveWatchProgress(cur, dur);
     }
 
     function updateAbLoopUI() {
@@ -6104,6 +7567,18 @@
         flashChoresReturnHint();
         return "handled";
       }
+      if (elSideNavDrawer.classList.contains("open")) {
+        closeSideDrawer();
+        return "handled";
+      }
+      if (elAppSettingsModal.classList.contains("open")) {
+        closeAppSettings();
+        return "handled";
+      }
+      if (elUpdatePromptModal.classList.contains("open")) {
+        dismissUpdatePrompt();
+        return "handled";
+      }
       if (elStealthIntroModal.classList.contains("open")) {
         closeStealthIntro();
         return "handled";
@@ -6114,6 +7589,10 @@
       }
       if (elShortcutsModal.classList.contains("open")) {
         elShortcutsModal.classList.remove("open");
+        return "handled";
+      }
+      if (elDlQualityMenu.classList.contains("open")) {
+        elDlQualityMenu.classList.remove("open");
         return "handled";
       }
       if (elSettingsMenu.classList.contains("open")) {
@@ -6129,8 +7608,16 @@
         document.exitFullscreen().catch(() => {});
         return "handled";
       }
-      if (state.activeView === "watch" || state.activeView === "downloads") {
+      if (state.activeView === "watch") {
         destroyActiveMedia();
+        if (state.returnView === "history") {
+          switchMainView("history", true);
+        } else {
+          switchMainView("browse", true);
+        }
+        return "handled";
+      }
+      if (state.activeView === "downloads" || state.activeView === "history") {
         switchMainView("browse", true);
         return "handled";
       }
@@ -6350,6 +7837,14 @@
         else renderBrowseView();
       } else if (elSearchInput.value.trim().length >= 2) {
         runAutocomplete(elSearchInput.value);
+      } else if (!elSearchInput.value.trim()) {
+        renderRecentSearchesDropdown();
+      }
+    });
+
+    elSearchInput.addEventListener("focus", () => {
+      if (!elSearchInput.value.trim() && (state.searchMode === "global" || state.activeView !== "browse")) {
+        renderRecentSearchesDropdown();
       }
     });
 
@@ -6363,6 +7858,8 @@
       clearTimeout(acTimer);
       if (val.trim().length >= 2 && (state.searchMode === "global" || state.activeView !== "browse")) {
         acTimer = setTimeout(() => runAutocomplete(val), 180);
+      } else if (!val.trim() && (state.searchMode === "global" || state.activeView !== "browse")) {
+        renderRecentSearchesDropdown();
       } else {
         elAcDropdown.classList.remove("open");
       }
@@ -6413,11 +7910,27 @@
 
     elSortSelect.addEventListener("change", () => {
       state.sortBy = elSortSelect.value;
+      elModernSortSelect.value = state.sortBy;
+      if (state.activeView === "browse") renderBrowseView();
+    });
+
+    elModernSortSelect.addEventListener("change", () => {
+      state.sortBy = elModernSortSelect.value;
+      elSortSelect.value = state.sortBy;
       if (state.activeView === "browse") renderBrowseView();
     });
 
     elGlobalOrderSelect.addEventListener("change", () => {
       state.globalOrdering = elGlobalOrderSelect.value;
+      elModernGlobalOrderSelect.value = state.globalOrdering;
+      if (state.feedType === "search" && state.globalQuery) {
+        fetchGlobalSearch(state.globalQuery, 1);
+      }
+    });
+
+    elModernGlobalOrderSelect.addEventListener("change", () => {
+      state.globalOrdering = elModernGlobalOrderSelect.value;
+      elGlobalOrderSelect.value = state.globalOrdering;
       if (state.feedType === "search" && state.globalQuery) {
         fetchGlobalSearch(state.globalQuery, 1);
       }
@@ -6425,6 +7938,18 @@
 
     elPerformerOrderSelect.addEventListener("change", () => {
       state.performerOrdering = elPerformerOrderSelect.value;
+      elModernPerfOrderSelect.value = state.performerOrdering;
+      if (state.feedType === "performer" && state.currentPerformer) {
+        openPerformerFeed(
+          { path: state.currentPerformer.path, name: state.currentPerformer.name },
+          1
+        );
+      }
+    });
+
+    elModernPerfOrderSelect.addEventListener("change", () => {
+      state.performerOrdering = elModernPerfOrderSelect.value;
+      elPerformerOrderSelect.value = state.performerOrdering;
       if (state.feedType === "performer" && state.currentPerformer) {
         openPerformerFeed(
           { path: state.currentPerformer.path, name: state.currentPerformer.name },
@@ -6442,11 +7967,173 @@
       }
     });
 
+    elClassicHistoryBtn.addEventListener("click", () => {
+      if (state.activeView === "history") {
+        switchMainView("browse", true);
+      } else {
+        switchMainView("history", true);
+      }
+    });
+
+    elClassicSettingsBtn.addEventListener("click", openAppSettings);
+
+    // Side Drawer Wiring
+    elNavDrawerToggleBtn.addEventListener("click", openSideDrawer);
+    elCloseSideDrawerBtn.addEventListener("click", closeSideDrawer);
+    elSideNavBackdrop.addEventListener("click", closeSideDrawer);
+    elDrawerBrandHome.addEventListener("click", () => {
+      closeSideDrawer();
+      resetToHottest();
+    });
+    elDrawerHomeBtn.addEventListener("click", () => {
+      closeSideDrawer();
+      resetToHottest();
+    });
+    elDrawerHistoryBtn.addEventListener("click", () => {
+      closeSideDrawer();
+      switchMainView("history", true);
+    });
+    elDrawerDownloadsBtn.addEventListener("click", () => {
+      closeSideDrawer();
+      switchMainView("downloads", true);
+      refreshDownloadsState();
+    });
+    elDrawerRegionToggleBtn.addEventListener("click", () => {
+      renderDrawerCountries();
+      elDrawerRegionList.classList.toggle("open");
+    });
+    elDrawerSettingsBtn.addEventListener("click", openAppSettings);
+    elDrawerRefreshBtn.addEventListener("click", () => {
+      closeSideDrawer();
+      elRefreshBtn.click();
+    });
+    elDrawerStealthBtn.addEventListener("click", () => {
+      closeSideDrawer();
+      document.getElementById("stealthQuickBtn").click();
+    });
+    elDrawerFeedbackBtn.addEventListener("click", () => {
+      closeSideDrawer();
+      document.getElementById("feedbackNavBtn").click();
+    });
+    elDrawerUpdateItemBtn.addEventListener("click", () => {
+      closeSideDrawer();
+      if (latestUpdateInfo && latestUpdateInfo.update_available) {
+        showUpdatePromptModal(latestUpdateInfo, false);
+      } else {
+        checkForAppUpdates({ manual: true });
+      }
+    });
+
+    // Watch History Toolbar Wiring
+    elHistoryFilterInput.addEventListener("input", renderHistoryView);
+    elHistoryPauseToggleBtn.addEventListener("click", () => {
+      userPrefs.saveWatchHistory = !userPrefs.saveWatchHistory;
+      localStorage.setItem("phx_save_watch_hist", userPrefs.saveWatchHistory ? "1" : "0");
+      renderHistoryView();
+    });
+    elHistoryClearAllBtn.addEventListener("click", () => {
+      if (loadWatchHistoryList().length === 0) return;
+      saveWatchHistoryList([]);
+      renderHistoryView();
+    });
+    elHistoryBackBtn.addEventListener("click", () => switchMainView("browse", true));
+
+    // App Settings Modal Wiring
+    document.getElementById("closeAppSettingsBtn").addEventListener("click", closeAppSettings);
+    document.getElementById("doneAppSettingsBtn").addEventListener("click", closeAppSettings);
+    elAppSettingsModal.addEventListener("click", (e) => {
+      if (e.target === elAppSettingsModal) closeAppSettings();
+    });
+
+    elUiLayoutChoices.querySelectorAll("[data-ui-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => applyUiLayout(btn.getAttribute("data-ui-mode")));
+    });
+
+    elPrefQualityPills.querySelectorAll("[data-pref-q]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const q = Number(btn.getAttribute("data-pref-q"));
+        applyPreferredQuality(q);
+      });
+    });
+
+    elPrefSaveWatchHistToggle.addEventListener("change", () => {
+      userPrefs.saveWatchHistory = elPrefSaveWatchHistToggle.checked;
+      localStorage.setItem("phx_save_watch_hist", userPrefs.saveWatchHistory ? "1" : "0");
+      syncHistoryBadges();
+      if (state.activeView === "history") renderHistoryView();
+    });
+
+    elPrefSaveSearchHistToggle.addEventListener("change", () => {
+      userPrefs.saveSearchHistory = elPrefSaveSearchHistToggle.checked;
+      localStorage.setItem("phx_save_search_hist", userPrefs.saveSearchHistory ? "1" : "0");
+    });
+
+    document.getElementById("settingsClearWatchHistBtn").addEventListener("click", () => {
+      saveWatchHistoryList([]);
+      if (state.activeView === "history") renderHistoryView();
+      if (elSettingsDebugDetails.open) renderDebugDiagnostics();
+    });
+
+    document.getElementById("settingsClearSearchHistBtn").addEventListener("click", () => {
+      saveSearchHistoryList([]);
+      if (elSettingsDebugDetails.open) renderDebugDiagnostics();
+    });
+
+    document.getElementById("manualCheckUpdateBtn").addEventListener("click", () => {
+      checkForAppUpdates({ manual: true });
+    });
+
+    elSettingsDebugDetails.addEventListener("toggle", () => {
+      if (elSettingsDebugDetails.open) renderDebugDiagnostics();
+    });
+
+    document.getElementById("copyDebugInfoBtn").addEventListener("click", async () => {
+      const txt = JSON.stringify(renderDebugDiagnostics(), null, 2);
+      try {
+        await navigator.clipboard.writeText(txt);
+        document.getElementById("copyDebugInfoBtn").textContent = "Copied!";
+        setTimeout(() => {
+          document.getElementById("copyDebugInfoBtn").textContent = "Copy Debug Info";
+        }, 1600);
+      } catch (_) {}
+    });
+
+    document.getElementById("previewUpdatePopupBtn").addEventListener("click", () => {
+      closeAppSettings();
+      checkForAppUpdates({ preview: true });
+    });
+
+    // Update Prompt Modal Wiring
+    document.getElementById("closeUpdateModalBtn").addEventListener("click", dismissUpdatePrompt);
+    document.getElementById("dismissUpdateBtn").addEventListener("click", dismissUpdatePrompt);
+    document.getElementById("openLatestReleaseLink").addEventListener("click", dismissUpdatePrompt);
+    document.getElementById("skipUpdateVersionBtn").addEventListener("click", () => {
+      if (latestUpdateInfo && latestUpdateInfo.latest_tag) {
+        localStorage.setItem("phx_skipped_update_tag", latestUpdateInfo.latest_tag);
+      }
+      dismissUpdatePrompt();
+    });
+    elUpdatePromptModal.addEventListener("click", (e) => {
+      if (e.target === elUpdatePromptModal) dismissUpdatePrompt();
+    });
+
+    // Global Escape to close drawer / modals cleanly
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !state.stealthMode) {
+        if (elSideNavDrawer.classList.contains("open")) closeSideDrawer();
+        if (elAppSettingsModal.classList.contains("open")) closeAppSettings();
+        if (elUpdatePromptModal.classList.contains("open")) dismissUpdatePrompt();
+        if (elDlQualityMenu.classList.contains("open")) elDlQualityMenu.classList.remove("open");
+      }
+    });
+
     elDlBackBtn.addEventListener("click", () => switchMainView("browse", true));
     elPerfExitBtn.addEventListener("click", resetToHottest);
 
     elRefreshBtn.addEventListener("click", () => {
-      if (state.activeView === "downloads") {
+      if (state.activeView === "history") {
+        renderHistoryView();
+      } else if (state.activeView === "downloads") {
         refreshDownloadsState();
       } else if (state.activeView === "watch" && state.currentWatchId && !state.isLocalWatch) {
         openWatchPlayer(state.currentWatchId, false);
@@ -6479,6 +8166,8 @@
       if (state.isLocalWatch) {
         switchMainView("downloads", true);
         refreshDownloadsState();
+      } else if (state.returnView === "history") {
+        switchMainView("history", true);
       } else {
         switchMainView("browse", true);
         window.scrollTo({ top: state.savedScrollY, behavior: "instant" });
@@ -6528,8 +8217,12 @@
 
     // Boot
     (function init() {
+      applyUiLayout(userPrefs.uiLayout);
+      applyPreferredQuality(userPrefs.preferredQuality);
+      syncHistoryBadges();
       renderCountryMenu();
       refreshDownloadsState();
+      checkForAppUpdates({ manual: false });
       const m = window.location.hash.match(/^#watch=(.+)$/);
       if (m) {
         fetchHottestFeed(1);

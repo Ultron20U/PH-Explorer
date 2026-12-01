@@ -41,6 +41,9 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(os.environ.get("PORT", "8765"))
+APP_VERSION = "1.4.0"
+GITHUB_REPO = "Ultron20U/PH-Explorer"
+GITHUB_LATEST_RELEASE_URL = f"https://github.com/{GITHUB_REPO}/releases/latest"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.environ.get("PHE_DATA_DIR") or BASE_DIR
 DOWNLOADS_DIR = os.path.join(DATA_DIR, "Downloads")
@@ -76,6 +79,103 @@ def cache_set(key, val):
     if len(_CACHE) > 600:
         _CACHE.clear()
     _CACHE[key] = (time.time(), val)
+
+
+def _parse_version_tuple(v_str):
+    nums = [int(x) for x in re.findall(r"\d+", str(v_str or "").strip())]
+    while len(nums) < 3:
+        nums.append(0)
+    return tuple(nums[:4])
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def check_github_latest_release(force=False):
+    if not force:
+        cached = cache_get("github_latest_release", ttl=1800)
+        if cached:
+            return cached
+
+    api_url = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+    tag_name = ""
+    rel_name = ""
+    tag_url = GITHUB_LATEST_RELEASE_URL
+    published_at = ""
+    last_err = ""
+
+    try:
+        req = urllib.request.Request(
+            api_url,
+            headers={
+                "Accept": "application/vnd.github+json",
+                "User-Agent": f"PH-Explorer/{APP_VERSION}",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            tag_name = str(data.get("tag_name") or "").strip()
+            rel_name = str(data.get("name") or tag_name).strip()
+            tag_url = str(data.get("html_url") or GITHUB_LATEST_RELEASE_URL).strip()
+            published_at = str(data.get("published_at") or "").strip()
+    except Exception as exc:
+        last_err = str(exc)
+
+    # Zero-rate-limit fallback via GitHub /releases/latest 302 redirect Location header
+    if not tag_name:
+        try:
+            opener = urllib.request.build_opener(_NoRedirectHandler())
+            req = urllib.request.Request(
+                GITHUB_LATEST_RELEASE_URL,
+                headers={"User-Agent": f"PH-Explorer/{APP_VERSION}"},
+            )
+            try:
+                with opener.open(req, timeout=6) as resp:
+                    final_u = resp.geturl() or ""
+                    m = re.search(r"/releases/tag/([^/?#]+)", final_u)
+                    if m:
+                        tag_name = urllib.parse.unquote(m.group(1)).strip()
+            except urllib.error.HTTPError as he:
+                loc = he.headers.get("Location") or ""
+                m = re.search(r"/releases/tag/([^/?#]+)", loc)
+                if m:
+                    tag_name = urllib.parse.unquote(m.group(1)).strip()
+                    tag_url = urllib.parse.urljoin("https://github.com", loc)
+                else:
+                    last_err = f"HTTP {he.code}"
+        except Exception as exc:
+            last_err = str(exc)
+
+    if not tag_name:
+        return {
+            "ok": False,
+            "current_version": APP_VERSION,
+            "latest_version": APP_VERSION,
+            "latest_tag": f"v{APP_VERSION}",
+            "release_name": "",
+            "release_url": GITHUB_LATEST_RELEASE_URL,
+            "tag_url": GITHUB_LATEST_RELEASE_URL,
+            "update_available": False,
+            "error": last_err or "Could not reach GitHub",
+        }
+
+    latest_ver = tag_name.lstrip("vV").strip() or APP_VERSION
+    is_newer = _parse_version_tuple(latest_ver) > _parse_version_tuple(APP_VERSION)
+    result = {
+        "ok": True,
+        "current_version": APP_VERSION,
+        "latest_version": latest_ver,
+        "latest_tag": tag_name if tag_name.lower().startswith("v") else f"v{latest_ver}",
+        "release_name": rel_name or tag_name,
+        "release_url": GITHUB_LATEST_RELEASE_URL,
+        "tag_url": tag_url or GITHUB_LATEST_RELEASE_URL,
+        "published_at": published_at,
+        "update_available": bool(is_newer),
+    }
+    cache_set("github_latest_release", result)
+    return result
 
 
 def is_allowed_media_host(url):
@@ -2209,7 +2309,11 @@ class AppHandler(SimpleHTTPRequestHandler):
         qs = urllib.parse.parse_qs(parsed.query)
 
         if path == "/api/health":
-            return self.send_json({"ok": True, "port": PORT})
+            return self.send_json({"ok": True, "port": PORT, "version": APP_VERSION})
+
+        if path == "/api/update_check":
+            force = qs.get("force", ["0"])[0] == "1"
+            return self.send_json(check_github_latest_release(force=force))
 
         if path == "/api/hottest":
             page = int(qs.get("page", ["1"])[0] or "1")

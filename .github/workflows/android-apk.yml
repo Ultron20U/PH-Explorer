@@ -113,24 +113,25 @@ jobs:
             fi
           else
             cat << EOF > /tmp/release_notes.md
-          ### PH-Explorer ${TAG} — Mobile UX Overhaul, Granular Speed & Player Upgrade (PC + Android)
+          ### PH-Explorer ${TAG} — Modern Side Drawer, Watch History, Custom Quality & Auto-Update Notifier
 
           #### 📱 Download Native Android Edition
-          - Tap **\`PH-Explorer-Android.apk\`** below on your Android phone or tablet (Android 8.0+) to install directly!
+          - Tap **\`PH-Explorer-Android.apk\`** below on your Android phone or tablet (Android 8.0+) to install directly (or auto-update via Obtainium)!
 
           #### 💻 Download Desktop Edition (Windows / macOS / Linux)
           - Download **\`PH-Explorer-Desktop.zip\`** below, extract it, and run \`start_server.bat\` (Windows) or \`./start.sh\` (macOS / Linux).
 
           #### ✨ What's New in ${TAG}
-          - **Scrollable Mobile Top Navigation Bar**: Smooth left-to-right touch scrolling so sort dropdowns, Downloads, Feedback, Boss-Key, and Refresh are never clipped on portrait screens.
-          - **Scrollable Player Bar + Pinned Fullscreen & PiP**: Fullscreen stays pinned and reachable in portrait mode while the full control bar (\`Loop\`, \`A-B Repeat\`, \`PiP\`, \`Screenshot\`, \`CC\`, \`Quality\`) scrolls smoothly.
-          - **Unclipped Mobile Settings Sheet + Granular Playback Speed (\`0.25x\`–\`3.00x\`)**: Fine-tune playback speed in \`0.05x\` steps with a live slider and \`+/-\` steppers, plus quick Loop, A-B Repeat, PiP, and Fullscreen controls.
-          - **Clear Boss-Key ("Chores" Stealth Mode) Onboarding**: First-time explainer card + subtle return hint so users never get stuck on the Household Chores screen.
+          - **Modern Slide-Out Navigation Drawer + Classic UI Toggle**: Clean decluttered header on PC & Android with a vertical side menu, plus a 1-click toggle in Settings to switch between **Modern** and **PH Classic** anytime.
+          - **Watch History & Search History**: Automatically tracks watched videos (with resume progress bars & individual item removal) and recent search queries, with privacy pause/clear controls in Settings.
+          - **App Settings & Preferred Video Quality**: Choose your default stream quality (\`1080p\`, \`720p\`, \`480p\`, \`240p\`) with automatic downward fallback when higher resolutions aren't available, plus an optional Diagnostics & Debug panel.
+          - **New Release Notifier**: Automatically checks GitHub Releases on launch and shows an easily dismissible prompt whenever a newer version is out.
+          - **Fixed Mobile Download Picker Clipping**: Resolved left-edge clipping on the \`Turbo Download (12x Threads)\` menu in portrait mode.
           EOF
             sed -i 's/^          //' /tmp/release_notes.md
 
             gh release create "$TAG" PH-Explorer-Desktop.zip PH-Explorer-Android.apk \
               --target "${{ github.sha }}" \
-              --title "${TAG} — Mobile UX Overhaul, Granular Speed & Player Controls" \
+              --title "${TAG} — Modern Navigation Drawer, Watch History, Settings & Update Notifier" \
               --notes-file /tmp/release_notes.md
           fi
