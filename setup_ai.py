@@ -34,16 +34,29 @@ WHISPER_LINUX_X64_URL = (
 )
 MODELS = [
     (
+        "ggml-silero-v5.1.2.bin",
+        "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin",
+        500_000,
+    ),
+    (
         "ggml-tiny.en-q5_1.bin",
         "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en-q5_1.bin",
+        10_000_000,
     ),
     (
         "ggml-base.en-q5_1.bin",
         "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en-q5_1.bin",
+        20_000_000,
     ),
     (
-        "ggml-base-q5_1.bin",
-        "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin",
+        "ggml-small.en-q5_1.bin",
+        "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en-q5_1.bin",
+        100_000_000,
+    ),
+    (
+        "ggml-small-q5_1.bin",
+        "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin",
+        100_000_000,
     ),
 ]
 
@@ -51,25 +64,44 @@ MODELS = [
 def download_with_progress(url, dest_path, label):
     tmp_path = dest_path + ".part"
     print(f"Downloading {label} ...")
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=60) as resp, open(tmp_path, "wb") as out:
-        total = int(resp.headers.get("Content-Length") or 0)
-        done = 0
-        while True:
-            chunk = resp.read(256 * 1024)
-            if not chunk:
-                break
-            out.write(chunk)
-            done += len(chunk)
+    for attempt in range(8):
+        done = os.path.getsize(tmp_path) if os.path.isfile(tmp_path) else 0
+        headers = {"User-Agent": "Mozilla/5.0"}
+        if done > 0:
+            headers["Range"] = f"bytes={done}-"
+        try:
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                is_partial = resp.status == 206
+                if not is_partial:
+                    done = 0
+                clen = int(resp.headers.get("Content-Length") or 0)
+                total = (done + clen) if clen > 0 else 0
+                mode = "ab" if is_partial else "wb"
+                last_pct_logged = -5
+                with open(tmp_path, mode) as out:
+                    while True:
+                        chunk = resp.read(512 * 1024)
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                        done += len(chunk)
+                        if total > 0:
+                            pct = min(100.0, done * 100.0 / total)
+                            if int(pct) >= last_pct_logged + 5 or done >= total:
+                                last_pct_logged = int(pct)
+                                mb = done / (1024 * 1024)
+                                tot_mb = total / (1024 * 1024)
+                                sys.stdout.write(f"\r  {mb:5.1f} / {tot_mb:5.1f} MB ({pct:5.1f}%)")
+                                sys.stdout.flush()
             if total > 0:
-                pct = min(100.0, done * 100.0 / total)
-                mb = done / (1024 * 1024)
-                tot_mb = total / (1024 * 1024)
-                sys.stdout.write(f"\r  {mb:5.1f} / {tot_mb:5.1f} MB ({pct:5.1f}%)")
-                sys.stdout.flush()
-    if total > 0:
-        sys.stdout.write("\n")
-    os.replace(tmp_path, dest_path)
+                sys.stdout.write("\n")
+            os.replace(tmp_path, dest_path)
+            return
+        except Exception as exc:
+            if attempt >= 7:
+                raise
+            print(f"\n  [Retry {attempt + 1}/7 after connection drop: {exc}]")
 
 
 def setup_ffmpeg():
@@ -144,9 +176,9 @@ def setup_whisper_cli():
 
 
 def setup_models():
-    for fname, url in MODELS:
+    for fname, url, min_bytes in MODELS:
         dest = os.path.join(MODELS_DIR, fname)
-        if os.path.isfile(dest) and os.path.getsize(dest) > 1_000_000:
+        if os.path.isfile(dest) and os.path.getsize(dest) > min_bytes:
             mb = os.path.getsize(dest) / (1024 * 1024)
             print(f"[OK] Model already present: {fname} ({mb:.1f} MB)")
             continue

@@ -19,7 +19,9 @@ Endpoints:
   - GET  /api/thumb            : Thumbnail image proxy fallback
 """
 
+import gzip
 import html as html_lib
+import http.client
 import http.cookiejar
 import json
 import os
@@ -28,6 +30,7 @@ import math
 import select
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -37,17 +40,26 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(os.environ.get("PORT", "8765"))
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.5.0"
 GITHUB_REPO = "Ultron20U/PH-Explorer"
 GITHUB_LATEST_RELEASE_URL = f"https://github.com/{GITHUB_REPO}/releases/latest"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.environ.get("PHE_DATA_DIR") or BASE_DIR
+IS_ANDROID = bool(
+    os.environ.get("PHE_DATA_DIR")
+    or hasattr(sys, "getandroidapilevel")
+    or "ANDROID_ROOT" in os.environ
+)
 DOWNLOADS_DIR = os.path.join(DATA_DIR, "Downloads")
 DOWNLOADS_INDEX_PATH = os.path.join(DOWNLOADS_DIR, "downloads_index.json")
+
+# Single shared SSL context so Android/Desktop never re-loads CA certs from disk per request
+_SSL_CTX = ssl.create_default_context()
 
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -188,6 +200,130 @@ def is_allowed_media_host(url):
     )
 
 
+_KA_POOL_LOCK = threading.Lock()
+_KA_POOL = {}  # (scheme, host, port) -> list[(ts, conn)]
+_KA_IDLE_TTL = 45.0
+
+
+def _ka_checkout(scheme, host, port, timeout):
+    key = (scheme, host, port)
+    now = time.time()
+    with _KA_POOL_LOCK:
+        bucket = _KA_POOL.get(key)
+        while bucket:
+            ts, conn = bucket.pop()
+            if now - ts < _KA_IDLE_TTL and getattr(conn, "sock", None) is not None:
+                try:
+                    conn.timeout = timeout
+                    conn.sock.settimeout(timeout)
+                    return conn, True
+                except Exception:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+    if scheme == "https":
+        return http.client.HTTPSConnection(host, port or 443, timeout=timeout, context=_SSL_CTX), False
+    return http.client.HTTPConnection(host, port or 80, timeout=timeout), False
+
+
+def _ka_checkin(scheme, host, port, conn):
+    if getattr(conn, "sock", None) is None:
+        return
+    key = (scheme, host, port)
+    with _KA_POOL_LOCK:
+        bucket = _KA_POOL.setdefault(key, [])
+        if len(bucket) < 16:
+            bucket.append((time.time(), conn))
+        else:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def _decompress_http_body(raw_bytes, encoding):
+    enc = (encoding or "").lower().strip()
+    if not raw_bytes:
+        return b""
+    try:
+        if "gzip" in enc:
+            return gzip.decompress(raw_bytes)
+        if "deflate" in enc:
+            try:
+                return zlib.decompress(raw_bytes)
+            except zlib.error:
+                return zlib.decompress(raw_bytes, -zlib.MAX_WBITS)
+    except Exception:
+        return raw_bytes
+    return raw_bytes
+
+
+def ka_fetch_bytes(url, headers=None, timeout=12, retries=2):
+    """Fast Keep-Alive HTTP/HTTPS GET with redirect handling, gzip support & stale-socket retry."""
+    cur_url = url
+    req_headers = {
+        "User-Agent": USER_AGENT,
+        "Accept-Encoding": "gzip, deflate",
+        "Connection": "keep-alive",
+    }
+    if headers:
+        req_headers.update(headers)
+
+    for _hop in range(5):
+        sp = urllib.parse.urlsplit(cur_url)
+        scheme = (sp.scheme or "https").lower()
+        host = sp.hostname or ""
+        port = sp.port or (443 if scheme == "https" else 80)
+        path_q = (sp.path or "/") + (f"?{sp.query}" if sp.query else "")
+
+        last_exc = None
+        resp_status = 0
+        resp_headers = {}
+        body = b""
+        for attempt in range(retries + 1):
+            conn, was_reused = _ka_checkout(scheme, host, port, timeout)
+            try:
+                conn.request("GET", path_q, headers=req_headers)
+                resp = conn.getresponse()
+                resp_status = resp.status
+                resp_headers = {k.lower(): v for k, v in resp.getheaders()}
+                body = resp.read()
+                conn_hdr = resp_headers.get("connection", "").lower()
+                if "close" not in conn_hdr and not resp.will_close:
+                    _ka_checkin(scheme, host, port, conn)
+                else:
+                    conn.close()
+                last_exc = None
+                break
+            except Exception as exc:
+                last_exc = exc
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                if not was_reused and attempt >= retries:
+                    break
+                if not was_reused:
+                    time.sleep(0.25 * (attempt + 1))
+
+        if last_exc is not None:
+            raise last_exc
+
+        if resp_status in (301, 302, 303, 307, 308):
+            loc = resp_headers.get("location")
+            if loc:
+                cur_url = urllib.parse.urljoin(cur_url, loc)
+                continue
+
+        if resp_status >= 400:
+            raise urllib.error.HTTPError(cur_url, resp_status, f"HTTP {resp_status}", resp_headers, None)
+
+        return _decompress_http_body(body, resp_headers.get("content-encoding", "")), resp_headers
+
+    raise RuntimeError("Too many redirects")
+
+
 def make_opener():
     cj = http.cookiejar.CookieJar()
     cookie = http.cookiejar.Cookie(
@@ -209,7 +345,10 @@ def make_opener():
         rest={},
     )
     cj.set_cookie(cookie)
-    return urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
+    return urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=_SSL_CTX),
+        urllib.request.HTTPCookieProcessor(cj),
+    )
 
 
 def http_get_text(url, timeout=12, opener=None, extra_headers=None):
@@ -219,12 +358,28 @@ def http_get_text(url, timeout=12, opener=None, extra_headers=None):
     }
     if opener is None:
         headers["Cookie"] = "accessAgeDisclaimerPH=1"
+        if extra_headers:
+            headers.update(extra_headers)
+        raw, _ = ka_fetch_bytes(url, headers=headers, timeout=timeout, retries=2)
+        return raw.decode("utf-8", "ignore")
+
     if extra_headers:
         headers.update(extra_headers)
-    req = urllib.request.Request(url, headers=headers)
-    open_fn = opener.open if opener else urllib.request.urlopen
-    with open_fn(req, timeout=timeout) as resp:
-        return resp.read().decode("utf-8", "ignore")
+    headers.setdefault("Accept-Encoding", "gzip, deflate")
+    last_exc = None
+    for attempt in range(2):
+        try:
+            req = urllib.request.Request(url, headers=headers)
+            with opener.open(req, timeout=timeout) as resp:
+                raw = resp.read()
+                enc = resp.headers.get("Content-Encoding", "")
+                return _decompress_http_body(raw, enc).decode("utf-8", "ignore")
+        except urllib.error.HTTPError:
+            raise
+        except Exception as exc:
+            last_exc = exc
+            time.sleep(0.25 * (attempt + 1))
+    raise last_exc
 
 
 def http_get_json(url, timeout=10, opener=None, extra_headers=None):
@@ -522,12 +677,10 @@ def get_hottest_videos(page=1, cc=""):
     parsed = parse_hottest_listing_html(page_html)
     items = parsed["items"]
 
-    with ThreadPoolExecutor(max_workers=12) as pool:
-        api_objs = list(pool.map(lambda it: fetch_video_by_id_cached(it["id"]), items))
-
     videos = []
-    for idx, (hint, api_v) in enumerate(zip(items, api_objs), start=1):
-        norm = normalize_api_video(api_v or {}, listing_hint=hint)
+    for idx, hint in enumerate(items, start=1):
+        api_v = cache_get(f"vid:{hint['id']}", ttl=600) or {}
+        norm = normalize_api_video(api_v, listing_hint=hint)
         norm["rank"] = (page - 1) * max(len(items), 30) + idx
         videos.append(norm)
 
@@ -626,12 +779,10 @@ def search_videos(query, ordering="relevant", period="alltime", page=1):
     )
     items = extract_listing_items_from_ul(ul_match.group(1)) if ul_match else []
 
-    with ThreadPoolExecutor(max_workers=12) as pool:
-        api_objs = list(pool.map(lambda it: fetch_video_by_id_cached(it["id"]), items))
-
     videos = []
-    for idx, (hint, api_v) in enumerate(zip(items, api_objs), start=1):
-        norm = normalize_api_video(api_v or {}, listing_hint=hint)
+    for idx, hint in enumerate(items, start=1):
+        api_v = cache_get(f"vid:{hint['id']}", ttl=600) or {}
+        norm = normalize_api_video(api_v, listing_hint=hint)
         norm["rank"] = (page - 1) * max(len(items), 30) + idx
         videos.append(norm)
 
@@ -774,20 +925,34 @@ def get_performer_profile(path="", name="", sort="newest", page=1):
 
         q_str = ("?" + urllib.parse.urlencode(q_params)) if q_params else ""
 
-        # Try /videos endpoint first, then base profile URL if /videos 404s
-        for sub in ["/videos" + q_str, q_str]:
+        # Try /videos, /videos/public (for /users/), then base profile URL — keep going if page has 0 video cards
+        sub_candidates = ["/videos" + q_str, "/videos/public" + q_str, q_str] if base.startswith("/users/") else ["/videos" + q_str, q_str]
+        fallback_html = None
+        for sub in sub_candidates:
             test_url = "https://www.pornhub.com" + base + sub
             try:
                 html_try = http_get_text(test_url, timeout=12)
-                chosen_base = base
-                page_html = html_try
-                break
+                if fallback_html is None:
+                    fallback_html = html_try
+                    chosen_base = base
+                stripped_try = re.sub(
+                    r'<ul[^>]*id="(?:headerMainMenu|hottestMenuSection|recommMenuSection|playListHeaderSection)"[^>]*>.*?</ul>',
+                    "",
+                    html_try,
+                    flags=re.S,
+                )
+                if extract_listing_items_from_ul(stripped_try):
+                    chosen_base = base
+                    page_html = html_try
+                    break
             except urllib.error.HTTPError as exc:
                 if exc.code == 404:
                     continue
                 raise
         if page_html:
             break
+        if fallback_html and page_html is None:
+            page_html = fallback_html
 
     if not page_html or not chosen_base:
         # Graceful fallback to keyword search if performer has no dedicated page
@@ -853,9 +1018,30 @@ def get_performer_profile(path="", name="", sort="newest", page=1):
     )
     items = extract_listing_items_from_ul(cleaned_html)
 
-    enrich_slice = items[:18]
-    with ThreadPoolExecutor(max_workers=12) as pool:
-        api_objs = list(pool.map(lambda it: fetch_video_by_id_cached(it["id"]), enrich_slice))
+    if not items and (disp_name or name):
+        fallback_q = disp_name or name
+        srch = search_videos(
+            fallback_q,
+            ordering="mostviewed" if sort == "mostviewed" else "newest",
+            page=page,
+        )
+        res = {
+            "mode": "performer",
+            "name": disp_name or fallback_q,
+            "path": chosen_base,
+            "kind": kind,
+            "avatar": perf_avatar,
+            "verified": perf_verified,
+            "badge_title": perf_badge,
+            "ph_url": f"https://www.pornhub.com{chosen_base}",
+            "stats": stats[:4],
+            "sort": sort,
+            "page": page,
+            "count": srch["count"],
+            "videos": srch["videos"],
+        }
+        cache_set(ck, res)
+        return res
 
     videos = []
     for idx, hint in enumerate(items):
@@ -864,8 +1050,8 @@ def get_performer_profile(path="", name="", sort="newest", page=1):
             hint["uploader_path"] = chosen_base
             hint["uploader_verified"] = perf_verified
             hint["uploader_badge"] = perf_badge
-        api_v = api_objs[idx] if idx < len(api_objs) else {}
-        norm = normalize_api_video(api_v or {}, listing_hint=hint)
+        api_v = cache_get(f"vid:{hint['id']}", ttl=600) or {}
+        norm = normalize_api_video(api_v, listing_hint=hint)
         norm["rank"] = (page - 1) * max(len(items), 36) + idx + 1
         videos.append(norm)
 
@@ -1120,9 +1306,22 @@ def get_video_watch_details(vkey):
 
     with ThreadPoolExecutor(max_workers=2) as ex:
         fut_html = ex.submit(http_get_text, watch_url, 14, opener)
-        fut_api = ex.submit(fetch_video_by_id_cached, vkey)
+        fut_api = ex.submit(
+            lambda: cache_get(f"vid:{vkey}", ttl=600)
+            or (lambda d: (cache_set(f"vid:{vkey}", d["video"]) or d["video"]) if d.get("video") else {})(
+                http_get_json(
+                    f"https://www.pornhub.com/webmasters/video_by_id?id={urllib.parse.quote(vkey)}",
+                    timeout=4.5,
+                )
+            )
+            if True
+            else {}
+        )
         whtml = fut_html.result()
-        api_v = fut_api.result() or {}
+        try:
+            api_v = fut_api.result() or {}
+        except Exception:
+            api_v = {}
 
     fv = {}
     fv_match = re.search(r"var\s+flashvars_\d+\s*=\s*(\{.*?\});\s*\n", whtml, re.S)
@@ -1214,68 +1413,124 @@ def get_video_watch_details(vkey):
     video_info = normalize_api_video(api_v, listing_hint=hint)
     video_info["poster"] = fv.get("image_url") or video_info["thumbnail"]
 
+    # Fallback HTML extraction for tags, categories, views & votes if Webmasters API timed out
+    if not video_info["categories"]:
+        cat_wrap = re.search(r'class="[^"]*categoriesWrapper[^"]*"[^>]*>(.*?)</div>', whtml, re.S)
+        if cat_wrap:
+            for cm in re.finditer(r"<a[^>]*>([^<]+)</a>", cat_wrap.group(1)):
+                ct = html_lib.unescape(cm.group(1)).strip()
+                if ct and ct.lower() != "suggest" and not ct.startswith("+") and ct not in video_info["categories"]:
+                    video_info["categories"].append(ct)
+    if not video_info["tags"]:
+        tag_wrap = re.search(r'class="[^"]*tagsWrapper[^"]*"[^>]*>(.*?)</div>', whtml, re.S)
+        if tag_wrap:
+            for tm in re.finditer(r"<a[^>]*>([^<]+)</a>", tag_wrap.group(1)):
+                tt = html_lib.unescape(tm.group(1)).strip()
+                if tt and tt.lower() != "suggest" and not tt.startswith("+") and tt not in video_info["tags"]:
+                    video_info["tags"].append(tt)
+    if not video_info["views"]:
+        vw_m = re.search(r'class="count"[^>]*>([\d,.]+[KMB]?)\s*</span>', whtml, re.I)
+        if vw_m:
+            video_info["views_text"] = vw_m.group(1).strip()
+            video_info["views"] = parse_compact_views(video_info["views_text"])
+
     hls_streams = []
+    hls_master_fallbacks = []
     mp4_streams = []
     raw_mp4_map = {}
-    mp4_endpoint = None
+    raw_hls_map = {}
+    remote_media_urls = []
 
-    for md in fv.get("mediaDefinitions") or []:
-        fmt = md.get("format")
-        vurl = md.get("videoUrl")
-        if not vurl:
-            continue
-        if fmt == "hls" and isinstance(md.get("quality"), (str, int)):
-            try:
-                q_int = int(md["quality"])
-            except ValueError:
-                continue
+    def _record_hls(q_int, u):
+        if q_int > 0 and u:
+            raw_hls_map.setdefault(q_int, u)
             hls_streams.append(
                 {
                     "quality": q_int,
                     "label": f"{q_int}p" + (" HD" if q_int >= 720 else ""),
-                    "url": f"/api/hls?url={urllib.parse.quote(vurl, safe='')}",
+                    "url": f"/api/hls?url={urllib.parse.quote(u, safe='')}",
                 }
             )
-        elif fmt == "mp4" and isinstance(vurl, str) and "get_media" in vurl:
-            mp4_endpoint = vurl
-        elif fmt == "mp4" and isinstance(md.get("quality"), (str, int)):
+
+    def _record_mp4(q_int, u):
+        if q_int > 0 and u:
+            raw_mp4_map.setdefault(q_int, u)
+            mp4_streams.append(
+                {
+                    "quality": q_int,
+                    "label": f"{q_int}p" + (" HD" if q_int >= 720 else ""),
+                    "url": f"/api/stream?url={urllib.parse.quote(u, safe='')}",
+                    "raw_url": u,
+                }
+            )
+
+    for md in fv.get("mediaDefinitions") or []:
+        fmt = md.get("format")
+        vurl = md.get("videoUrl")
+        if not vurl or not isinstance(vurl, str):
+            continue
+        if md.get("remote") or "get_media" in vurl:
+            if vurl not in remote_media_urls:
+                remote_media_urls.append(vurl)
+            continue
+        q_raw = md.get("quality")
+        if fmt == "hls":
+            if isinstance(q_raw, (str, int)):
+                try:
+                    _record_hls(int(q_raw), vurl)
+                except ValueError:
+                    pass
+            elif isinstance(q_raw, list):
+                valid_qs = [int(x) for x in q_raw if str(x).isdigit()]
+                best_q = max(valid_qs) if valid_qs else 720
+                hls_master_fallbacks.append((best_q, vurl))
+        elif fmt == "mp4" and isinstance(q_raw, (str, int)):
             try:
-                q_int = int(md["quality"])
-                raw_mp4_map[q_int] = vurl
-                mp4_streams.append(
-                    {
-                        "quality": q_int,
-                        "label": f"{q_int}p" + (" HD" if q_int >= 720 else ""),
-                        "url": f"/api/stream?url={urllib.parse.quote(vurl, safe='')}",
-                        "raw_url": vurl,
-                    }
-                )
+                _record_mp4(int(q_raw), vurl)
             except ValueError:
                 pass
 
-    if mp4_endpoint:
-        try:
-            mp4_list = http_get_json(
-                mp4_endpoint,
-                timeout=8,
-                opener=opener,
-                extra_headers={"Referer": watch_url},
-            )
-            for item in mp4_list or []:
-                if item.get("format") == "mp4" and item.get("videoUrl"):
-                    q_int = int(item.get("quality") or item.get("height") or 0)
-                    if q_int > 0:
-                        raw_mp4_map[q_int] = item["videoUrl"]
-                        mp4_streams.append(
-                            {
-                                "quality": q_int,
-                                "label": f"{q_int}p" + (" HD" if q_int >= 720 else ""),
-                                "url": f"/api/stream?url={urllib.parse.quote(item['videoUrl'], safe='')}",
-                                "raw_url": item["videoUrl"],
-                            }
-                        )
-        except Exception:
-            pass
+    for rm_url in remote_media_urls:
+        for attempt in range(2):
+            try:
+                rm_list = http_get_json(
+                    rm_url,
+                    timeout=9,
+                    opener=opener,
+                    extra_headers={
+                        "Referer": watch_url,
+                        "Accept": "application/json, text/javascript, */*; q=0.01",
+                        "X-Requested-With": "XMLHttpRequest",
+                    },
+                )
+                got_any = False
+                for item in rm_list or []:
+                    iu = item.get("videoUrl")
+                    if not iu or not isinstance(iu, str):
+                        continue
+                    iq_raw = item.get("quality") or item.get("height") or 0
+                    if isinstance(iq_raw, list):
+                        vqs = [int(x) for x in iq_raw if str(x).isdigit()]
+                        iq = max(vqs) if vqs else 0
+                    else:
+                        try:
+                            iq = int(iq_raw)
+                        except (TypeError, ValueError):
+                            iq = 0
+                    if item.get("format") == "mp4" and iq > 0:
+                        _record_mp4(iq, iu)
+                        got_any = True
+                    elif item.get("format") == "hls" and iq > 0:
+                        _record_hls(iq, iu)
+                        got_any = True
+                if got_any:
+                    break
+            except Exception:
+                time.sleep(0.25)
+
+    if not hls_streams and hls_master_fallbacks:
+        for bq, bu in hls_master_fallbacks:
+            _record_hls(bq, bu)
 
     seen_hls = set()
     dedup_hls = []
@@ -1292,6 +1547,18 @@ def get_video_watch_details(vkey):
             dedup_mp4.append(s)
 
     preview_scrub_url = dedup_mp4[-1]["url"] if dedup_mp4 else ""
+
+    # Universal Download Options: prefer direct MP4s, seamlessly fall back to HLS renditions if MP4s weren't provided
+    if dedup_mp4:
+        download_options = [
+            {"quality": x["quality"], "label": x["label"], "url": x["url"], "is_hls": False}
+            for x in dedup_mp4
+        ]
+    else:
+        download_options = [
+            {"quality": x["quality"], "label": x["label"], "url": "", "is_hls": True}
+            for x in dedup_hls
+        ]
 
     raw_hotspots = fv.get("hotspots") or []
     hotspots = []
@@ -1311,19 +1578,14 @@ def get_video_watch_details(vkey):
     rel_hints = extract_listing_items_from_ul(rel_ul.group(1)) if rel_ul else []
     rec_hints = extract_listing_items_from_ul(rec_ul.group(1)) if rec_ul else []
 
-    enrich_slice = rel_hints[:12]
-    with ThreadPoolExecutor(max_workers=12) as pool:
-        enriched_objs = list(
-            pool.map(lambda it: fetch_video_by_id_cached(it["id"]), enrich_slice)
-        )
-
-    related_videos = []
-    for idx, hint_item in enumerate(rel_hints):
-        api_item = enriched_objs[idx] if idx < len(enriched_objs) else {}
-        related_videos.append(normalize_api_video(api_item or {}, listing_hint=hint_item))
+    related_videos = [
+        normalize_api_video(cache_get(f"vid:{hint_item['id']}", ttl=600) or {}, listing_hint=hint_item)
+        for hint_item in rel_hints
+    ]
 
     recommended_videos = [
-        normalize_api_video({}, listing_hint=hint_item) for hint_item in rec_hints[:20]
+        normalize_api_video(cache_get(f"vid:{hint_item['id']}", ttl=600) or {}, listing_hint=hint_item)
+        for hint_item in rec_hints[:20]
     ]
 
     total_cmt_m = re.search(r"All Comments\s*<span>\((\d+)\)</span>", whtml, re.I)
@@ -1350,13 +1612,15 @@ def get_video_watch_details(vkey):
         "_cc_path": cc_path if isinstance(cc_path, str) else "",
         "subtitles": {
             "ph_available": bool(cc_path),
-            "ai_available": ai_tools_ready(),
+            "ai_available": (not IS_ANDROID) and ai_tools_ready(),
         },
         "video": video_info,
         "streams": {
             "hls": dedup_hls,
             "mp4": [{"quality": x["quality"], "label": x["label"], "url": x["url"]} for x in dedup_mp4],
+            "download_options": download_options,
             "_raw_mp4_map": raw_mp4_map,
+            "_raw_hls_map": raw_hls_map,
             "scrub_preview_mp4": preview_scrub_url,
             "embed_url": f"https://www.pornhub.com/embed/{urllib.parse.quote(vkey)}",
         },
@@ -1372,7 +1636,12 @@ def get_video_watch_details(vkey):
             "items": comments,
         },
     }
-    cache_set(ck, result)
+    # Never cache broken empty stream results; use shorter cache if remote MP4 endpoint transiently failed
+    if dedup_hls or dedup_mp4:
+        if remote_media_urls and not dedup_mp4:
+            _CACHE[ck] = (time.time() - 570, result)  # expire in 30s so MP4s can retry soon
+        else:
+            cache_set(ck, result)
     return result
 
 
@@ -1503,16 +1772,23 @@ def start_turbo_download(payload):
             ):
                 return {k: v for k, v in existing.items() if not k.startswith("_")}
 
-    # Fetch fresh signed MP4 URLs
+    # Fetch fresh signed MP4/HLS URLs
     _CACHE.pop(f"watch:{vid}", None)
     w = get_video_watch_details(vid)
     vinfo = w["video"]
     raw_map = w["streams"].get("_raw_mp4_map") or {}
-    if not raw_map:
-        raise RuntimeError("No downloadable MP4 stream found for this video")
+    raw_hls = w["streams"].get("_raw_hls_map") or {}
+    if not raw_map and not raw_hls:
+        raise RuntimeError("No downloadable stream found for this video")
 
-    chosen_q = req_q if req_q in raw_map else max(raw_map.keys())
-    cdn_url = raw_map[chosen_q]
+    use_hls_dl = not bool(raw_map)
+    src_map = raw_hls if use_hls_dl else raw_map
+    if req_q in src_map:
+        chosen_q = req_q
+    else:
+        below = [q for q in src_map.keys() if q <= (req_q or 1080)]
+        chosen_q = max(below) if below else max(src_map.keys())
+    cdn_url = src_map[chosen_q]
 
     ensure_downloads_dir()
     safe_title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", vinfo["title"]).strip(" .")[:85] or vid
@@ -1542,13 +1818,150 @@ def start_turbo_download(payload):
     with _DOWNLOAD_LOCK:
         _DOWNLOAD_JOBS[job_id] = job
 
+    worker_fn = _run_hls_turbo_download_worker if use_hls_dl else _run_turbo_download_worker
     t = threading.Thread(
-        target=_run_turbo_download_worker,
+        target=worker_fn,
         args=(job, cdn_url, part_path, final_path, vinfo),
         daemon=True,
     )
     t.start()
     return {k: v for k, v in job.items() if not k.startswith("_")}
+
+
+def _finalize_completed_download(job, final_path, vinfo):
+    total_bytes = os.path.getsize(final_path)
+    with _DOWNLOAD_LOCK:
+        job["status"] = "completed"
+        job["percent"] = 100.0
+        job["total_bytes"] = total_bytes
+        job["downloaded_bytes"] = total_bytes
+        job["speed_bps"] = 0
+
+        entries = [
+            e for e in load_downloads_index() if e.get("filename") != job["filename"]
+        ]
+        entries.insert(
+            0,
+            {
+                "filename": job["filename"],
+                "id": vinfo["id"],
+                "title": vinfo["title"],
+                "quality": job["quality"],
+                "duration": vinfo.get("duration") or "",
+                "thumbnail": vinfo.get("thumbnail") or "",
+                "uploader": vinfo.get("uploader") or "",
+                "stars": vinfo.get("stars") or [],
+                "tags": vinfo.get("tags") or [],
+                "size_bytes": total_bytes,
+                "completed_at": int(time.time()),
+            },
+        )
+        save_downloads_index(entries)
+
+
+def _run_hls_turbo_download_worker(job, master_or_media_url, part_path, final_path, vinfo):
+    WORKERS = 10
+    try:
+        hdrs = {"Referer": "https://www.pornhub.com/"}
+        mt = http_get_text(master_or_media_url, timeout=12, extra_headers=hdrs)
+        child_url, ct = master_or_media_url, mt
+        if "#EXTINF" not in mt:
+            rel = [l.strip() for l in mt.splitlines() if l.strip() and not l.startswith("#")]
+            if not rel:
+                raise RuntimeError("Empty HLS playlist")
+            child_url = urllib.parse.urljoin(master_or_media_url, rel[0])
+            ct = http_get_text(child_url, timeout=12, extra_headers=hdrs)
+
+        init_m = re.search(r'#EXT-X-MAP:URI="([^"]+)"', ct)
+        init_url = urllib.parse.urljoin(child_url, init_m.group(1)) if init_m else None
+        seg_urls = [
+            urllib.parse.urljoin(child_url, ln.strip())
+            for ln in ct.splitlines()
+            if ln.strip() and not ln.strip().startswith("#")
+        ]
+        if not seg_urls:
+            raise RuntimeError("No HLS media segments found")
+
+        all_urls = ([init_url] if init_url else []) + seg_urls
+        n_parts = len(all_urls)
+        seg_dir = part_path + "_segs"
+        os.makedirs(seg_dir, exist_ok=True)
+
+        with _DOWNLOAD_LOCK:
+            job["status"] = "downloading"
+
+        t_start = time.time()
+        done_count = [0]
+
+        def fetch_idx(idx_url):
+            idx, u = idx_url
+            if job.get("_cancel"):
+                return 0
+            data, _ = ka_fetch_bytes(u, headers=hdrs, timeout=20, retries=3)
+            if job.get("_cancel"):
+                return 0
+            seg_file = os.path.join(seg_dir, f"{idx:06d}.seg")
+            with open(seg_file, "wb") as sf:
+                sf.write(data)
+            with _DOWNLOAD_LOCK:
+                done_count[0] += 1
+                job["downloaded_bytes"] += len(data)
+                elapsed = max(0.15, time.time() - t_start)
+                job["speed_bps"] = int(job["downloaded_bytes"] / elapsed)
+                job["percent"] = round(min(99.5, (done_count[0] / n_parts) * 100.0), 1)
+                if done_count[0] > 0:
+                    job["total_bytes"] = int(job["downloaded_bytes"] * (n_parts / done_count[0]))
+            return len(data)
+
+        try:
+            with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+                futs = [pool.submit(fetch_idx, (i, u)) for i, u in enumerate(all_urls)]
+                for fut in as_completed(futs):
+                    fut.result()
+                    if job.get("_cancel"):
+                        break
+
+            if job.get("_cancel"):
+                with _DOWNLOAD_LOCK:
+                    job["status"] = "cancelled"
+                    job["speed_bps"] = 0
+                return
+
+            with open(part_path, "wb") as out_f:
+                for i in range(n_parts):
+                    sf_path = os.path.join(seg_dir, f"{i:06d}.seg")
+                    with open(sf_path, "rb") as sf:
+                        shutil.copyfileobj(sf, out_f)
+        finally:
+            shutil.rmtree(seg_dir, ignore_errors=True)
+
+        # If MPEG-TS (no EXT-X-MAP) and FFmpeg is available on Desktop, losslessly remux to MP4
+        ff = _resolve_ffmpeg() if not IS_ANDROID else ""
+        if not init_url and ff:
+            remux_path = part_path + ".remux.mp4"
+            r = subprocess.run(
+                [ff, "-y", "-loglevel", "error", "-i", part_path, "-c", "copy", "-movflags", "+faststart", remux_path],
+                timeout=120,
+                **_quiet_subprocess_kwargs(),
+            )
+            if r.returncode == 0 and os.path.isfile(remux_path) and os.path.getsize(remux_path) > 0:
+                os.replace(remux_path, part_path)
+            elif os.path.exists(remux_path):
+                os.remove(remux_path)
+
+        os.replace(part_path, final_path)
+        _finalize_completed_download(job, final_path, vinfo)
+
+    except Exception as exc:
+        with _DOWNLOAD_LOCK:
+            job["status"] = "error"
+            job["error"] = str(exc)
+            job["speed_bps"] = 0
+        try:
+            if os.path.exists(part_path):
+                os.remove(part_path)
+        except OSError:
+            pass
 
 
 def _run_turbo_download_worker(job, cdn_url, part_path, final_path, vinfo):
@@ -1565,7 +1978,7 @@ def _run_turbo_download_worker(job, cdn_url, part_path, final_path, vinfo):
                 "Range": "bytes=0-0",
             },
         )
-        with urllib.request.urlopen(probe_req, timeout=14) as pr:
+        with urllib.request.urlopen(probe_req, timeout=14, context=_SSL_CTX) as pr:
             cr = pr.headers.get("Content-Range") or ""
             m = re.search(r"/(\d+)$", cr)
             total_bytes = int(m.group(1)) if m else int(pr.headers.get("Content-Length") or 0)
@@ -1607,7 +2020,7 @@ def _run_turbo_download_worker(job, cdn_url, part_path, final_path, vinfo):
                             "Range": f"bytes={start_b}-{end_b}",
                         },
                     )
-                    with urllib.request.urlopen(rq, timeout=20) as resp:
+                    with urllib.request.urlopen(rq, timeout=20, context=_SSL_CTX) as resp:
                         data = resp.read()
                     if job.get("_cancel"):
                         return 0
@@ -1720,28 +2133,57 @@ def delete_downloaded_file(filename):
 
 
 # ============================================================================
-# SUBTITLES: PORNHUB CLOSED CAPTIONS + LOCAL WHISPER AI (whisper.cpp)
+# SUBTITLES v2 (PC BETA): PORNHUB CAPTIONS + SILERO VAD + WHISPER SMALL/BASE
 # ============================================================================
 TOOLS_DIR = os.path.join(DATA_DIR, "tools")
 FFMPEG_EXE = os.path.join(TOOLS_DIR, "ffmpeg.exe" if os.name == "nt" else "ffmpeg")
 WHISPER_CLI = os.path.join(TOOLS_DIR, "whisper", "whisper-cli.exe" if os.name == "nt" else "whisper-cli")
+VAD_MODEL_PATH = os.path.join(TOOLS_DIR, "models", "ggml-silero-v5.1.2.bin")
 WHISPER_MODELS = {
-    "base": os.path.join(TOOLS_DIR, "models", "ggml-base.en-q5_1.bin"),
     "tiny": os.path.join(TOOLS_DIR, "models", "ggml-tiny.en-q5_1.bin"),
-    "multi": os.path.join(TOOLS_DIR, "models", "ggml-base-q5_1.bin"),
+    "base": os.path.join(TOOLS_DIR, "models", "ggml-base.en-q5_1.bin"),
+    "small": os.path.join(TOOLS_DIR, "models", "ggml-small.en-q5_1.bin"),
+    "multi_small": os.path.join(TOOLS_DIR, "models", "ggml-small-q5_1.bin"),
+    "multi_base": os.path.join(TOOLS_DIR, "models", "ggml-base-q5_1.bin"),
 }
-WHISPER_MODES = {
-    "tiny": ("tiny", []),
-    "base": ("base", []),
-    "multi": ("multi", ["-l", "auto"]),
-    "translate": ("multi", ["-l", "auto", "-tr"]),
-}
-AI_LOCAL_WINDOW = 30.0
-AI_HLS_MIN_WINDOW = 24.0
+WHISPER_MODES = ("tiny", "base", "small", "multi", "translate")
+AI_LOCAL_WINDOW = 26.0
+AI_HLS_MIN_WINDOW = 22.0
 _WHISPER_LOCK = threading.Lock()
 _AI_SUBS_CACHE = {}
+_AI_LAST_PROMPT = {}  # (stream_id, model) -> last clean spoken line
 _HLS_PLAN_CACHE = {}
-_SUB_JUNK = {"", "[blank_audio]", "[silence]", "(silence)", "[ silence ]", "[no speech]", "(no speech)"}
+_SUB_JUNK = {
+    "",
+    "[blank_audio]",
+    "[silence]",
+    "(silence)",
+    "[ silence ]",
+    "[no speech]",
+    "(no speech)",
+    "[music]",
+    "(music)",
+    "[applause]",
+    "[laughter]",
+}
+_HALLUCINATION_RE = re.compile(
+    r"^(?:"
+    r"thanks?\s+(?:you\s+)?(?:so\s+much\s+|very\s+much\s+)?for\s+watching[!.,\s]*|"
+    r"(?:please\s+)?(?:like\s+and\s+)?subscribe[!.,\s]*|"
+    r"don'?t\s+forget\s+to\s+(?:like\s+and\s+)?subscribe[!.,\s]*|"
+    r"subtitles?\s+(?:by|created\s+by|provided\s+by)\b.*|"
+    r"transcribed\s+by\b.*|"
+    r".*\bamara\.org\b.*|"
+    r"copyright\s+\d{4}\b.*"
+    r")$",
+    re.I,
+)
+_NONSPEECH_TAG_RE = re.compile(
+    r"(?:\[\s*(?:music|applause|laughter|singing|sighs?|groans?|panting|silence|blank_audio|inaudible)[^\]]*\]"
+    r"|\(\s*(?:music|applause|laughter|singing|sighs?|groans?|panting|silence|inaudible)[^)]*\)"
+    r"|[♪♫♬♩]+)",
+    re.I,
+)
 
 
 def _resolve_ffmpeg():
@@ -1757,11 +2199,50 @@ def _resolve_whisper_cli():
 
 
 def ai_tools_ready():
+    if IS_ANDROID:
+        return False
     return bool(
         _resolve_ffmpeg()
         and _resolve_whisper_cli()
         and any(os.path.isfile(p) for p in WHISPER_MODELS.values())
     )
+
+
+def available_ai_modes():
+    if not ai_tools_ready():
+        return []
+    modes = []
+    if os.path.isfile(WHISPER_MODELS["tiny"]):
+        modes.append("tiny")
+    if os.path.isfile(WHISPER_MODELS["base"]):
+        modes.append("base")
+    if os.path.isfile(WHISPER_MODELS["small"]):
+        modes.append("small")
+    if os.path.isfile(WHISPER_MODELS["multi_small"]) or os.path.isfile(WHISPER_MODELS["multi_base"]):
+        modes.extend(["multi", "translate"])
+    return modes
+
+
+def _pick_whisper_model_and_flags(mode_key):
+    if mode_key == "tiny":
+        m = WHISPER_MODELS["tiny"] if os.path.isfile(WHISPER_MODELS["tiny"]) else WHISPER_MODELS["base"]
+        return m, ["-bs", "2", "-bo", "2"]
+    if mode_key == "small":
+        m = WHISPER_MODELS["small"] if os.path.isfile(WHISPER_MODELS["small"]) else WHISPER_MODELS["base"]
+        return m, ["-bs", "2", "-bo", "2"]
+    if mode_key in ("multi", "translate"):
+        m = (
+            WHISPER_MODELS["multi_small"]
+            if os.path.isfile(WHISPER_MODELS["multi_small"])
+            else WHISPER_MODELS["multi_base"]
+        )
+        flags = ["-bs", "2", "-bo", "2", "-l", "auto"]
+        if mode_key == "translate":
+            flags.append("-tr")
+        return m, flags
+    # Default: "base" (EN Accurate)
+    m = WHISPER_MODELS["base"] if os.path.isfile(WHISPER_MODELS["base"]) else WHISPER_MODELS["small"]
+    return m, ["-bs", "3", "-bo", "3"]
 
 
 def _quiet_subprocess_kwargs():
@@ -1833,18 +2314,13 @@ def get_ph_subtitles(vkey):
 
 
 def _fetch_media_bytes(url, retries=2):
-    last = None
-    for attempt in range(retries + 1):
-        try:
-            req = urllib.request.Request(
-                url, headers={"User-Agent": USER_AGENT, "Referer": "https://www.pornhub.com/"}
-            )
-            with urllib.request.urlopen(req, timeout=20) as r:
-                return r.read()
-        except Exception as exc:
-            last = exc
-            time.sleep(0.4 * (attempt + 1))
-    raise last
+    raw, _ = ka_fetch_bytes(
+        url,
+        headers={"Referer": "https://www.pornhub.com/"},
+        timeout=18,
+        retries=retries,
+    )
+    return raw
 
 
 def get_hls_audio_plan(vkey, force=False):
@@ -1894,25 +2370,51 @@ def get_hls_audio_plan(vkey, force=False):
     return ent
 
 
-def _run_whisper(wav_path, mode_key, out_prefix):
+def _run_whisper(wav_path, mode_key, out_prefix, prev_prompt=""):
     whisper_bin = _resolve_whisper_cli()
     if not whisper_bin:
         raise RuntimeError("whisper-cli not found. Run python setup_ai.py first.")
-    model_slot, extra_flags = WHISPER_MODES.get(mode_key, ("base", []))
-    model = WHISPER_MODELS.get(model_slot)
-    if not model or not os.path.isfile(model):
-        if model_slot == "multi":
-            raise RuntimeError("Multilingual model missing — run setup_ai.bat (or python setup_ai.py) once.")
-        model = next(p for p in WHISPER_MODELS.values() if os.path.isfile(p))
-    threads = max(2, min(6, (os.cpu_count() or 4) - 2))
-    cmd = (
-        [
-            whisper_bin, "-m", model, "-f", wav_path, "-t", str(threads),
-            "-bs", "2", "-bo", "2", "-nf", "-mc", "32",
-            "-oj", "-of", out_prefix, "-np", "-ml", "72", "-sow",
-        ]
-        + extra_flags
-    )
+    model_path, extra_flags = _pick_whisper_model_and_flags(mode_key)
+    if not model_path or not os.path.isfile(model_path):
+        fallback_models = [p for p in WHISPER_MODELS.values() if os.path.isfile(p)]
+        if not fallback_models or mode_key in ("multi", "translate"):
+            raise RuntimeError("Required Whisper model missing — run setup_ai.bat (or python setup_ai.py) once.")
+        model_path = fallback_models[0]
+
+    # Use physical core count (~half logical threads on SMT CPUs) to avoid OpenBLAS hyperthread contention
+    threads = max(2, min(6, (os.cpu_count() or 4) // 2))
+    cmd = [
+        whisper_bin,
+        "-m", model_path,
+        "-f", wav_path,
+        "-t", str(threads),
+        "-mc", "64",
+        "-nth", "0.58",
+        "-et", "2.20",
+        "-lpt", "-0.85",
+        "-sns",
+        "-ojf",
+        "-of", out_prefix,
+        "-np",
+        "-ml", "48",
+        "-sow",
+    ] + extra_flags
+
+    if os.path.isfile(VAD_MODEL_PATH):
+        cmd.extend([
+            "--vad",
+            "-vm", VAD_MODEL_PATH,
+            "-vt", "0.50",
+            "-vspd", "250",
+            "-vsd", "250",
+            "-vmsd", "7.5",
+            "-vp", "120",
+        ])
+
+    clean_prompt = re.sub(r"\s+", " ", (prev_prompt or "")).strip()
+    if clean_prompt:
+        cmd.extend(["--prompt", clean_prompt[-140:]])
+
     r = subprocess.run(cmd, timeout=240, **_quiet_subprocess_kwargs())
     if r.returncode != 0:
         raise RuntimeError("Whisper failed: " + r.stderr.decode("utf-8", "ignore")[-300:])
@@ -1925,8 +2427,14 @@ def _decode_to_wav(src_args, wav_path):
     ffmpeg_bin = _resolve_ffmpeg()
     if not ffmpeg_bin:
         raise RuntimeError("ffmpeg not found. Run python setup_ai.py first.")
+    # Bandpass (85Hz-7.8kHz) + gentle dynamic speech normalization cuts rumble/music & clarifies quiet speech
     cmd = [ffmpeg_bin, "-y", "-loglevel", "error"] + src_args + [
-        "-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav_path,
+        "-vn",
+        "-af", "highpass=f=85,lowpass=f=7800,dynaudnorm=f=150:g=11",
+        "-ar", "16000",
+        "-ac", "1",
+        "-c:a", "pcm_s16le",
+        wav_path,
     ]
     r = subprocess.run(cmd, timeout=120, **_quiet_subprocess_kwargs())
     if r.returncode != 0 or not os.path.isfile(wav_path):
@@ -1934,27 +2442,73 @@ def _decode_to_wav(src_args, wav_path):
     return max(0.0, (os.path.getsize(wav_path) - 44) / 32000.0)
 
 
-def _clean_whisper_cues(trans, offset, window_end):
+def _clean_whisper_cues(trans, offset, window_end, min_keep_start=0.0):
     cues, last_txt = [], None
     for seg in trans:
-        txt = re.sub(r"\s+", " ", (seg.get("text") or "")).strip()
-        low = txt.lower()
-        if low in _SUB_JUNK or "blank_audio" in low:
+        raw_txt = _NONSPEECH_TAG_RE.sub(" ", seg.get("text") or "")
+        txt = re.sub(r"\s+", " ", raw_txt).strip(" -–—♪♫")
+        low = txt.lower().strip()
+        if not txt or low in _SUB_JUNK or "blank_audio" in low:
             continue
-        # Drop Whisper repetition-loop hallucinations on music/moans (e.g. "la la la la la")
-        if re.search(r"(\b\S+\b)(?:\s+\1){4,}", low):
+        if _HALLUCINATION_RE.match(low):
             continue
+        # Drop Whisper repetition-loop hallucinations on music/non-speech (e.g. "oh oh oh oh")
+        if re.search(r"(\b\S+\b)(?:[\s,!.?]+\1){3,}", low):
+            continue
+
         o = seg.get("offsets") or {}
-        st = offset + (o.get("from") or 0) / 1000.0
-        en = offset + (o.get("to") or 0) / 1000.0
-        if en <= st:
-            en = st + 1.5
-        en = min(en, window_end + 0.3)
-        if cues and txt == last_txt:
-            cues[-1]["end"] = round(en, 3)
+        seg_st = offset + (o.get("from") or 0) / 1000.0
+        seg_en = offset + (o.get("to") or 0) / 1000.0
+
+        # Use word-token offsets & confidence from -ojf to prevent 5-15s early/stuck cues
+        tokens = seg.get("tokens") or []
+        word_toks = []
+        probs = []
+        for tk in tokens:
+            t_str = str(tk.get("text") or "")
+            if t_str.startswith("[_") or not t_str.strip():
+                continue
+            cleaned_tok = _NONSPEECH_TAG_RE.sub("", t_str).strip()
+            if not cleaned_tok or not re.search(r"[\w]", cleaned_tok, re.UNICODE):
+                continue
+            word_toks.append(tk)
+            if isinstance(tk.get("p"), (int, float)):
+                probs.append(float(tk["p"]))
+
+        if probs:
+            avg_p = sum(probs) / len(probs)
+            if avg_p < 0.24 and len(word_toks) <= 5:
+                continue
+
+        if word_toks:
+            first_from = (word_toks[0].get("offsets") or {}).get("from")
+            last_to = (word_toks[-1].get("offsets") or {}).get("to")
+            if isinstance(first_from, (int, float)):
+                seg_st = max(seg_st, offset + (first_from / 1000.0) - 0.06)
+            if isinstance(last_to, (int, float)):
+                seg_en = min(seg_en, offset + (last_to / 1000.0) + 0.20)
+
+        words_count = max(1, len(txt.split()))
+        max_reasonable_dur = max(2.2, words_count * 0.65 + 1.2)
+        if seg_en <= seg_st:
+            seg_en = seg_st + min(2.0, max_reasonable_dur)
+        elif seg_en - seg_st > max_reasonable_dur:
+            seg_en = seg_st + max_reasonable_dur
+
+        seg_en = min(seg_en, window_end + 0.35)
+        mid = 0.5 * (seg_st + seg_en)
+        if min_keep_start > 0.05 and mid < (min_keep_start - 0.12):
             continue
+        seg_st = max(seg_st, min_keep_start - 0.25) if min_keep_start > 0.05 else max(0.0, seg_st)
+        if seg_en <= seg_st + 0.12:
+            continue
+
+        if cues and txt.lower() == (last_txt or "").lower() and seg_st - cues[-1]["end"] < 1.2:
+            cues[-1]["end"] = round(min(seg_en, cues[-1]["start"] + max_reasonable_dur + 1.0), 3)
+            continue
+
         last_txt = txt
-        cues.append({"start": round(st, 3), "end": round(en, 3), "text": txt})
+        cues.append({"start": round(seg_st, 3), "end": round(seg_en, 3), "text": txt})
     return cues
 
 
@@ -1966,7 +2520,7 @@ def _cache_ai_result(key, res):
 
 def get_ai_subtitle_window(vkey="", local_file="", start=0.0, model="base", cancel_check=None):
     if not ai_tools_ready():
-        raise RuntimeError("Local AI subtitle tools are not installed in Chores/tools")
+        raise RuntimeError("Local AI subtitle tools are only available on Desktop (run setup_ai.py)")
     model = model if model in WHISPER_MODES else "base"
     start = max(0.0, float(start))
     t0 = time.time()
@@ -1978,7 +2532,7 @@ def get_ai_subtitle_window(vkey="", local_file="", start=0.0, model="base", canc
         if not os.path.isfile(fpath):
             raise RuntimeError("Local file not found")
         win_start = math.floor(start / AI_LOCAL_WINDOW) * AI_LOCAL_WINDOW
-        key = f"file:{safe}:{model}:{win_start}"
+        key = f"file_v2:{safe}:{model}:{win_start}"
         if key in _AI_SUBS_CACHE:
             return _AI_SUBS_CACHE[key]
         with _WHISPER_LOCK:
@@ -1986,19 +2540,31 @@ def get_ai_subtitle_window(vkey="", local_file="", start=0.0, model="base", canc
                 return _AI_SUBS_CACHE[key]
             if cancel_check and cancel_check():
                 raise ConnectionAbortedError("Subtitle request cancelled by client")
+            overlap = 1.5 if win_start >= 1.5 else 0.0
+            dec_start = win_start - overlap
+            dec_dur = AI_LOCAL_WINDOW + overlap
+            prev_p = _AI_LAST_PROMPT.get((f"file:{safe}", model), "") if win_start > 0 else ""
             with tempfile.TemporaryDirectory() as td:
                 wav = os.path.join(td, "a.wav")
                 actual = _decode_to_wav(
-                    ["-ss", f"{win_start:.3f}", "-t", f"{AI_LOCAL_WINDOW:.3f}", "-i", fpath], wav
+                    ["-ss", f"{dec_start:.3f}", "-t", f"{dec_dur:.3f}", "-i", fpath], wav
                 )
-                trans = _run_whisper(wav, model, os.path.join(td, "out")) if actual > 0.3 else []
-            win_end = win_start + max(actual, 0.1)
+                trans = (
+                    _run_whisper(wav, model, os.path.join(td, "out"), prev_prompt=prev_p)
+                    if actual > 0.3
+                    else []
+                )
+            eff_len = max(0.1, actual - overlap)
+            win_end = win_start + eff_len
+            cues = _clean_whisper_cues(trans, dec_start, win_end, min_keep_start=win_start)
+            if cues:
+                _AI_LAST_PROMPT[(f"file:{safe}", model)] = cues[-1]["text"]
             res = {
                 "window_start": win_start,
                 "window_end": round(win_end, 3),
-                "is_last": actual < AI_LOCAL_WINDOW - 0.5,
+                "is_last": eff_len < AI_LOCAL_WINDOW - 0.5,
                 "model": model,
-                "cues": _clean_whisper_cues(trans, win_start, win_end),
+                "cues": cues,
                 "elapsed": round(time.time() - t0, 2),
             }
             _cache_ai_result(key, res)
@@ -2025,12 +2591,16 @@ def get_ai_subtitle_window(vkey="", local_file="", start=0.0, model="base", canc
             j += 1
         j = min(j, len(segs) - 1)
         win_start, win_end = segs[idx]["start"], segs[j]["end"]
-        key = f"hls:{vkey}:{model}:{idx}"
+        key = f"hls_v2:{vkey}:{model}:{idx}"
         if key in _AI_SUBS_CACHE:
             return _AI_SUBS_CACHE[key]
 
+        # Prepend 1 short preceding segment when available so cross-segment words aren't clipped
+        lead_idx = idx - 1 if (idx > 0 and (segs[idx - 1]["end"] - segs[idx - 1]["start"]) <= 6.5) else idx
+        dec_start = segs[lead_idx]["start"]
+
         try:
-            urls = ([plan["init"]] if plan["init"] else []) + [s["url"] for s in segs[idx:j + 1]]
+            urls = ([plan["init"]] if plan["init"] else []) + [s["url"] for s in segs[lead_idx : j + 1]]
             with ThreadPoolExecutor(max_workers=4) as pool:
                 blobs = list(pool.map(_fetch_media_bytes, urls))
         except Exception:
@@ -2043,6 +2613,7 @@ def get_ai_subtitle_window(vkey="", local_file="", start=0.0, model="base", canc
                 return _AI_SUBS_CACHE[key]
             if cancel_check and cancel_check():
                 raise ConnectionAbortedError("Subtitle request cancelled by client")
+            prev_p = _AI_LAST_PROMPT.get((f"hls:{vkey}", model), "") if idx > 0 else ""
             with tempfile.TemporaryDirectory() as td:
                 media = os.path.join(td, "slice.mp4")
                 with open(media, "wb") as f:
@@ -2050,13 +2621,25 @@ def get_ai_subtitle_window(vkey="", local_file="", start=0.0, model="base", canc
                         f.write(b)
                 wav = os.path.join(td, "a.wav")
                 actual = _decode_to_wav(["-i", media], wav)
-                trans = _run_whisper(wav, model, os.path.join(td, "out")) if actual > 0.3 else []
+                trans = (
+                    _run_whisper(wav, model, os.path.join(td, "out"), prev_prompt=prev_p)
+                    if actual > 0.3
+                    else []
+                )
+            cues = _clean_whisper_cues(
+                trans,
+                dec_start,
+                win_end,
+                min_keep_start=win_start if lead_idx < idx else 0.0,
+            )
+            if cues:
+                _AI_LAST_PROMPT[(f"hls:{vkey}", model)] = cues[-1]["text"]
             res = {
                 "window_start": round(win_start, 3),
                 "window_end": round(win_end, 3),
                 "is_last": j >= len(segs) - 1,
                 "model": model,
-                "cues": _clean_whisper_cues(trans, win_start, win_end),
+                "cues": cues,
                 "elapsed": round(time.time() - t0, 2),
             }
             _cache_ai_result(key, res)
@@ -2172,46 +2755,39 @@ class AppHandler(SimpleHTTPRequestHandler):
         if not is_allowed_media_host(target):
             return self.send_json({"error": "Disallowed media host"}, status=400)
 
-        req = urllib.request.Request(
-            target,
-            headers={
-                "User-Agent": USER_AGENT,
-                "Referer": "https://www.pornhub.com/",
-            },
-        )
+        path_lower = urllib.parse.urlsplit(target).path.lower()
+        want_m3u8 = path_lower.endswith(".m3u8")
         try:
-            with urllib.request.urlopen(req, timeout=14) as resp:
-                ctype = (resp.headers.get("Content-Type") or "").lower()
-                path_lower = urllib.parse.urlsplit(target).path.lower()
-                is_m3u8 = "mpegurl" in ctype or path_lower.endswith(".m3u8")
+            raw_bytes, resp_hdrs = ka_fetch_bytes(
+                target,
+                headers={
+                    "Referer": "https://www.pornhub.com/",
+                    "Accept-Encoding": "gzip, deflate" if want_m3u8 else "identity",
+                },
+                timeout=14,
+                retries=2,
+            )
+            ctype = (resp_hdrs.get("content-type") or "").lower()
+            is_m3u8 = "mpegurl" in ctype or want_m3u8
 
-                if is_m3u8:
-                    raw = resp.read().decode("utf-8", "ignore")
-                    host_hdr = self.headers.get("Host") or f"127.0.0.1:{PORT}"
-                    api_prefix = f"http://{host_hdr}"
-                    rewritten = rewrite_m3u8_manifest(raw, target, api_prefix).encode("utf-8")
-                    self.send_response(200)
-                    self.send_header("Content-Type", "application/vnd.apple.mpegurl")
-                    self.send_header("Cache-Control", "no-cache")
-                    self.send_header("Content-Length", str(len(rewritten)))
-                    self.end_headers()
-                    self.wfile.write(rewritten)
-                else:
-                    clen = resp.headers.get("Content-Length")
-                    self.send_response(200)
-                    self.send_header("Content-Type", ctype or "video/mp2t")
-                    self.send_header("Cache-Control", "public, max-age=600")
-                    if clen:
-                        self.send_header("Content-Length", clen)
-                    else:
-                        self.send_header("Connection", "close")
-                        self.close_connection = True
-                    self.end_headers()
-                    while True:
-                        chunk = resp.read(65536)
-                        if not chunk:
-                            break
-                        self.wfile.write(chunk)
+            if is_m3u8:
+                raw_txt = raw_bytes.decode("utf-8", "ignore")
+                host_hdr = self.headers.get("Host") or f"127.0.0.1:{PORT}"
+                api_prefix = f"http://{host_hdr}"
+                rewritten = rewrite_m3u8_manifest(raw_txt, target, api_prefix).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/vnd.apple.mpegurl")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Content-Length", str(len(rewritten)))
+                self.end_headers()
+                self.wfile.write(rewritten)
+            else:
+                self.send_response(200)
+                self.send_header("Content-Type", ctype or "video/mp2t")
+                self.send_header("Cache-Control", "public, max-age=600")
+                self.send_header("Content-Length", str(len(raw_bytes)))
+                self.end_headers()
+                self.wfile.write(raw_bytes)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             return
         except urllib.error.HTTPError as exc:
@@ -2233,7 +2809,7 @@ class AppHandler(SimpleHTTPRequestHandler):
 
         req = urllib.request.Request(target, headers=headers)
         try:
-            with urllib.request.urlopen(req, timeout=16) as resp:
+            with urllib.request.urlopen(req, timeout=16, context=_SSL_CTX) as resp:
                 status = resp.status
                 self.send_response(status)
                 self.send_header(
@@ -2309,7 +2885,14 @@ class AppHandler(SimpleHTTPRequestHandler):
         qs = urllib.parse.parse_qs(parsed.query)
 
         if path == "/api/health":
-            return self.send_json({"ok": True, "port": PORT, "version": APP_VERSION})
+            return self.send_json({
+                "ok": True,
+                "port": PORT,
+                "version": APP_VERSION,
+                "is_android": IS_ANDROID,
+                "ai_available": ai_tools_ready(),
+                "ai_modes": available_ai_modes(),
+            })
 
         if path == "/api/update_check":
             force = qs.get("force", ["0"])[0] == "1"
@@ -2439,16 +3022,13 @@ class AppHandler(SimpleHTTPRequestHandler):
             if not is_allowed_media_host(target):
                 return self.send_json({"error": "Disallowed image host"}, status=400)
             try:
-                req = urllib.request.Request(
+                img, th_hdrs = ka_fetch_bytes(
                     target,
-                    headers={
-                        "User-Agent": USER_AGENT,
-                        "Referer": "https://www.pornhub.com/",
-                    },
+                    headers={"Referer": "https://www.pornhub.com/", "Accept-Encoding": "identity"},
+                    timeout=10,
+                    retries=2,
                 )
-                with urllib.request.urlopen(req, timeout=10) as resp:
-                    img = resp.read()
-                    ctype = resp.headers.get("Content-Type", "image/jpeg")
+                ctype = th_hdrs.get("content-type", "image/jpeg")
                 self.send_response(200)
                 self.send_header("Content-Type", ctype)
                 self.send_header("Cache-Control", "public, max-age=3600")
@@ -2493,10 +3073,11 @@ _EMBEDDED_LOCK = threading.Lock()
 
 def start_embedded_server(data_dir="", port=8765):
     """Start the local HTTP server on a background daemon thread (used by Android APK)."""
-    global _EMBEDDED_SERVER, PORT, DATA_DIR, DOWNLOADS_DIR, DOWNLOADS_INDEX_PATH, TOOLS_DIR
+    global _EMBEDDED_SERVER, PORT, DATA_DIR, IS_ANDROID, DOWNLOADS_DIR, DOWNLOADS_INDEX_PATH, TOOLS_DIR
     with _EMBEDDED_LOCK:
         if _EMBEDDED_SERVER is not None:
             return PORT
+        IS_ANDROID = True
         PORT = int(port)
         if data_dir:
             os.environ["PHE_DATA_DIR"] = str(data_dir)
