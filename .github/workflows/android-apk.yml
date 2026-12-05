@@ -120,27 +120,24 @@ jobs:
             fi
           else
             cat << EOF > /tmp/release_notes.md
-          ### PH-Explorer ${TAG} — Major Android Stability & Speed Overhaul + Whisper AI Subtitles v2
-
-          > **Android Update Note (One-Time):** Starting with **${TAG}**, PH-Explorer uses a **permanent release signing key** so all future updates (including Obtainium) install smoothly in-place without uninstalling. If you're upgrading from \`v1.4.0\` or earlier, please uninstall the old APK once before installing \`v1.5.0\`—after this, every future update will install right over top!
+          ### PH-Explorer ${TAG} — Library Manager (MDM), "I Fucked Up" Repair Mode & Turbo Speed Boost
 
           #### 📱 Download Native Android Edition
-          - Tap **\`PH-Explorer-Android.apk\`** below on your Android phone or tablet (Android 8.0+) to install directly (or auto-update via Obtainium)!
+          - Tap **\`PH-Explorer-Android.apk\`** below on your Android phone or tablet (Android 8.0+) to install directly (or auto-update smoothly via Obtainium)!
 
           #### 💻 Download Desktop Edition (Windows / macOS / Linux)
           - Download **\`PH-Explorer-Desktop.zip\`** below, extract it, and run \`start_server.bat\` (Windows) or \`./start.sh\` (macOS / Linux).
 
           #### 🚀 What's New in ${TAG}
-          - **20× Faster Android & PC Loading (Keep-Alive Pool + Shared TLS)**: Rebuilt upstream & CDN proxying with a persistent HTTP/1.1 Keep-Alive connection pool and shared SSL context, and eliminated 12–36 blocking metadata requests per feed—fixing \`_ssl.c:999\` handshake timeouts, slow video buffering, and sluggish profiles.
-          - **Guaranteed Turbo Download Button + HLS Fallback Downloader**: Fixed missing download buttons caused by transient \`get_media\` failures and added a multi-threaded HLS segment downloader fallback so **100% of playable videos** can be downloaded offline.
-          - **Resilient HLS Playback + Lazy Timeline Scrubbing**: Added proper \`hls.js\` network/media recovery before switching streams, lazy-loaded timeline hover previews so startup buffering isn't starved, and fixed \`/users/\` & overview-tab Performer profiles.
-          - **Share / Copy Link Button & Cleaner Error Messages**: Added 1-tap Share / Copy Link on the watch page, replaced confusing desktop-only error banners on Android, and fixed mobile offline videos trying to enable Desktop-only AI subtitle buttons.
-          - **Desktop AI Subtitles v2 (Silero VAD + 244M \`EN Ultra\` & Upgraded Translations)**: Added Silero neural Voice Activity Detection, native non-speech token suppression (\`-sns\`), word-level timestamp clamping (no more 5s-early or stuck \`"Thanks for Watching!"\` / \`[Music]\` cues), FFmpeg speech-isolation filtering, and 244M-parameter \`small.en\` (**EN Ultra**) & multilingual \`small\` models (run \`setup_ai.bat\` / \`python setup_ai.py\` on PC to grab the new models).
+          - **Library Manager (Manual Downloads Management / MDM)**: Import external local videos (\`.mp4\`, \`.mkv\`, \`.mov\`, \`.webm\`, \`.ts\`) from your PC or Android phone into your Offline Library! Automatically probes video length, file size, and resolution (\`1080p\`/\`720p\`/etc.), lets you **Copy** or **Cut (Move)** files into \`Downloads/\`, includes an inline **Mini Pornhub Search** inside the popup (click any match to populate title, pornstars, tags, uploader, thumbnail, and \`Watch on PH\` link without leaving or playing), and lets you manually edit any field or import completely bare.
+          - **"I Fucked Up" Library & JSON Repair Mode**: Accidentally broke \`Downloads/downloads_index.json\` by hand, lost all thumbnails, or seeing raw filenames instead of titles? 1-click Repair backs up your file to \`downloads_index.backup.json\`, salvages broken JSON syntax, re-links orphaned entries, re-probes MP4 length/quality, cleans raw filenames, re-fetches missing Pornhub metadata & thumbnails, and extracts local frame thumbnails via FFmpeg for local-only videos.
+          - **Rich Offline Library Cards & Player Metadata**: Offline videos now show **Edit / Match** buttons, Pornhub links, and clickable **Uploader / Stars / Tags** chips right under the offline player.
+          - **Even Faster Loading & Streaming**: Added persistent Keep-Alive cookie sessions for watch pages/comments/autocomplete, zero-buffering 64 KB streaming HLS proxy with \`.m3u8\` RAM cache & background pre-warming, hover/pointerdown speculative watch prefetching, gzip + ETag compression on \`/api/*\` & UI assets, and pre-compiled feed parsers.
           EOF
             sed -i 's/^          //' /tmp/release_notes.md
 
             gh release create "$TAG" PH-Explorer-Desktop.zip PH-Explorer-Android.apk \
               --target "${{ github.sha }}" \
-              --title "${TAG} — Android Speed & Stability Overhaul, Permanent Signing & AI Subtitles v2" \
+              --title "${TAG} — Library Manager (MDM), JSON Repair Mode & Turbo Speed Boost" \
               --notes-file /tmp/release_notes.md
           fi

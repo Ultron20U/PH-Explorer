@@ -2529,7 +2529,9 @@
     body.stealth-active #sideNavDrawer,
     body.stealth-active #sideNavBackdrop,
     body.stealth-active #appSettingsModal,
-    body.stealth-active #updatePromptModal {
+    body.stealth-active #updatePromptModal,
+    body.stealth-active #mdmModal,
+    body.stealth-active #libraryRepairModal {
       display: none !important;
     }
 
@@ -3027,6 +3029,336 @@
       max-height: 170px;
       overflow-y: auto;
     }
+
+    /* ======================================================================
+       v1.6.0: MANUAL DOWNLOADS MANAGEMENT (MDM) & "I FUCKED UP" REPAIR MODALS
+       ====================================================================== */
+    .mdm-modal-card {
+      max-width: 820px;
+      max-height: 90dvh;
+      overflow-y: auto;
+      gap: 14px;
+    }
+    .repair-modal-card {
+      max-width: 560px;
+      max-height: 89dvh;
+      overflow-y: auto;
+      gap: 13px;
+    }
+    .mdm-section {
+      background: #1d1d25;
+      border: 1px solid #2d2d3a;
+      border-radius: 8px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .mdm-sec-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .mdm-sec-title {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #f3f4f6;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .mdm-step-num {
+      width: 20px;
+      height: 20px;
+      border-radius: 999px;
+      background: rgba(255, 144, 0, 0.16);
+      border: 1px solid rgba(255, 144, 0, 0.42);
+      color: var(--accent);
+      font-size: 11px;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .mdm-dropzone {
+      border: 1.5px dashed #3b3b4a;
+      background: #15151b;
+      border-radius: 7px;
+      padding: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .mdm-dropzone.dragover {
+      border-color: var(--accent);
+      background: rgba(255, 144, 0, 0.08);
+    }
+    .mdm-probe-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .mdm-tech-pill {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: #e4e4ec;
+      background: #252531;
+      border: 1px solid #363646;
+      border-radius: 999px;
+      padding: 2px 9px;
+    }
+    .mdm-tech-pill strong {
+      color: var(--accent);
+    }
+    .mdm-search-row {
+      display: flex;
+      gap: 7px;
+      align-items: center;
+    }
+    .mdm-input {
+      width: 100%;
+      height: 35px;
+      background: #131318;
+      border: 1px solid #30303e;
+      border-radius: 6px;
+      padding: 0 10px;
+      color: #f3f4f6;
+      font-size: 12.5px;
+      outline: none;
+      transition: border-color 0.12s;
+    }
+    .mdm-input:focus {
+      border-color: var(--accent);
+    }
+    .mdm-mini-results {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
+      gap: 8px;
+      max-height: 235px;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+    .mdm-mini-card {
+      background: #15151b;
+      border: 1.5px solid #2b2b38;
+      border-radius: 7px;
+      overflow: hidden;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      text-align: left;
+      padding: 0;
+      color: inherit;
+      transition: border-color 0.12s, transform 0.1s, background 0.12s;
+    }
+    .mdm-mini-card:hover {
+      border-color: #4d4d60;
+      background: #1b1b23;
+    }
+    .mdm-mini-card.selected {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px var(--accent);
+      background: rgba(255, 144, 0, 0.08);
+    }
+    .mdm-mini-thumb {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: #0d0d11;
+      overflow: hidden;
+    }
+    .mdm-mini-thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .mdm-mini-dur {
+      position: absolute;
+      right: 5px;
+      bottom: 5px;
+      background: rgba(0, 0, 0, 0.84);
+      color: #fff;
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 1px 5px;
+      border-radius: 3px;
+    }
+    .mdm-mini-sel-badge {
+      position: absolute;
+      left: 5px;
+      top: 5px;
+      background: var(--accent);
+      color: #000;
+      font-size: 10px;
+      font-weight: 800;
+      padding: 1px 6px;
+      border-radius: 4px;
+      display: none;
+    }
+    .mdm-mini-card.selected .mdm-mini-sel-badge {
+      display: inline-block;
+    }
+    .mdm-mini-body {
+      padding: 7px 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .mdm-mini-title {
+      font-size: 11.8px;
+      font-weight: 600;
+      color: #f3f4f6;
+      line-height: 1.3;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .mdm-mini-sub {
+      font-size: 10.8px;
+      color: var(--text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .mdm-editor-layout {
+      display: grid;
+      grid-template-columns: 220px 1fr;
+      gap: 12px;
+      align-items: start;
+    }
+    @media (max-width: 660px) {
+      .mdm-editor-layout {
+        grid-template-columns: 1fr;
+      }
+    }
+    .mdm-thumb-preview {
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: #101015;
+      border: 1px solid #2e2e3c;
+      border-radius: 7px;
+      overflow: hidden;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-muted);
+      font-size: 11.5px;
+      text-align: center;
+      padding: 8px;
+    }
+    .mdm-thumb-preview img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    .mdm-fields-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px 10px;
+    }
+    @media (max-width: 520px) {
+      .mdm-fields-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+    .mdm-field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .mdm-field.span-2 {
+      grid-column: 1 / -1;
+    }
+    .mdm-label {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--text-secondary);
+      letter-spacing: 0.02em;
+    }
+    .dl-toolbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .dl-broken-banner {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      background: rgba(239, 68, 68, 0.11);
+      border: 1px solid rgba(239, 68, 68, 0.42);
+      border-radius: 8px;
+      padding: 10px 14px;
+      margin-bottom: 14px;
+      font-size: 12.5px;
+      color: #fecaca;
+    }
+    .dl-broken-banner.visible {
+      display: flex;
+    }
+    .vcard-no-thumb {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      background: radial-gradient(circle at 50% 35%, #23232e, #121217);
+      color: #8b8b9c;
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+    .repair-stat-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 7px;
+    }
+    @media (max-width: 460px) {
+      .repair-stat-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+    .repair-stat-box {
+      background: #14141a;
+      border: 1px solid #2b2b38;
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .repair-check-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      font-size: 12.5px;
+      color: #e4e4ec;
+      cursor: pointer;
+      line-height: 1.4;
+    }
+    .repair-check-row input {
+      margin-top: 2px;
+      width: 15px;
+      height: 15px;
+      accent-color: var(--accent);
+      flex-shrink: 0;
+    }
   </style>
 </head>
 <body class="ui-modern">
@@ -3150,7 +3482,7 @@
       <div class="feedback-modal-head">
         <div class="feedback-modal-title" id="appSettingsHeading">
           <span>Explorer Settings</span>
-          <span class="feedback-pill" id="settingsVerBadge">v1.5.0</span>
+          <span class="feedback-pill" id="settingsVerBadge">v1.6.0</span>
         </div>
         <button type="button" class="pbtn" id="closeAppSettingsBtn" title="Close">&times;</button>
       </div>
@@ -3217,7 +3549,7 @@
         <div class="pref-title">Updates &amp; Releases</div>
         <div class="pref-row-inline">
           <div style="font-size:12.5px; color:#d4d4df;" id="settingsUpdateStatusText">
-            Running <strong>v1.4.0</strong>
+            Running <strong>v1.6.0</strong>
           </div>
           <div style="display:flex; gap:6px; align-items:center;">
             <button type="button" class="ui-btn" id="manualCheckUpdateBtn" style="height:30px; font-size:12px;">Check for Updates</button>
@@ -3248,6 +3580,226 @@
     </div>
   </div>
 
+  <!-- ==================== LIBRARY MANAGER (MDM: IMPORT & MATCH) MODAL ==================== -->
+  <div class="feedback-modal-backdrop" id="mdmModal">
+    <div class="feedback-modal-card mdm-modal-card" role="dialog" aria-modal="true" aria-labelledby="mdmModalHeading">
+      <div class="feedback-modal-head">
+        <div class="feedback-modal-title" id="mdmModalHeading">
+          <span id="mdmModalTitleText">Library Manager</span>
+          <span class="feedback-pill" id="mdmModeBadge">MDM · Import Video</span>
+        </div>
+        <button type="button" class="pbtn" id="closeMdmModalBtn" title="Close">&times;</button>
+      </div>
+
+      <!-- STEP 1: SELECT LOCAL VIDEO FILE -->
+      <div class="mdm-section" id="mdmFileSection">
+        <div class="mdm-sec-head">
+          <div class="mdm-sec-title">
+            <span class="mdm-step-num">1</span>
+            <span id="mdmStep1Heading">Select Local Video File</span>
+          </div>
+          <span style="font-size:11.5px; color:var(--text-muted);" id="mdmFileHintLabel">Auto-reads length, size &amp; resolution</span>
+        </div>
+
+        <div class="mdm-dropzone" id="mdmDropzone">
+          <div style="min-width:0; flex:1;">
+            <div style="font-size:13px; font-weight:700; color:#f3f4f6; word-break:break-all;" id="mdmSelectedFileLabel">
+              No video file selected yet
+            </div>
+            <div style="font-size:11.5px; color:var(--text-secondary); margin-top:2px;" id="mdmSelectedPathSub">
+              Browse for any .mp4 / .mkv / .mov / .webm on your device, or drag &amp; drop a file here.
+            </div>
+          </div>
+          <div style="display:flex; gap:7px; flex-wrap:wrap;" id="mdmFilePickerBtns">
+            <button type="button" class="ui-btn ui-btn-primary" id="mdmBrowsePcBtn" style="height:33px;">
+              Browse on PC...
+            </button>
+            <button type="button" class="ui-btn" id="mdmUploadFallbackBtn" style="height:33px;" title="Select via browser picker">
+              Choose File
+            </button>
+            <input type="file" id="mdmFallbackFileInput" accept="video/*,.mp4,.mkv,.webm,.mov,.m4v,.ts" style="display:none;" />
+          </div>
+        </div>
+
+        <div style="display:flex; gap:7px; align-items:center;" id="mdmPastePathRow">
+          <input type="text" class="mdm-input" id="mdmManualPathInput" placeholder="Or paste a full file path on disk (e.g. D:\Videos\clip.mp4) and click Probe..." autocomplete="off" style="height:31px; font-size:12px;" />
+          <button type="button" class="ui-btn" id="mdmProbePathBtn" style="height:31px; font-size:12px; flex-shrink:0;">Probe Path</button>
+        </div>
+
+        <div class="mdm-probe-pills" id="mdmProbePills" style="display:none;"></div>
+
+        <div id="mdmTransferModeWrap" style="display:none; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding-top:4px; border-top:1px solid #282834;">
+          <span style="font-size:12px; font-weight:600; color:#d4d4df;">File Transfer to PH-Explorer Downloads:</span>
+          <div class="pref-pills" id="mdmTransferPills">
+            <button type="button" class="pref-pill selected" data-transfer-mode="copy" title="Keep your original file and place a copy in Downloads">Copy File</button>
+            <button type="button" class="pref-pill" data-transfer-mode="move" title="Cut & move the file from its current folder into Downloads">Cut (Move File)</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- STEP 2: MINI PORNHUB SEARCH (CLICK TO MATCH METADATA) -->
+      <div class="mdm-section">
+        <div class="mdm-sec-head">
+          <div class="mdm-sec-title">
+            <span class="mdm-step-num">2</span>
+            <span>Match with Pornhub (Optional Mini Search)</span>
+          </div>
+          <span style="font-size:11.5px; color:var(--text-secondary);">Click a result to copy its title, stars, tags, link &amp; thumbnail (won't play)</span>
+        </div>
+
+        <form class="mdm-search-row" id="mdmSearchForm">
+          <input type="text" class="mdm-input" id="mdmSearchInput" placeholder="Search Pornhub titles/stars, or paste a Pornhub video URL / viewkey..." autocomplete="off" />
+          <button type="submit" class="ui-btn ui-btn-primary" id="mdmSearchSubmitBtn" style="height:35px; flex-shrink:0;">Search PH</button>
+        </form>
+
+        <div id="mdmSearchStatus" style="font-size:12px; color:var(--text-secondary); display:none;"></div>
+        <div class="mdm-mini-results" id="mdmSearchResults" style="display:none;"></div>
+      </div>
+
+      <!-- STEP 3: MANUAL METADATA EDITOR & LIVE PREVIEW -->
+      <div class="mdm-section">
+        <div class="mdm-sec-head">
+          <div class="mdm-sec-title">
+            <span class="mdm-step-num">3</span>
+            <span>Review &amp; Edit Video Info Manually</span>
+          </div>
+          <button type="button" class="ac-clear-btn" id="mdmClearMetaBtn" title="Wipe matched metadata so the file is imported completely bare">
+            Clear All Info (Import Bare)
+          </button>
+        </div>
+
+        <div class="mdm-editor-layout">
+          <div style="display:flex; flex-direction:column; gap:8px;">
+            <div class="mdm-thumb-preview" id="mdmThumbPreviewBox">
+              <span id="mdmThumbPlaceholder">No thumbnail set<br/><span style="font-size:10.5px; opacity:0.75;">(Match on PH or auto-capture frame)</span></span>
+              <img id="mdmThumbPreviewImg" alt="Thumbnail preview" style="display:none;" />
+            </div>
+            <label style="display:flex; align-items:flex-start; gap:7px; font-size:11.5px; color:#d4d4df; cursor:pointer; line-height:1.35;" id="mdmAutoThumbWrap">
+              <input type="checkbox" id="mdmAutoFrameThumbToggle" checked style="margin-top:2px; accent-color:var(--accent);" />
+              <span>Auto-capture frame thumbnail from local video if no thumbnail URL is set</span>
+            </label>
+          </div>
+
+          <div class="mdm-fields-grid">
+            <div class="mdm-field span-2">
+              <label class="mdm-label" for="mdmTitleInput">Video Title</label>
+              <input type="text" class="mdm-input" id="mdmTitleInput" placeholder="Video title (leave blank to use filename)" autocomplete="off" />
+            </div>
+
+            <div class="mdm-field">
+              <label class="mdm-label" for="mdmQualityInput">Quality (p)</label>
+              <input type="number" class="mdm-input" id="mdmQualityInput" placeholder="e.g. 1080, 720, 480" min="0" max="4320" />
+            </div>
+
+            <div class="mdm-field">
+              <label class="mdm-label" for="mdmDurationInput">Length (mm:ss)</label>
+              <input type="text" class="mdm-input" id="mdmDurationInput" placeholder="Auto-filled (e.g. 14:32)" autocomplete="off" />
+            </div>
+
+            <div class="mdm-field">
+              <label class="mdm-label" for="mdmUploaderInput">Uploader / Channel</label>
+              <input type="text" class="mdm-input" id="mdmUploaderInput" placeholder="Offline Library" autocomplete="off" />
+            </div>
+
+            <div class="mdm-field">
+              <label class="mdm-label" for="mdmPhUrlInput">Pornhub Link or Viewkey</label>
+              <div style="display:flex; gap:5px;">
+                <input type="text" class="mdm-input" id="mdmPhUrlInput" placeholder="ph63... or pornhub.com/view_video..." autocomplete="off" />
+                <button type="button" class="ui-btn" id="mdmFetchUrlBtn" style="height:35px; padding:0 9px; font-size:11.5px; flex-shrink:0;" title="Pull metadata from this Pornhub URL / ID">Pull</button>
+              </div>
+            </div>
+
+            <div class="mdm-field span-2">
+              <label class="mdm-label" for="mdmStarsInput">Pornstars / Performers (comma-separated)</label>
+              <input type="text" class="mdm-input" id="mdmStarsInput" placeholder="e.g. Star One, Star Two" autocomplete="off" />
+            </div>
+
+            <div class="mdm-field span-2">
+              <label class="mdm-label" for="mdmTagsInput">Tags &amp; Categories (comma-separated)</label>
+              <input type="text" class="mdm-input" id="mdmTagsInput" placeholder="e.g. HD Porn, Verified Amateurs, ..." autocomplete="off" />
+            </div>
+
+            <div class="mdm-field span-2">
+              <label class="mdm-label" for="mdmThumbInput">Thumbnail Image URL</label>
+              <input type="text" class="mdm-input" id="mdmThumbInput" placeholder="https://... (auto-filled when you click a PH search result)" autocomplete="off" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="mdmErrorBanner" style="display:none; background:rgba(239,68,68,0.14); border:1px solid rgba(239,68,68,0.45); color:#fecaca; border-radius:6px; padding:8px 11px; font-size:12.5px;"></div>
+
+      <div class="feedback-modal-actions" style="justify-content:space-between; align-items:center; flex-wrap:wrap;">
+        <span style="font-size:11.5px; color:var(--text-muted);" id="mdmFooterHint">Tip: You can edit any video's info later from the Offline Library.</span>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <button type="button" class="ui-btn" id="cancelMdmBtn">Cancel</button>
+          <button type="button" class="ui-btn ui-btn-primary" id="mdmSubmitBtn">Import to Offline Library</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== "I FUCKED UP" LIBRARY & JSON REPAIR MODAL ==================== -->
+  <div class="feedback-modal-backdrop" id="libraryRepairModal">
+    <div class="feedback-modal-card repair-modal-card" role="dialog" aria-modal="true" aria-labelledby="libraryRepairHeading">
+      <div class="feedback-modal-head">
+        <div class="feedback-modal-title" id="libraryRepairHeading">
+          <span>Offline Library Repair</span>
+          <span class="feedback-pill" style="background:rgba(239,68,68,0.16); border-color:rgba(239,68,68,0.45); color:#fca5a5;">"I Fucked Up" Mode</span>
+        </div>
+        <button type="button" class="pbtn" id="closeRepairModalBtn" title="Close">&times;</button>
+      </div>
+
+      <p class="feedback-modal-body" style="font-size:12.8px;">
+        Messed up <code>downloads_index.json</code> by hand, lost all your thumbnails, or seeing ugly raw filenames instead of titles? This tool backs up your current file first, salvages broken JSON, re-links your MP4s, and restores missing thumbnails &amp; metadata.
+      </p>
+
+      <div id="repairDiagContainer" class="mdm-section" style="gap:8px;">
+        <div class="mdm-sec-title">Library Health Scan</div>
+        <div id="repairJsonStatusBanner" style="font-size:12px; padding:7px 10px; border-radius:6px; background:#14141a; border:1px solid #2b2b38;">
+          Scanning <code>Downloads/downloads_index.json</code>...
+        </div>
+        <div class="repair-stat-grid" id="repairStatsGrid"></div>
+      </div>
+
+      <div class="mdm-section" style="gap:9px;">
+        <div class="mdm-sec-title">What should we fix?</div>
+
+        <label class="repair-check-row">
+          <input type="checkbox" id="repOptProbe" checked />
+          <span><strong>Re-probe local MP4 files</strong> for missing video length &amp; quality (1080p / 720p)</span>
+        </label>
+
+        <label class="repair-check-row">
+          <input type="checkbox" id="repOptCleanTitles" checked />
+          <span><strong>Fix raw filenames showing as titles</strong> (strips <code>.mp4</code>, underscores &amp; codec tags)</span>
+        </label>
+
+        <label class="repair-check-row">
+          <input type="checkbox" id="repOptRefetchPh" checked />
+          <span><strong>Re-fetch missing thumbnails, titles, stars &amp; tags from Pornhub</strong> (for videos with saved or filename PH IDs)</span>
+        </label>
+
+        <label class="repair-check-row">
+          <input type="checkbox" id="repOptTitleSearch" />
+          <span><strong>Auto-search Pornhub by title</strong> for completely unlinked local videos (matches title + duration)</span>
+        </label>
+
+        <label class="repair-check-row">
+          <input type="checkbox" id="repOptGenThumbs" checked />
+          <span><strong>Generate local frame thumbnails</strong> from the MP4 video itself when no Pornhub thumbnail exists</span>
+        </label>
+      </div>
+
+      <div id="repairResultBanner" style="display:none; border-radius:7px; padding:10px 12px; font-size:12.5px; line-height:1.45;"></div>
+
+      <div class="feedback-modal-actions">
+        <button type="button" class="ui-btn" id="cancelRepairModalBtn">Close</button>
+        <button type="button" class="ui-btn ui-btn-primary" id="runLibraryRepairBtn">Fix My Library Now</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ==================== VERTICAL SLIDE-OUT SIDE DRAWER ==================== -->
   <div class="side-drawer-backdrop" id="sideNavBackdrop"></div>
   <aside class="side-drawer" id="sideNavDrawer" aria-label="Main Navigation">
@@ -3257,7 +3809,7 @@
           <span class="brand-main">PH</span>
           <span class="brand-tag">Explorer</span>
         </div>
-        <span class="drawer-ver-pill" id="drawerVerPill">v1.5.0</span>
+        <span class="drawer-ver-pill" id="drawerVerPill">v1.6.0</span>
       </div>
       <button type="button" class="pbtn" id="closeSideDrawerBtn" title="Close Menu">&times;</button>
     </div>
@@ -3292,6 +3844,16 @@
           <span>Downloads &amp; Offline</span>
         </span>
         <span class="drawer-badge" id="drawerDownloadsBadge">0</span>
+      </button>
+
+      <button type="button" class="drawer-item" id="drawerMdmBtn">
+        <span class="drawer-item-left">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 5v14M5 12h14"/>
+          </svg>
+          <span>Import Local Video</span>
+        </span>
+        <span class="drawer-badge">MDM</span>
       </button>
 
       <div class="drawer-divider"></div>
@@ -3360,7 +3922,7 @@
     </div>
 
     <div class="drawer-foot">
-      <span id="drawerFooterVer">PH-Explorer v1.4.0</span>
+      <span id="drawerFooterVer">PH-Explorer v1.6.0</span>
       <a href="https://github.com/Ultron20U/PH-Explorer" target="_blank" rel="noopener noreferrer" style="color:var(--accent); font-weight:600;">GitHub &nearr;</a>
     </div>
   </aside>
@@ -3598,7 +4160,29 @@
             <h1>Turbo Downloads &amp; Offline Library</h1>
             <span class="browse-count" id="dlFolderLabel">Saved in Offline Library</span>
           </div>
-          <button type="button" class="ui-btn" id="dlBackBtn">&larr; Back to Browse</button>
+          <div class="dl-toolbar-actions">
+            <button type="button" class="ui-btn ui-btn-primary" id="openMdmModalBtn" title="Import an external local video and match its metadata on Pornhub">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+                <path d="M12 5v14M5 12h14"/>
+              </svg>
+              <span>Import Video</span>
+            </button>
+            <button type="button" class="ui-btn" id="openRepairModalBtn" title='Fix broken downloads_index.json, missing thumbnails, or raw filename titles ("I Fucked Up" Mode)'>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>
+              </svg>
+              <span>Repair Library</span>
+            </button>
+            <button type="button" class="ui-btn" id="dlBackBtn">&larr; Back to Browse</button>
+          </div>
+        </div>
+
+        <div class="dl-broken-banner" id="dlBrokenJsonBanner">
+          <div>
+            <strong style="color:#fca5a5; display:block; margin-bottom:2px;">Corrupted <code>downloads_index.json</code> detected!</strong>
+            <span id="dlBrokenJsonText">A syntax error was found in your offline library JSON. Entries are temporarily salvaged in memory — run Repair to fix it permanently.</span>
+          </div>
+          <button type="button" class="ui-btn ui-btn-primary" id="dlQuickFixJsonBtn">Open "I Fucked Up" Repair</button>
         </div>
 
         <div class="dl-jobs-panel" id="dlJobsPanel" style="display:none"></div>
@@ -3616,7 +4200,10 @@
             <span id="backToBrowseLabel">Back to Browse</span>
           </button>
 
-          <div style="display:flex; align-items:center; gap:8px;">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="ui-btn" id="editLocalWatchMetaBtn" style="display:none;" title="Match this local video on Pornhub or edit its title, stars, tags & thumbnail">
+              Edit / Match Info
+            </button>
             <button type="button" class="ui-btn" id="toggleEmbedModeBtn" title="Switch between Custom Player and Official Pornhub Embed">
               Use Embed Player
             </button>
@@ -3975,13 +4562,16 @@
 
     function thumbUrl(raw) {
       if (!raw) return "";
+      if (raw.startsWith("/api/") || raw.startsWith("data:")) return apiUrl(raw);
       return IS_FILE_PROTOCOL
         ? `${API_BASE}/api/thumb?url=${encodeURIComponent(raw)}`
         : raw;
     }
 
     function proxyThumbUrl(raw) {
-      return raw ? `${API_BASE}/api/thumb?url=${encodeURIComponent(raw)}` : "";
+      if (!raw) return "";
+      if (raw.startsWith("/api/") || raw.startsWith("data:")) return apiUrl(raw);
+      return `${API_BASE}/api/thumb?url=${encodeURIComponent(raw)}`;
     }
 
     function esc(s) {
@@ -4743,7 +5333,7 @@
     /* ======================================================================
        v1.4.0: PREFERENCES, SIDE DRAWER, SETTINGS, HISTORY & UPDATE CHECKER
        ====================================================================== */
-    let APP_VERSION = "1.5.0";
+    let APP_VERSION = "1.6.0";
     const GITHUB_RELEASES_URL = "https://github.com/Ultron20U/PH-Explorer/releases/latest";
     const WATCH_HISTORY_KEY = "phx_watch_history";
     const SEARCH_HISTORY_KEY = "phx_search_history";
@@ -5844,10 +6434,20 @@
       });
 
       containerEl.querySelectorAll("[data-open-vid]").forEach((el) => {
+        let hoverPfTimer = null;
+        const vid = el.getAttribute("data-open-vid");
+        if (vid) {
+          el.addEventListener("mouseenter", () => {
+            clearTimeout(hoverPfTimer);
+            hoverPfTimer = setTimeout(() => prefetchWatchVideo(vid), 130);
+          });
+          el.addEventListener("mouseleave", () => clearTimeout(hoverPfTimer));
+          el.addEventListener("pointerdown", () => prefetchWatchVideo(vid), { passive: true });
+        }
         el.addEventListener("click", (e) => {
           if (e.metaKey || e.ctrlKey || e.shiftKey || e.button === 1) return;
           e.preventDefault();
-          const vid = el.getAttribute("data-open-vid");
+          clearTimeout(hoverPfTimer);
           if (vid) openWatchPlayer(vid);
         });
       });
@@ -5856,18 +6456,23 @@
         const purl = wrap.getAttribute("data-preview");
         if (!purl) return;
         let pv = null;
+        let pvTimer = null;
         wrap.addEventListener("mouseenter", () => {
-          if (!pv) {
-            pv = document.createElement("video");
-            pv.src = purl;
-            pv.muted = true;
-            pv.loop = true;
-            pv.playsInline = true;
-            wrap.appendChild(pv);
-          }
-          pv.play().then(() => wrap.classList.add("playing")).catch(() => {});
+          clearTimeout(pvTimer);
+          pvTimer = setTimeout(() => {
+            if (!pv) {
+              pv = document.createElement("video");
+              pv.src = purl;
+              pv.muted = true;
+              pv.loop = true;
+              pv.playsInline = true;
+              wrap.appendChild(pv);
+            }
+            pv.play().then(() => wrap.classList.add("playing")).catch(() => {});
+          }, 110);
         });
         wrap.addEventListener("mouseleave", () => {
+          clearTimeout(pvTimer);
           wrap.classList.remove("playing");
           if (pv) pv.pause();
         });
@@ -5991,6 +6596,7 @@
        TURBO DOWNLOADS & OFFLINE LIBRARY
        ====================================================================== */
     let dlPollTimer = null;
+    let cachedOfflineFiles = [];
 
     async function refreshDownloadsState() {
       try {
@@ -5998,6 +6604,20 @@
         const data = await resp.json();
         const jobs = data.jobs || [];
         const files = data.files || [];
+        cachedOfflineFiles = files;
+
+        const elBrokenBanner = document.getElementById("dlBrokenJsonBanner");
+        const elBrokenText = document.getElementById("dlBrokenJsonText");
+        if (elBrokenBanner) {
+          if (data.index_valid === false) {
+            elBrokenBanner.classList.add("visible");
+            if (elBrokenText && data.index_error) {
+              elBrokenText.textContent = `JSON error: ${data.index_error}. Click Repair to auto-backup & fix downloads_index.json.`;
+            }
+          } else {
+            elBrokenBanner.classList.remove("visible");
+          }
+        }
 
         const activeJobs = jobs.filter((j) => j.status === "starting" || j.status === "downloading");
         if (activeJobs.length > 0) {
@@ -6101,7 +6721,7 @@
         elDlFilesGrid.innerHTML = `
           <div class="empty-box">
             <h3>No offline videos yet</h3>
-            <p>Click <strong>Turbo DL</strong> on any video watch page to save multi-threaded HD MP4s into your Offline Library.</p>
+            <p>Click <strong>Turbo DL</strong> on any video watch page, or use <strong>Import Video</strong> above to add local MP4s from your device and match them with Pornhub.</p>
           </div>`;
         return;
       }
@@ -6110,17 +6730,35 @@
         .map((f) => {
           const tSrc = f.thumbnail ? thumbUrl(f.thumbnail) : "";
           const pSrc = f.thumbnail ? proxyThumbUrl(f.thumbnail) : "";
+          const hasPhLink = f.id && !String(f.id).startsWith("local-");
+          const phHref = hasPhLink
+            ? `https://www.pornhub.com/view_video.php?viewkey=${encodeURIComponent(f.id)}`
+            : "";
+          const whoLine =
+            f.stars && f.stars.length > 0
+              ? f.stars.slice(0, 2).join(", ")
+              : f.uploader && f.uploader !== "Offline Library"
+              ? f.uploader
+              : "Local File";
           return `
             <article class="vcard">
               <div class="vcard-thumb" data-play-local="${esc(f.filename)}" title="Play offline MP4">
-                ${tSrc ? `<img src="${esc(tSrc)}" data-proxy="${esc(pSrc)}" alt="${esc(f.title)}" loading="lazy" />` : ""}
+                ${
+                  tSrc
+                    ? `<img src="${esc(tSrc)}" data-proxy="${esc(pSrc)}" alt="${esc(f.title)}" loading="lazy" />`
+                    : `<div class="vcard-no-thumb"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="2" y="4" width="20" height="16" rx="2"/><polygon points="10 9 15 12 10 15 10 9"/></svg><span>No Thumbnail</span></div>`
+                }
                 ${f.duration ? `<span class="vcard-duration">${esc(f.duration)}</span>` : ""}
                 ${f.quality ? `<span class="vcard-rank">${f.quality}p</span>` : ""}
               </div>
               <div class="vcard-info">
                 <div class="vcard-title" data-play-local="${esc(f.filename)}">${esc(f.title)}</div>
+                <div class="vcard-subrow" style="margin-bottom:2px;">
+                  <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(whoLine)} · ${formatBytes(f.size_bytes)}</span>
+                  ${hasPhLink ? `<a href="${esc(phHref)}" target="_blank" rel="noopener noreferrer" class="meta-pill" title="Open on Pornhub" style="color:var(--accent);">PH &nearr;</a>` : ""}
+                </div>
                 <div class="vcard-subrow">
-                  <span>${formatBytes(f.size_bytes)} · Offline MP4</span>
+                  <button type="button" class="meta-pill" data-edit-local="${esc(f.filename)}" title="Match on Pornhub or edit title, stars, tags & thumbnail">Edit / Match</button>
                   <button type="button" class="meta-pill" data-del-local="${esc(f.filename)}" style="color:#fca5a5;">Delete</button>
                 </div>
               </div>
@@ -6141,6 +6779,15 @@
           const fname = el.getAttribute("data-play-local");
           const item = files.find((x) => x.filename === fname);
           if (item) openLocalWatchPlayer(item);
+        });
+      });
+
+      elDlFilesGrid.querySelectorAll("[data-edit-local]").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const fname = btn.getAttribute("data-edit-local");
+          const item = files.find((x) => x.filename === fname);
+          if (item) openMdmModal(item);
         });
       });
 
@@ -6213,9 +6860,71 @@
       updateAbLoopUI();
     }
 
+    function renderLocalWatchMetadata(fileItem) {
+      elWatchTitle.textContent = fileItem.title || fileItem.filename;
+      const subParts = [formatBytes(fileItem.size_bytes), "Offline Local MP4"];
+      if (fileItem.quality) subParts.push(`${fileItem.quality}p`);
+      if (fileItem.duration) subParts.push(fileItem.duration);
+      elWatchSubMeta.textContent = subParts.join("  ·  ");
+
+      const hasPh = fileItem.id && !String(fileItem.id).startsWith("local-");
+      elTopWatchPhBtn.style.display = hasPh ? "inline-flex" : "none";
+      elMainWatchPhBtn.style.display = elTopWatchPhBtn.style.display;
+      document.getElementById("shareVideoBtn").style.display = elTopWatchPhBtn.style.display;
+      if (hasPh) {
+        const phUrl = `https://www.pornhub.com/view_video.php?viewkey=${encodeURIComponent(fileItem.id)}`;
+        elTopWatchPhBtn.href = phUrl;
+        elMainWatchPhBtn.href = phUrl;
+      }
+
+      const rows = [];
+      if (fileItem.uploader && fileItem.uploader !== "Offline Library") {
+        rows.push(
+          `<div class="watch-meta-row"><span class="watch-meta-key">Uploader</span><div class="watch-meta-val"><button type="button" class="watch-chip star-chip" data-watch-perf-name="${esc(fileItem.uploader)}" data-watch-perf-path="${esc(fileItem.uploader_path || "")}"><span>${esc(fileItem.uploader)}</span></button></div></div>`
+        );
+      }
+      if (fileItem.stars && fileItem.stars.length > 0) {
+        const sHtml = fileItem.stars
+          .map(
+            (s) =>
+              `<button type="button" class="watch-chip star-chip" style="display:inline-flex; align-items:center;" data-watch-perf-name="${esc(s)}" data-watch-perf-path=""><span>${esc(s)}</span>${verifiedBadgeHtml(true, "Pornstar", 13)}</button>`
+          )
+          .join("");
+        rows.push(`<div class="watch-meta-row"><span class="watch-meta-key">Stars</span><div class="watch-meta-val">${sHtml}</div></div>`);
+      }
+      if (fileItem.tags && fileItem.tags.length > 0) {
+        const tHtml = fileItem.tags
+          .map((t) => `<button type="button" class="watch-chip" data-watch-tag="${esc(t)}">${esc(t)}</button>`)
+          .join("");
+        rows.push(`<div class="watch-meta-row"><span class="watch-meta-key">Tags</span><div class="watch-meta-val">${tHtml}</div></div>`);
+      }
+      elWatchMetaRows.innerHTML = rows.join("");
+
+      elWatchMetaRows.querySelectorAll("[data-watch-perf-name]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          openPerformerFeed({
+            path: btn.getAttribute("data-watch-perf-path") || "",
+            name: btn.getAttribute("data-watch-perf-name") || "",
+          });
+        });
+      });
+      elWatchMetaRows.querySelectorAll("[data-watch-tag]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const tag = btn.getAttribute("data-watch-tag") || "";
+          if (!tag) return;
+          elSearchModeSelect.value = "global";
+          syncTopbarControls();
+          elSearchInput.value = tag;
+          elSearchClearBtn.classList.add("visible");
+          fetchGlobalSearch(tag, 1);
+        });
+      });
+    }
+
     function openLocalWatchPlayer(fileItem) {
       destroyActiveMedia();
       state.isLocalWatch = true;
+      state.currentLocalItem = fileItem;
       state.currentWatchId = fileItem.id || fileItem.filename;
       state.localSubFile = fileItem.filename || "";
       state.localSubVkey = fileItem.id && !String(fileItem.id).startsWith("local-") ? fileItem.id : "";
@@ -6225,26 +6934,19 @@
 
       elBackToBrowseLabel.textContent = "Back to Offline Library";
       elToggleEmbedBtn.style.display = "none";
-      elTopWatchPhBtn.style.display = fileItem.id && !fileItem.id.startsWith("local-") ? "inline-flex" : "none";
-      elMainWatchPhBtn.style.display = elTopWatchPhBtn.style.display;
-      if (fileItem.id && !fileItem.id.startsWith("local-")) {
-        const phUrl = `https://www.pornhub.com/view_video.php?viewkey=${encodeURIComponent(fileItem.id)}`;
-        elTopWatchPhBtn.href = phUrl;
-        elMainWatchPhBtn.href = phUrl;
-      }
+      const editLocalBtn = document.getElementById("editLocalWatchMetaBtn");
+      if (editLocalBtn) editLocalBtn.style.display = "inline-flex";
 
       elDlSplitWrap.classList.remove("visible");
       elWatchVoteBox.style.display = "none";
       elJumpCommentsBtn.style.display = "none";
-      document.getElementById("shareVideoBtn").style.display = elTopWatchPhBtn.style.display;
       elRelatedSectionWrap.style.display = "none";
       elCommentsSection.style.display = "none";
       elWatchSidebar.style.display = "none";
       elHeatmapSvg.innerHTML = "";
+      elVideo.poster = fileItem.thumbnail ? thumbUrl(fileItem.thumbnail) : "";
 
-      elWatchTitle.textContent = fileItem.title;
-      elWatchSubMeta.textContent = `${formatBytes(fileItem.size_bytes)}  ·  Offline Local MP4${fileItem.quality ? ` (${fileItem.quality}p)` : ""}`;
-      elWatchMetaRows.innerHTML = "";
+      renderLocalWatchMetadata(fileItem);
 
       const localUrl = apiUrl(fileItem.local_stream_url);
       state.streamEngine = "mp4";
@@ -6262,7 +6964,47 @@
       renderSpeedButtons();
     }
 
-    async function openWatchPlayer(vid, pushHash = true) {
+    const _watchPrefetchCache = new Map(); // vid -> { ts, data, promise }
+
+    function fetchWatchDetailsDedup(vid, forceFresh = false) {
+      if (!vid) return Promise.reject(new Error("Missing video id"));
+      const now = Date.now();
+      const hit = _watchPrefetchCache.get(vid);
+      if (!forceFresh && hit) {
+        if (hit.data && now - hit.ts < 90000) return Promise.resolve(hit.data);
+        if (hit.promise) return hit.promise;
+      }
+      const p = (async () => {
+        let lastWatchErr = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const resp = await fetch(apiUrl(`/api/video?id=${encodeURIComponent(vid)}`));
+            const j = await resp.json();
+            if (!resp.ok || j.error) throw new Error(j.error || `HTTP ${resp.status}`);
+            if (_watchPrefetchCache.size > 24) {
+              const oldestKey = _watchPrefetchCache.keys().next().value;
+              _watchPrefetchCache.delete(oldestKey);
+            }
+            _watchPrefetchCache.set(vid, { ts: Date.now(), data: j, promise: null });
+            return j;
+          } catch (e) {
+            lastWatchErr = e;
+            if (attempt === 0) await new Promise((r) => setTimeout(r, 350));
+          }
+        }
+        _watchPrefetchCache.delete(vid);
+        throw lastWatchErr || new Error("Video fetch failed");
+      })();
+      _watchPrefetchCache.set(vid, { ts: now, data: null, promise: p });
+      return p;
+    }
+
+    function prefetchWatchVideo(vid) {
+      if (!vid || state.stealthMode) return;
+      fetchWatchDetailsDedup(vid, false).catch(() => {});
+    }
+
+    async function openWatchPlayer(vid, pushHash = true, forceFresh = false) {
       if (!vid) return;
       if (state.activeView !== "watch") {
         state.returnView = state.activeView;
@@ -6273,6 +7015,9 @@
 
       destroyActiveMedia();
       state.isLocalWatch = false;
+      state.currentLocalItem = null;
+      const editLocalBtn = document.getElementById("editLocalWatchMetaBtn");
+      if (editLocalBtn) editLocalBtn.style.display = "none";
       state.currentWatchId = vid;
       state.embedMode = false;
       elEmbedFrame.style.display = "none";
@@ -6333,21 +7078,7 @@
       elCommentsList.innerHTML = `<div style="color:var(--text-muted); font-size:12.5px; padding:12px 0;">Loading comments...</div>`;
 
       try {
-        let data = null;
-        let lastWatchErr = null;
-        for (let attempt = 0; attempt < 2; attempt++) {
-          try {
-            const resp = await fetch(apiUrl(`/api/video?id=${encodeURIComponent(vid)}`));
-            const j = await resp.json();
-            if (!resp.ok || j.error) throw new Error(j.error || `HTTP ${resp.status}`);
-            data = j;
-            break;
-          } catch (e) {
-            lastWatchErr = e;
-            if (attempt === 0) await new Promise((r) => setTimeout(r, 450));
-          }
-        }
-        if (!data) throw lastWatchErr || new Error("Video fetch failed");
+        const data = await fetchWatchDetailsDedup(vid, forceFresh);
         if (state.currentWatchId !== vid) return;
 
         state.watchData = data;
@@ -7000,10 +7731,21 @@
         });
 
         elSidebarList.querySelectorAll("[data-side-vid]").forEach((card) => {
+          let sidePfTimer = null;
+          const svid = card.getAttribute("data-side-vid");
+          if (svid) {
+            card.addEventListener("mouseenter", () => {
+              clearTimeout(sidePfTimer);
+              sidePfTimer = setTimeout(() => prefetchWatchVideo(svid), 130);
+            });
+            card.addEventListener("mouseleave", () => clearTimeout(sidePfTimer));
+            card.addEventListener("pointerdown", () => prefetchWatchVideo(svid), { passive: true });
+          }
           card.addEventListener("click", (e) => {
             if (e.metaKey || e.ctrlKey || e.shiftKey || e.button === 1) return;
             e.preventDefault();
-            openWatchPlayer(card.getAttribute("data-side-vid"));
+            clearTimeout(sidePfTimer);
+            openWatchPlayer(svid);
           });
         });
       }
@@ -7720,6 +8462,14 @@
         closeSideDrawer();
         return "handled";
       }
+      if (document.getElementById("mdmModal").classList.contains("open")) {
+        closeMdmModal();
+        return "handled";
+      }
+      if (document.getElementById("libraryRepairModal").classList.contains("open")) {
+        closeLibraryRepairModal();
+        return "handled";
+      }
       if (elAppSettingsModal.classList.contains("open")) {
         closeAppSettings();
         return "handled";
@@ -8147,6 +8897,10 @@
       switchMainView("downloads", true);
       refreshDownloadsState();
     });
+    document.getElementById("drawerMdmBtn").addEventListener("click", () => {
+      closeSideDrawer();
+      openMdmModal(null);
+    });
     elDrawerRegionToggleBtn.addEventListener("click", () => {
       renderDrawerCountries();
       elDrawerRegionList.classList.toggle("open");
@@ -8272,7 +9026,667 @@
         if (elSideNavDrawer.classList.contains("open")) closeSideDrawer();
         if (elAppSettingsModal.classList.contains("open")) closeAppSettings();
         if (elUpdatePromptModal.classList.contains("open")) dismissUpdatePrompt();
+        if (document.getElementById("mdmModal").classList.contains("open")) closeMdmModal();
+        if (document.getElementById("libraryRepairModal").classList.contains("open")) closeLibraryRepairModal();
         if (elDlQualityMenu.classList.contains("open")) elDlQualityMenu.classList.remove("open");
+      }
+    });
+
+    /* ======================================================================
+       v1.6.0: MANUAL DOWNLOADS MANAGEMENT (MDM) & "I FUCKED UP" REPAIR LOGIC
+       ====================================================================== */
+    const elMdmModal = document.getElementById("mdmModal");
+    const elLibraryRepairModal = document.getElementById("libraryRepairModal");
+    const elMdmBrowsePcBtn = document.getElementById("mdmBrowsePcBtn");
+    const elMdmUploadFallbackBtn = document.getElementById("mdmUploadFallbackBtn");
+    const elMdmFallbackFileInput = document.getElementById("mdmFallbackFileInput");
+    const elMdmDropzone = document.getElementById("mdmDropzone");
+    const elMdmManualPathInput = document.getElementById("mdmManualPathInput");
+    const elMdmProbePathBtn = document.getElementById("mdmProbePathBtn");
+    const elMdmSelectedFileLabel = document.getElementById("mdmSelectedFileLabel");
+    const elMdmSelectedPathSub = document.getElementById("mdmSelectedPathSub");
+    const elMdmProbePills = document.getElementById("mdmProbePills");
+    const elMdmTransferModeWrap = document.getElementById("mdmTransferModeWrap");
+    const elMdmTransferPills = document.getElementById("mdmTransferPills");
+    const elMdmSearchForm = document.getElementById("mdmSearchForm");
+    const elMdmSearchInput = document.getElementById("mdmSearchInput");
+    const elMdmSearchStatus = document.getElementById("mdmSearchStatus");
+    const elMdmSearchResults = document.getElementById("mdmSearchResults");
+    const elMdmThumbPreviewImg = document.getElementById("mdmThumbPreviewImg");
+    const elMdmThumbPlaceholder = document.getElementById("mdmThumbPlaceholder");
+    const elMdmAutoFrameThumbToggle = document.getElementById("mdmAutoFrameThumbToggle");
+    const elMdmTitleInput = document.getElementById("mdmTitleInput");
+    const elMdmQualityInput = document.getElementById("mdmQualityInput");
+    const elMdmDurationInput = document.getElementById("mdmDurationInput");
+    const elMdmUploaderInput = document.getElementById("mdmUploaderInput");
+    const elMdmPhUrlInput = document.getElementById("mdmPhUrlInput");
+    const elMdmStarsInput = document.getElementById("mdmStarsInput");
+    const elMdmTagsInput = document.getElementById("mdmTagsInput");
+    const elMdmThumbInput = document.getElementById("mdmThumbInput");
+    const elMdmErrorBanner = document.getElementById("mdmErrorBanner");
+    const elMdmSubmitBtn = document.getElementById("mdmSubmitBtn");
+
+    const mdmState = {
+      editingExistingFilename: "",
+      sourcePath: "",
+      isStagedUpload: false,
+      alreadyInDownloads: false,
+      transferMode: "copy",
+      uploaderPath: "",
+      selectedPhId: "",
+      busy: false,
+    };
+
+    function extractViewkeyFromInputJs(val) {
+      const s = String(val || "").trim();
+      if (!s || s.toLowerCase().startsWith("local-")) return "";
+      const m = s.match(/(?:viewkey=|\/embed\/)([a-zA-Z0-9_-]{8,24})/i);
+      if (m) return m[1];
+      if (/^ph[0-9a-f]{10,18}$/i.test(s) || /^[0-9]{6,16}$/.test(s)) return s;
+      return "";
+    }
+
+    function setMdmError(msg) {
+      if (!msg) {
+        elMdmErrorBanner.style.display = "none";
+        elMdmErrorBanner.textContent = "";
+      } else {
+        elMdmErrorBanner.textContent = msg;
+        elMdmErrorBanner.style.display = "block";
+      }
+    }
+
+    function syncMdmThumbPreview() {
+      const raw = elMdmThumbInput.value.trim();
+      if (raw) {
+        elMdmThumbPreviewImg.src = thumbUrl(raw);
+        elMdmThumbPreviewImg.style.display = "block";
+        elMdmThumbPlaceholder.style.display = "none";
+      } else {
+        elMdmThumbPreviewImg.removeAttribute("src");
+        elMdmThumbPreviewImg.style.display = "none";
+        elMdmThumbPlaceholder.style.display = "block";
+      }
+    }
+
+    elMdmThumbPreviewImg.addEventListener("error", () => {
+      const raw = elMdmThumbInput.value.trim();
+      const prox = raw ? proxyThumbUrl(raw) : "";
+      if (prox && elMdmThumbPreviewImg.src !== prox) {
+        elMdmThumbPreviewImg.src = prox;
+      } else {
+        elMdmThumbPreviewImg.style.display = "none";
+        elMdmThumbPlaceholder.style.display = "block";
+      }
+    });
+    elMdmThumbInput.addEventListener("input", syncMdmThumbPreview);
+
+    function applyTransferModeUI(mode) {
+      mdmState.transferMode = mode === "move" ? "move" : "copy";
+      elMdmTransferPills.querySelectorAll("[data-transfer-mode]").forEach((btn) => {
+        btn.classList.toggle("selected", btn.getAttribute("data-transfer-mode") === mdmState.transferMode);
+      });
+    }
+
+    elMdmTransferPills.querySelectorAll("[data-transfer-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => applyTransferModeUI(btn.getAttribute("data-transfer-mode")));
+    });
+
+    function openMdmModal(existingItem = null) {
+      if (!elVideo.paused && state.activeView === "watch") elVideo.pause();
+      setMdmError("");
+      elMdmSearchResults.style.display = "none";
+      elMdmSearchResults.innerHTML = "";
+      elMdmSearchStatus.style.display = "none";
+      mdmState.busy = false;
+      mdmState.uploaderPath = "";
+      mdmState.selectedPhId = "";
+
+      const isAndroidEnv = Boolean(window.AndroidBridge);
+      elMdmBrowsePcBtn.style.display = isAndroidEnv ? "none" : "inline-flex";
+      document.getElementById("mdmPastePathRow").style.display = isAndroidEnv ? "none" : "flex";
+      elMdmUploadFallbackBtn.classList.toggle("ui-btn-primary", isAndroidEnv);
+
+      if (existingItem && existingItem.filename) {
+        mdmState.editingExistingFilename = existingItem.filename;
+        mdmState.sourcePath = "";
+        mdmState.isStagedUpload = false;
+        mdmState.alreadyInDownloads = true;
+
+        document.getElementById("mdmModeBadge").textContent = "MDM · Edit Video Info";
+        document.getElementById("mdmStep1Heading").textContent = "Offline Library Video";
+        document.getElementById("mdmFilePickerBtns").style.display = "none";
+        document.getElementById("mdmPastePathRow").style.display = "none";
+        elMdmTransferModeWrap.style.display = "none";
+
+        elMdmSelectedFileLabel.textContent = existingItem.filename;
+        elMdmSelectedPathSub.textContent = "Saved in PH-Explorer Offline Library — match on Pornhub or edit fields below.";
+
+        const pills = [`<span class="mdm-tech-pill">Size: <strong>${formatBytes(existingItem.size_bytes)}</strong></span>`];
+        if (existingItem.duration) pills.push(`<span class="mdm-tech-pill">Length: <strong>${esc(existingItem.duration)}</strong></span>`);
+        if (existingItem.quality) pills.push(`<span class="mdm-tech-pill">Quality: <strong>${existingItem.quality}p</strong></span>`);
+        elMdmProbePills.innerHTML = pills.join("");
+        elMdmProbePills.style.display = "flex";
+
+        const hasRealPh = existingItem.id && !String(existingItem.id).startsWith("local-");
+        mdmState.selectedPhId = hasRealPh ? existingItem.id : "";
+        mdmState.uploaderPath = existingItem.uploader_path || "";
+
+        elMdmTitleInput.value = existingItem.title || "";
+        elMdmQualityInput.value = existingItem.quality ? String(existingItem.quality) : "";
+        elMdmDurationInput.value = existingItem.duration || "";
+        elMdmUploaderInput.value = existingItem.uploader && existingItem.uploader !== "Offline Library" ? existingItem.uploader : "";
+        elMdmPhUrlInput.value = hasRealPh ? `https://www.pornhub.com/view_video.php?viewkey=${existingItem.id}` : "";
+        elMdmStarsInput.value = (existingItem.stars || []).join(", ");
+        elMdmTagsInput.value = (existingItem.tags || []).join(", ");
+        elMdmThumbInput.value = existingItem.thumbnail || "";
+        elMdmAutoFrameThumbToggle.checked = !existingItem.thumbnail;
+        elMdmSearchInput.value = existingItem.title || "";
+        elMdmSubmitBtn.textContent = "Save Metadata Changes";
+      } else {
+        mdmState.editingExistingFilename = "";
+        mdmState.sourcePath = "";
+        mdmState.isStagedUpload = false;
+        mdmState.alreadyInDownloads = false;
+        applyTransferModeUI("copy");
+
+        document.getElementById("mdmModeBadge").textContent = "MDM · Import Video";
+        document.getElementById("mdmStep1Heading").textContent = "Select Local Video File";
+        document.getElementById("mdmFilePickerBtns").style.display = "flex";
+        elMdmTransferModeWrap.style.display = "none";
+        elMdmProbePills.style.display = "none";
+        elMdmProbePills.innerHTML = "";
+        elMdmManualPathInput.value = "";
+        elMdmFallbackFileInput.value = "";
+
+        elMdmSelectedFileLabel.textContent = "No video file selected yet";
+        elMdmSelectedPathSub.textContent = isAndroidEnv
+          ? "Tap Choose File to select a local video from your phone."
+          : "Click Browse on PC to pick any video on your machine (supports Copy or Cut/Move), or drag & drop here.";
+
+        elMdmTitleInput.value = "";
+        elMdmQualityInput.value = "";
+        elMdmDurationInput.value = "";
+        elMdmUploaderInput.value = "";
+        elMdmPhUrlInput.value = "";
+        elMdmStarsInput.value = "";
+        elMdmTagsInput.value = "";
+        elMdmThumbInput.value = "";
+        elMdmAutoFrameThumbToggle.checked = true;
+        elMdmSearchInput.value = "";
+        elMdmSubmitBtn.textContent = "Import to Offline Library";
+      }
+
+      syncMdmThumbPreview();
+      elMdmModal.classList.add("open");
+    }
+
+    function closeMdmModal() {
+      elMdmModal.classList.remove("open");
+    }
+
+    function applyProbedFileToMdm(data) {
+      setMdmError("");
+      mdmState.sourcePath = data.path || "";
+      mdmState.isStagedUpload = Boolean(data.is_staged);
+      mdmState.alreadyInDownloads = Boolean(data.already_in_downloads);
+      const pr = data.probe || {};
+
+      elMdmSelectedFileLabel.textContent = pr.filename || mdmState.sourcePath;
+      if (mdmState.alreadyInDownloads) {
+        elMdmSelectedPathSub.textContent = "Already inside PH-Explorer Downloads folder — will index in-place.";
+        elMdmTransferModeWrap.style.display = "none";
+      } else if (mdmState.isStagedUpload) {
+        elMdmSelectedPathSub.textContent = "Loaded via browser file upload — will be saved into PH-Explorer Downloads.";
+        elMdmTransferModeWrap.style.display = "none";
+      } else {
+        elMdmSelectedPathSub.textContent = mdmState.sourcePath;
+        elMdmTransferModeWrap.style.display = "flex";
+      }
+
+      const pills = [`<span class="mdm-tech-pill">Size: <strong>${formatBytes(pr.size_bytes)}</strong></span>`];
+      if (pr.duration) pills.push(`<span class="mdm-tech-pill">Length: <strong>${esc(pr.duration)}</strong></span>`);
+      if (pr.width && pr.height) {
+        pills.push(`<span class="mdm-tech-pill">Resolution: <strong>${pr.width}&times;${pr.height}${pr.quality ? ` (${pr.quality}p)` : ""}</strong></span>`);
+      } else if (pr.quality) {
+        pills.push(`<span class="mdm-tech-pill">Quality: <strong>${pr.quality}p</strong></span>`);
+      }
+      elMdmProbePills.innerHTML = pills.join("");
+      elMdmProbePills.style.display = "flex";
+
+      if (pr.suggested_title) {
+        elMdmTitleInput.value = pr.suggested_title;
+        if (!elMdmSearchInput.value.trim()) elMdmSearchInput.value = pr.suggested_title;
+      }
+      if (pr.quality) elMdmQualityInput.value = String(pr.quality);
+      if (pr.duration) elMdmDurationInput.value = pr.duration;
+
+      if (pr.guessed_viewkey) {
+        elMdmPhUrlInput.value = `https://www.pornhub.com/view_video.php?viewkey=${pr.guessed_viewkey}`;
+        pullPhVideoIntoMdm(pr.guessed_viewkey);
+      }
+    }
+
+    elMdmBrowsePcBtn.addEventListener("click", async () => {
+      if (mdmState.busy) return;
+      mdmState.busy = true;
+      const origTxt = elMdmBrowsePcBtn.textContent;
+      elMdmBrowsePcBtn.textContent = "Opening Picker...";
+      elMdmBrowsePcBtn.disabled = true;
+      setMdmError("");
+      try {
+        const resp = await fetch(apiUrl("/api/library/pick_file"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        });
+        const data = await resp.json();
+        if (data.use_upload) {
+          elMdmFallbackFileInput.click();
+          return;
+        }
+        if (!resp.ok || data.error) throw new Error(data.error || "Could not open file picker");
+        if (!data.cancelled && data.path) {
+          applyProbedFileToMdm(data);
+        }
+      } catch (err) {
+        setMdmError(err.message || String(err));
+      } finally {
+        mdmState.busy = false;
+        elMdmBrowsePcBtn.textContent = origTxt;
+        elMdmBrowsePcBtn.disabled = false;
+      }
+    });
+
+    async function uploadBrowserFileToStaging(fileObj) {
+      if (!fileObj) return;
+      setMdmError("");
+      elMdmSelectedFileLabel.textContent = `Reading ${fileObj.name} (${formatBytes(fileObj.size)})...`;
+      elMdmSelectedPathSub.textContent = "Probing video info...";
+      try {
+        const resp = await fetch(
+          apiUrl(`/api/library/upload_temp?name=${encodeURIComponent(fileObj.name)}`),
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/octet-stream", "X-Filename": encodeURIComponent(fileObj.name) },
+            body: fileObj,
+          }
+        );
+        const data = await resp.json();
+        if (!resp.ok || data.error) throw new Error(data.error || "Upload failed");
+        applyProbedFileToMdm(data);
+      } catch (err) {
+        setMdmError(`Could not read file: ${err.message}`);
+      }
+    }
+
+    elMdmUploadFallbackBtn.addEventListener("click", () => elMdmFallbackFileInput.click());
+    elMdmFallbackFileInput.addEventListener("change", () => {
+      if (elMdmFallbackFileInput.files && elMdmFallbackFileInput.files[0]) {
+        uploadBrowserFileToStaging(elMdmFallbackFileInput.files[0]);
+      }
+    });
+
+    elMdmDropzone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      if (!mdmState.editingExistingFilename) elMdmDropzone.classList.add("dragover");
+    });
+    elMdmDropzone.addEventListener("dragleave", () => elMdmDropzone.classList.remove("dragover"));
+    elMdmDropzone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      elMdmDropzone.classList.remove("dragover");
+      if (mdmState.editingExistingFilename) return;
+      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f) uploadBrowserFileToStaging(f);
+    });
+
+    elMdmProbePathBtn.addEventListener("click", async () => {
+      const p = elMdmManualPathInput.value.trim();
+      if (!p) return;
+      setMdmError("");
+      try {
+        const resp = await fetch(apiUrl("/api/library/probe_path"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path: p }),
+        });
+        const data = await resp.json();
+        if (!resp.ok || data.error) throw new Error(data.error || "File not found");
+        applyProbedFileToMdm(data);
+      } catch (err) {
+        setMdmError(err.message || String(err));
+      }
+    });
+
+    async function pullPhVideoIntoMdm(vid, listingHint = null) {
+      if (!vid) return;
+      mdmState.selectedPhId = vid;
+      elMdmPhUrlInput.value = `https://www.pornhub.com/view_video.php?viewkey=${encodeURIComponent(vid)}`;
+
+      if (listingHint) {
+        if (listingHint.title) elMdmTitleInput.value = listingHint.title;
+        if (listingHint.thumbnail) elMdmThumbInput.value = listingHint.thumbnail;
+        if (!elMdmDurationInput.value.trim() && listingHint.duration) {
+          elMdmDurationInput.value = listingHint.duration;
+        }
+        if (listingHint.uploader) elMdmUploaderInput.value = listingHint.uploader;
+        syncMdmThumbPreview();
+      }
+
+      elMdmSearchStatus.textContent = "Fetching full stars, tags & HD thumbnail from Pornhub...";
+      elMdmSearchStatus.style.display = "block";
+      try {
+        const data = await fetchWatchDetailsDedup(vid, false);
+        const v = data.video || {};
+        if (v.title) elMdmTitleInput.value = v.title;
+        if (v.poster || v.thumbnail) elMdmThumbInput.value = v.poster || v.thumbnail;
+        if (!elMdmDurationInput.value.trim() && v.duration) {
+          elMdmDurationInput.value = v.duration;
+        }
+        if (v.uploader) {
+          elMdmUploaderInput.value = v.uploader;
+          mdmState.uploaderPath = v.uploader_path || "";
+        }
+        const starsList = v.stars && v.stars.length ? v.stars : (v.star_links || []).map((s) => s.name);
+        if (starsList.length) elMdmStarsInput.value = starsList.join(", ");
+        const allTags = [...new Set([...(v.categories || []), ...(v.tags || [])])];
+        if (allTags.length) elMdmTagsInput.value = allTags.join(", ");
+        syncMdmThumbPreview();
+        elMdmSearchStatus.innerHTML = `<span style="color:#86efac;">&#10003; Matched Pornhub metadata! You can still edit any field below before saving.</span>`;
+      } catch (err) {
+        elMdmSearchStatus.textContent = listingHint
+          ? "Applied basic search card info (full tag fetch timed out — you can still edit fields manually)."
+          : `Could not fetch Pornhub video (${err.message})`;
+      }
+    }
+
+    elMdmSearchForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const q = elMdmSearchInput.value.trim();
+      if (!q) return;
+
+      const directVk = extractViewkeyFromInputJs(q);
+      if (directVk) {
+        return pullPhVideoIntoMdm(directVk, null);
+      }
+
+      elMdmSearchStatus.textContent = `Searching Pornhub for "${q}"...`;
+      elMdmSearchStatus.style.display = "block";
+      elMdmSearchResults.style.display = "none";
+
+      try {
+        const resp = await fetch(apiUrl(`/api/search?q=${encodeURIComponent(q)}&ordering=relevant&page=1`));
+        const data = await resp.json();
+        if (!resp.ok || data.error) throw new Error(data.error || "Search failed");
+        const vids = (data.videos || []).slice(0, 14);
+        if (!vids.length) {
+          elMdmSearchStatus.textContent = "No matching videos found on Pornhub. Try broader keywords or paste a video URL.";
+          return;
+        }
+        elMdmSearchStatus.textContent = `Found ${vids.length} matches — click the right video to fill all metadata:`;
+        elMdmSearchResults.innerHTML = vids
+          .map((v) => {
+            const tSrc = thumbUrl(v.thumbnail);
+            const pSrc = proxyThumbUrl(v.thumbnail);
+            const isSel = mdmState.selectedPhId === v.id;
+            return `
+              <button type="button" class="mdm-mini-card ${isSel ? "selected" : ""}" data-mdm-vid="${esc(v.id)}">
+                <div class="mdm-mini-thumb">
+                  ${tSrc ? `<img src="${esc(tSrc)}" data-proxy="${esc(pSrc)}" alt="" loading="lazy" />` : ""}
+                  <span class="mdm-mini-sel-badge">Selected &#10003;</span>
+                  ${v.duration ? `<span class="mdm-mini-dur">${esc(v.duration)}</span>` : ""}
+                </div>
+                <div class="mdm-mini-body">
+                  <div class="mdm-mini-title">${esc(v.title)}</div>
+                  <div class="mdm-mini-sub">${esc(v.uploader || "Pornhub")}${v.views_text ? ` · ${esc(v.views_text)} views` : ""}</div>
+                </div>
+              </button>`;
+          })
+          .join("");
+        elMdmSearchResults.style.display = "grid";
+
+        elMdmSearchResults.querySelectorAll("img[data-proxy]").forEach((img) => {
+          img.addEventListener("error", function onErr() {
+            const p = img.getAttribute("data-proxy");
+            if (p && img.src !== p) img.src = p;
+            img.removeEventListener("error", onErr);
+          });
+        });
+
+        elMdmSearchResults.querySelectorAll("[data-mdm-vid]").forEach((card) => {
+          card.addEventListener("click", () => {
+            const vid = card.getAttribute("data-mdm-vid");
+            elMdmSearchResults.querySelectorAll(".mdm-mini-card").forEach((c) => c.classList.remove("selected"));
+            card.classList.add("selected");
+            const vObj = vids.find((x) => x.id === vid) || null;
+            pullPhVideoIntoMdm(vid, vObj);
+          });
+        });
+      } catch (err) {
+        elMdmSearchStatus.textContent = `Search error: ${err.message}`;
+      }
+    });
+
+    document.getElementById("mdmFetchUrlBtn").addEventListener("click", () => {
+      const vk = extractViewkeyFromInputJs(elMdmPhUrlInput.value);
+      if (!vk) {
+        setMdmError("Paste a valid Pornhub video URL or ph... viewkey first.");
+        return;
+      }
+      setMdmError("");
+      pullPhVideoIntoMdm(vk, null);
+    });
+
+    document.getElementById("mdmClearMetaBtn").addEventListener("click", () => {
+      mdmState.selectedPhId = "";
+      mdmState.uploaderPath = "";
+      elMdmTitleInput.value = "";
+      elMdmUploaderInput.value = "";
+      elMdmPhUrlInput.value = "";
+      elMdmStarsInput.value = "";
+      elMdmTagsInput.value = "";
+      elMdmThumbInput.value = "";
+      elMdmAutoFrameThumbToggle.checked = false;
+      elMdmSearchResults.querySelectorAll(".mdm-mini-card").forEach((c) => c.classList.remove("selected"));
+      syncMdmThumbPreview();
+    });
+
+    elMdmSubmitBtn.addEventListener("click", async () => {
+      if (mdmState.busy) return;
+      if (!mdmState.editingExistingFilename && !mdmState.sourcePath) {
+        setMdmError("Please select a local video file in Step 1 first.");
+        return;
+      }
+
+      mdmState.busy = true;
+      const origLabel = elMdmSubmitBtn.textContent;
+      elMdmSubmitBtn.textContent = mdmState.editingExistingFilename ? "Saving..." : "Importing Video...";
+      elMdmSubmitBtn.disabled = true;
+      setMdmError("");
+
+      try {
+        const payload = {
+          existing_filename: mdmState.editingExistingFilename,
+          source_path: mdmState.sourcePath,
+          transfer_mode: mdmState.transferMode,
+          generate_local_thumb: Boolean(elMdmAutoFrameThumbToggle.checked),
+          metadata: {
+            ph_url: elMdmPhUrlInput.value.trim(),
+            id: mdmState.selectedPhId,
+            title: elMdmTitleInput.value.trim(),
+            quality: Number(elMdmQualityInput.value || 0),
+            duration: elMdmDurationInput.value.trim(),
+            uploader: elMdmUploaderInput.value.trim(),
+            uploader_path: mdmState.uploaderPath,
+            stars: elMdmStarsInput.value,
+            tags: elMdmTagsInput.value,
+            thumbnail: elMdmThumbInput.value.trim(),
+          },
+        };
+
+        const resp = await fetch(apiUrl("/api/library/import"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await resp.json();
+        if (!resp.ok || data.error) throw new Error(data.error || "Import failed");
+
+        closeMdmModal();
+        await refreshDownloadsState();
+
+        if (
+          mdmState.editingExistingFilename &&
+          state.activeView === "watch" &&
+          state.isLocalWatch &&
+          state.currentLocalItem &&
+          state.currentLocalItem.filename === data.item.filename
+        ) {
+          state.currentLocalItem = data.item;
+          state.localSubVkey = data.item.id && !String(data.item.id).startsWith("local-") ? data.item.id : "";
+          elVideo.poster = data.item.thumbnail ? thumbUrl(data.item.thumbnail) : "";
+          renderLocalWatchMetadata(data.item);
+          showPlayerToast("Offline video metadata updated!");
+        } else {
+          if (state.activeView !== "downloads") {
+            switchMainView("downloads", true);
+            await refreshDownloadsState();
+          }
+          showPlayerToast("Video saved to Offline Library!");
+        }
+      } catch (err) {
+        setMdmError(err.message || String(err));
+      } finally {
+        mdmState.busy = false;
+        elMdmSubmitBtn.textContent = origLabel;
+        elMdmSubmitBtn.disabled = false;
+      }
+    });
+
+    document.getElementById("openMdmModalBtn").addEventListener("click", () => openMdmModal(null));
+    document.getElementById("closeMdmModalBtn").addEventListener("click", closeMdmModal);
+    document.getElementById("cancelMdmBtn").addEventListener("click", closeMdmModal);
+    elMdmModal.addEventListener("click", (e) => {
+      if (e.target === elMdmModal) closeMdmModal();
+    });
+    document.getElementById("editLocalWatchMetaBtn").addEventListener("click", () => {
+      if (state.isLocalWatch && state.currentLocalItem) {
+        openMdmModal(state.currentLocalItem);
+      }
+    });
+
+    // ==================== "I FUCKED UP" LIBRARY REPAIR WIRING ====================
+    async function refreshRepairDiagnosticsUI() {
+      const elJsonBanner = document.getElementById("repairJsonStatusBanner");
+      const elGrid = document.getElementById("repairStatsGrid");
+      elJsonBanner.textContent = "Scanning Downloads/downloads_index.json...";
+      elGrid.innerHTML = "";
+      try {
+        const resp = await fetch(apiUrl("/api/library/diagnose"));
+        const d = await resp.json();
+        if (!resp.ok || d.error) throw new Error(d.error || "Diagnostics failed");
+
+        if (!d.json_exists) {
+          elJsonBanner.style.borderColor = "#3a3a48";
+          elJsonBanner.style.color = "#cbd5e1";
+          elJsonBanner.innerHTML = `<code>downloads_index.json</code>: <strong>Not created yet</strong> (${d.mp4_files_on_disk} MP4s on disk)`;
+        } else if (d.json_valid) {
+          elJsonBanner.style.borderColor = "rgba(34,197,94,0.4)";
+          elJsonBanner.style.color = "#bbf7d0";
+          elJsonBanner.innerHTML = `&#10003; <code>downloads_index.json</code> syntax is <strong>Valid</strong> (${d.indexed_matches} linked entries)`;
+        } else {
+          elJsonBanner.style.borderColor = "rgba(239,68,68,0.55)";
+          elJsonBanner.style.color = "#fecaca";
+          elJsonBanner.innerHTML = `<strong>CORRUPTED JSON DETECTED:</strong> ${esc(d.json_error)}<br/><span style="color:#fde68a;">&#8627; ${d.salvageable_entries} entries can be automatically salvaged!</span>`;
+        }
+
+        const badgeColor = (n) => (n > 0 ? "color:#fbbf24; font-weight:800;" : "color:#86efac; font-weight:700;");
+        elGrid.innerHTML = `
+          <div class="repair-stat-box"><span>MP4s on Disk</span><strong>${d.mp4_files_on_disk}</strong></div>
+          <div class="repair-stat-box"><span>Missing Thumbnails</span><span style="${badgeColor(d.missing_thumbnails_count)}">${d.missing_thumbnails_count}</span></div>
+          <div class="repair-stat-box"><span>Raw Filename Titles</span><span style="${badgeColor(d.raw_filename_titles_count)}">${d.raw_filename_titles_count}</span></div>
+          <div class="repair-stat-box"><span>Missing Length / Res</span><span style="${badgeColor(d.missing_tech_meta_count)}">${d.missing_tech_meta_count}</span></div>
+          <div class="repair-stat-box"><span>Unlinked / Orphaned</span><span style="${badgeColor(d.unindexed_files_count + d.orphaned_entries_count)}">${d.unindexed_files_count + d.orphaned_entries_count}</span></div>
+          <div class="repair-stat-box"><span>Re-fetchable PH IDs</span><strong style="color:var(--accent);">${d.rehydratable_ph_count}</strong></div>
+        `;
+      } catch (err) {
+        elJsonBanner.textContent = `Diagnostic error: ${err.message}`;
+      }
+    }
+
+    function openLibraryRepairModal() {
+      if (!elVideo.paused && state.activeView === "watch") elVideo.pause();
+      const resBanner = document.getElementById("repairResultBanner");
+      resBanner.style.display = "none";
+      resBanner.innerHTML = "";
+      elLibraryRepairModal.classList.add("open");
+      refreshRepairDiagnosticsUI();
+    }
+
+    function closeLibraryRepairModal() {
+      elLibraryRepairModal.classList.remove("open");
+    }
+
+    document.getElementById("openRepairModalBtn").addEventListener("click", openLibraryRepairModal);
+    document.getElementById("dlQuickFixJsonBtn").addEventListener("click", openLibraryRepairModal);
+    document.getElementById("closeRepairModalBtn").addEventListener("click", closeLibraryRepairModal);
+    document.getElementById("cancelRepairModalBtn").addEventListener("click", closeLibraryRepairModal);
+    elLibraryRepairModal.addEventListener("click", (e) => {
+      if (e.target === elLibraryRepairModal) closeLibraryRepairModal();
+    });
+
+    document.getElementById("runLibraryRepairBtn").addEventListener("click", async () => {
+      const btn = document.getElementById("runLibraryRepairBtn");
+      const resBanner = document.getElementById("repairResultBanner");
+      const origTxt = btn.textContent;
+      btn.textContent = "Repairing Library...";
+      btn.disabled = true;
+      resBanner.style.display = "none";
+
+      try {
+        const resp = await fetch(apiUrl("/api/library/repair"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            probe_files: document.getElementById("repOptProbe").checked,
+            clean_titles: document.getElementById("repOptCleanTitles").checked,
+            refetch_ph_metadata: document.getElementById("repOptRefetchPh").checked,
+            match_by_title_search: document.getElementById("repOptTitleSearch").checked,
+            generate_missing_thumbs: document.getElementById("repOptGenThumbs").checked,
+          }),
+        });
+        const data = await resp.json();
+        if (!resp.ok || data.error) throw new Error(data.error || "Repair failed");
+        const st = data.stats || {};
+
+        const summary = [];
+        if (st.backed_up_json) summary.push("Saved backup to <code>downloads_index.backup.json</code>");
+        if (st.fixed_json_syntax) summary.push(`Repaired broken JSON syntax (${st.salvaged_entries} entries rescued)`);
+        if (st.relinked_orphans) summary.push(`Re-linked ${st.relinked_orphans} orphaned JSON entries`);
+        if (st.probed_files) summary.push(`Probed length/resolution on ${st.probed_files} MP4s`);
+        if (st.cleaned_titles) summary.push(`Cleaned ${st.cleaned_titles} raw filename titles`);
+        if (st.refetched_from_ph) summary.push(`Re-fetched ${st.refetched_from_ph} videos from Pornhub`);
+        if (st.matched_by_search) summary.push(`Auto-matched ${st.matched_by_search} videos via PH search`);
+        if (st.generated_local_thumbs) summary.push(`Captured ${st.generated_local_thumbs} local frame thumbnails`);
+        if (!summary.length) summary.push(`Verified & saved ${st.total_files_indexed} offline videos cleanly`);
+
+        resBanner.style.background = "rgba(34, 197, 94, 0.12)";
+        resBanner.style.border = "1px solid rgba(34, 197, 94, 0.42)";
+        resBanner.style.color = "#bbf7d0";
+        resBanner.innerHTML = `<strong>&#10003; Library Repaired!</strong><br/>&bull; ${summary.join("<br/>&bull; ")}`;
+        resBanner.style.display = "block";
+
+        await refreshRepairDiagnosticsUI();
+        await refreshDownloadsState();
+      } catch (err) {
+        resBanner.style.background = "rgba(239, 68, 68, 0.14)";
+        resBanner.style.border = "1px solid rgba(239, 68, 68, 0.45)";
+        resBanner.style.color = "#fecaca";
+        resBanner.textContent = `Repair error: ${err.message}`;
+        resBanner.style.display = "block";
+      } finally {
+        btn.textContent = origTxt;
+        btn.disabled = false;
       }
     });
 
@@ -8309,7 +9723,7 @@
       } else if (state.activeView === "downloads") {
         refreshDownloadsState();
       } else if (state.activeView === "watch" && state.currentWatchId && !state.isLocalWatch) {
-        openWatchPlayer(state.currentWatchId, false);
+        openWatchPlayer(state.currentWatchId, false, true);
       } else if (state.feedType === "performer" && perfTarget) {
         openPerformerFeed(
           { path: perfTarget.path || "", name: perfTarget.name || "" },

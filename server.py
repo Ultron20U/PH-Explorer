@@ -20,6 +20,7 @@ Endpoints:
 """
 
 import gzip
+import hashlib
 import html as html_lib
 import http.client
 import http.cookiejar
@@ -31,6 +32,7 @@ import select
 import shutil
 import socket
 import ssl
+import struct
 import subprocess
 import sys
 import tempfile
@@ -45,7 +47,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(os.environ.get("PORT", "8765"))
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.6.0"
 GITHUB_REPO = "Ultron20U/PH-Explorer"
 GITHUB_LATEST_RELEASE_URL = f"https://github.com/{GITHUB_REPO}/releases/latest"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -259,16 +261,39 @@ def _decompress_http_body(raw_bytes, encoding):
     return raw_bytes
 
 
-def ka_fetch_bytes(url, headers=None, timeout=12, retries=2):
-    """Fast Keep-Alive HTTP/HTTPS GET with redirect handling, gzip support & stale-socket retry."""
+class _KaCookieSession:
+    """Lightweight thread-safe cookie jar backed by our Keep-Alive HTTPS pool."""
+    def __init__(self):
+        self._lock = threading.Lock()
+        self.cookies = {"accessAgeDisclaimerPH": "1"}
+
+    def update_from_set_cookies(self, raw_set_cookies):
+        if not raw_set_cookies:
+            return
+        with self._lock:
+            for hdr in raw_set_cookies:
+                pair = hdr.split(";", 1)[0].strip()
+                if "=" in pair:
+                    k, v = pair.split("=", 1)
+                    k = k.strip()
+                    if k:
+                        self.cookies[k] = v.strip()
+
+    def header_value(self):
+        with self._lock:
+            return "; ".join(f"{k}={v}" for k, v in self.cookies.items())
+
+
+def ka_fetch_bytes(url, headers=None, timeout=12, retries=2, cookie_session=None):
+    """Fast Keep-Alive HTTP/HTTPS GET with redirect handling, cookie jar, gzip & stale-socket retry."""
     cur_url = url
-    req_headers = {
+    base_headers = {
         "User-Agent": USER_AGENT,
         "Accept-Encoding": "gzip, deflate",
         "Connection": "keep-alive",
     }
     if headers:
-        req_headers.update(headers)
+        base_headers.update(headers)
 
     for _hop in range(5):
         sp = urllib.parse.urlsplit(cur_url)
@@ -277,9 +302,14 @@ def ka_fetch_bytes(url, headers=None, timeout=12, retries=2):
         port = sp.port or (443 if scheme == "https" else 80)
         path_q = (sp.path or "/") + (f"?{sp.query}" if sp.query else "")
 
+        req_headers = dict(base_headers)
+        if cookie_session is not None and "Cookie" not in req_headers:
+            req_headers["Cookie"] = cookie_session.header_value()
+
         last_exc = None
         resp_status = 0
         resp_headers = {}
+        set_cookies = []
         body = b""
         for attempt in range(retries + 1):
             conn, was_reused = _ka_checkout(scheme, host, port, timeout)
@@ -288,6 +318,8 @@ def ka_fetch_bytes(url, headers=None, timeout=12, retries=2):
                 resp = conn.getresponse()
                 resp_status = resp.status
                 resp_headers = {k.lower(): v for k, v in resp.getheaders()}
+                if cookie_session is not None and hasattr(resp, "msg") and resp.msg is not None:
+                    set_cookies = resp.msg.get_all("Set-Cookie") or []
                 body = resp.read()
                 conn_hdr = resp_headers.get("connection", "").lower()
                 if "close" not in conn_hdr and not resp.will_close:
@@ -305,10 +337,13 @@ def ka_fetch_bytes(url, headers=None, timeout=12, retries=2):
                 if not was_reused and attempt >= retries:
                     break
                 if not was_reused:
-                    time.sleep(0.25 * (attempt + 1))
+                    time.sleep(0.2 * (attempt + 1))
 
         if last_exc is not None:
             raise last_exc
+
+        if cookie_session is not None and set_cookies:
+            cookie_session.update_from_set_cookies(set_cookies)
 
         if resp_status in (301, 302, 303, 307, 308):
             loc = resp_headers.get("location")
@@ -325,30 +360,7 @@ def ka_fetch_bytes(url, headers=None, timeout=12, retries=2):
 
 
 def make_opener():
-    cj = http.cookiejar.CookieJar()
-    cookie = http.cookiejar.Cookie(
-        version=0,
-        name="accessAgeDisclaimerPH",
-        value="1",
-        port=None,
-        port_specified=False,
-        domain=".pornhub.com",
-        domain_specified=True,
-        domain_initial_dot=True,
-        path="/",
-        path_specified=True,
-        secure=False,
-        expires=None,
-        discard=True,
-        comment=None,
-        comment_url=None,
-        rest={},
-    )
-    cj.set_cookie(cookie)
-    return urllib.request.build_opener(
-        urllib.request.HTTPSHandler(context=_SSL_CTX),
-        urllib.request.HTTPCookieProcessor(cj),
-    )
+    return _KaCookieSession()
 
 
 def http_get_text(url, timeout=12, opener=None, extra_headers=None):
@@ -358,28 +370,11 @@ def http_get_text(url, timeout=12, opener=None, extra_headers=None):
     }
     if opener is None:
         headers["Cookie"] = "accessAgeDisclaimerPH=1"
-        if extra_headers:
-            headers.update(extra_headers)
-        raw, _ = ka_fetch_bytes(url, headers=headers, timeout=timeout, retries=2)
-        return raw.decode("utf-8", "ignore")
-
     if extra_headers:
         headers.update(extra_headers)
-    headers.setdefault("Accept-Encoding", "gzip, deflate")
-    last_exc = None
-    for attempt in range(2):
-        try:
-            req = urllib.request.Request(url, headers=headers)
-            with opener.open(req, timeout=timeout) as resp:
-                raw = resp.read()
-                enc = resp.headers.get("Content-Encoding", "")
-                return _decompress_http_body(raw, enc).decode("utf-8", "ignore")
-        except urllib.error.HTTPError:
-            raise
-        except Exception as exc:
-            last_exc = exc
-            time.sleep(0.25 * (attempt + 1))
-    raise last_exc
+    sess = opener if isinstance(opener, _KaCookieSession) else None
+    raw, _ = ka_fetch_bytes(url, headers=headers, timeout=timeout, retries=2, cookie_session=sess)
+    return raw.decode("utf-8", "ignore")
 
 
 def http_get_json(url, timeout=10, opener=None, extra_headers=None):
@@ -538,30 +533,39 @@ def normalize_api_video(v, listing_hint=None):
     }
 
 
+_LI_CARD_RE = re.compile(r'<li[^>]*data-video-vkey="([^"]+)"[^>]*>(.*?)</li>', re.S)
+_THUMB_M_RE = re.compile(r'data-mediumthumb="([^"]+)"')
+_IMG_SRC_RE = re.compile(r'<img[^>]+src="([^"]+)"')
+_PREVIEW_RE = re.compile(r'data-mediabook="([^"]+)"')
+_A_TITLE_RE = re.compile(r'<a[^>]+title="([^"]+)"')
+_IMG_ALT_RE = re.compile(r'<img[^>]+alt="([^"]+)"')
+_DUR_RE = re.compile(r'<var[^>]*class="[^"]*duration[^"]*"[^>]*>([^<]+)</var>')
+_USER_WRAP_RE = re.compile(r'class="usernameWrap"[^>]*>(.*?)</div>', re.S)
+_VIEWS_VAR_RE = re.compile(r'<span[^>]*class="views"[^>]*>.*?<var>([^<]+)</var>', re.S)
+_ADDED_RE = re.compile(r'<var[^>]*class="added"[^>]*>([^<]+)</var>')
+_RATING_VAL_RE = re.compile(r'<div[^>]*class="value"[^>]*>\s*(\d+)%\s*</div>')
+_TAG_STRIP_RE = re.compile(r"<[^>]+>")
+_HREF_RE = re.compile(r'href="([^"]+)"')
+
+
 def extract_listing_items_from_ul(ul_html):
-    """Parse <li> video cards inside any Pornhub listing <ul>."""
+    """Parse <li> video cards inside any Pornhub listing <ul> using pre-compiled regexes."""
     items = []
     seen = set()
-    for li_match in re.finditer(
-        r'<li[^>]*data-video-vkey="([^"]+)"[^>]*>(.*?)</li>', ul_html, re.S
-    ):
+    for li_match in _LI_CARD_RE.finditer(ul_html):
         vkey, body = li_match.group(1).strip(), li_match.group(2)
         if not vkey or vkey in seen:
             continue
         seen.add(vkey)
 
-        thumb_m = re.search(r'data-mediumthumb="([^"]+)"', body) or re.search(
-            r'<img[^>]+src="([^"]+)"', body
-        )
-        preview_m = re.search(r'data-mediabook="([^"]+)"', body)
-        title_m = re.search(r'<a[^>]+title="([^"]+)"', body) or re.search(
-            r'<img[^>]+alt="([^"]+)"', body
-        )
-        dur_m = re.search(r'<var[^>]*class="[^"]*duration[^"]*"[^>]*>([^<]+)</var>', body)
-        user_m = re.search(r'class="usernameWrap"[^>]*>(.*?)</div>', body, re.S)
-        views_m = re.search(r'<span[^>]*class="views"[^>]*>.*?<var>([^<]+)</var>', body, re.S)
-        added_m = re.search(r'<var[^>]*class="added"[^>]*>([^<]+)</var>', body)
-        rating_m = re.search(r'<div[^>]*class="value"[^>]*>\s*(\d+)%\s*</div>', body)
+        thumb_m = _THUMB_M_RE.search(body) or _IMG_SRC_RE.search(body)
+        preview_m = _PREVIEW_RE.search(body)
+        title_m = _A_TITLE_RE.search(body) or _IMG_ALT_RE.search(body)
+        dur_m = _DUR_RE.search(body)
+        user_m = _USER_WRAP_RE.search(body)
+        views_m = _VIEWS_VAR_RE.search(body)
+        added_m = _ADDED_RE.search(body)
+        rating_m = _RATING_VAL_RE.search(body)
 
         uploader = ""
         uploader_path = ""
@@ -569,8 +573,8 @@ def extract_listing_items_from_ul(ul_html):
         uploader_badge = ""
         if user_m:
             u_inner = user_m.group(1)
-            uploader = html_lib.unescape(re.sub(r"<[^>]+>", "", u_inner)).strip()
-            href_m = re.search(r'href="([^"]+)"', u_inner)
+            uploader = html_lib.unescape(_TAG_STRIP_RE.sub("", u_inner)).strip()
+            href_m = _HREF_RE.search(u_inner)
             if href_m:
                 uploader_path = sanitize_profile_path(href_m.group(1))
             uploader_verified, uploader_badge = extract_verified_badge(u_inner)
@@ -1303,35 +1307,29 @@ def get_video_watch_details(vkey):
 
     opener = make_opener()
     watch_url = f"https://www.pornhub.com/view_video.php?viewkey={urllib.parse.quote(vkey)}"
+    whtml = http_get_text(watch_url, timeout=14, opener=opener)
+    api_v = cache_get(f"vid:{vkey}", ttl=600) or {}
 
-    with ThreadPoolExecutor(max_workers=2) as ex:
-        fut_html = ex.submit(http_get_text, watch_url, 14, opener)
-        fut_api = ex.submit(
-            lambda: cache_get(f"vid:{vkey}", ttl=600)
-            or (lambda d: (cache_set(f"vid:{vkey}", d["video"]) or d["video"]) if d.get("video") else {})(
-                http_get_json(
-                    f"https://www.pornhub.com/webmasters/video_by_id?id={urllib.parse.quote(vkey)}",
-                    timeout=4.5,
-                )
-            )
-            if True
-            else {}
-        )
-        whtml = fut_html.result()
-        try:
-            api_v = fut_api.result() or {}
-        except Exception:
-            api_v = {}
-
+    # O(1) flashvars JSON decode (~0.3ms vs regex backtracking across 600 KB HTML)
     fv = {}
-    fv_match = re.search(r"var\s+flashvars_\d+\s*=\s*(\{.*?\});\s*\n", whtml, re.S)
-    if not fv_match:
+    fv_idx = whtml.find("var flashvars_")
+    if fv_idx == -1:
+        fv_idx = whtml.find("flashvars_")
+    if fv_idx != -1:
+        eq_idx = whtml.find("=", fv_idx)
+        brace_idx = whtml.find("{", eq_idx) if eq_idx != -1 else -1
+        if brace_idx != -1:
+            try:
+                fv, _ = json.JSONDecoder().raw_decode(whtml, brace_idx)
+            except Exception:
+                fv = {}
+    if not fv:
         fv_match = re.search(r"flashvars_\d+\s*=\s*(\{.*?\});", whtml, re.S)
-    if fv_match:
-        try:
-            fv = json.loads(fv_match.group(1))
-        except Exception:
-            fv = {}
+        if fv_match:
+            try:
+                fv = json.loads(fv_match.group(1))
+            except Exception:
+                fv = {}
 
     up_a = (
         re.search(
@@ -1433,6 +1431,25 @@ def get_video_watch_details(vkey):
         if vw_m:
             video_info["views_text"] = vw_m.group(1).strip()
             video_info["views"] = parse_compact_views(video_info["views_text"])
+    if not video_info["stars"] and star_links:
+        video_info["stars"] = [s["name"] for s in star_links]
+    if not video_info["likes"] and not video_info["rating_percent"]:
+        up_m = re.search(r'class="[^"]*votesUp[^"]*"[^>]*data-rating="(\d+)"', whtml) or re.search(
+            r'class="[^"]*votesUp[^"]*"[^>]*>([\d,.]+[KMB]?)<', whtml
+        )
+        dn_m = re.search(r'class="[^"]*votesDown[^"]*"[^>]*data-rating="(\d+)"', whtml) or re.search(
+            r'class="[^"]*votesDown[^"]*"[^>]*>([\d,.]+[KMB]?)<', whtml
+        )
+        pct_m = re.search(r'class="percent"[^>]*>\s*(\d+)%\s*</span>', whtml)
+        if up_m:
+            video_info["likes"] = parse_compact_views(up_m.group(1))
+        if dn_m:
+            video_info["dislikes"] = parse_compact_views(dn_m.group(1))
+        if pct_m:
+            video_info["rating_percent"] = float(pct_m.group(1))
+        elif video_info["likes"] + video_info["dislikes"] > 0:
+            tot_v = video_info["likes"] + video_info["dislikes"]
+            video_info["rating_percent"] = round((video_info["likes"] * 100.0) / tot_v, 1)
 
     hls_streams = []
     hls_master_fallbacks = []
@@ -1642,6 +1659,11 @@ def get_video_watch_details(vkey):
             _CACHE[ck] = (time.time() - 570, result)  # expire in 30s so MP4s can retry soon
         else:
             cache_set(ck, result)
+    # Pre-warm top HLS .m3u8 manifest in background so hls.js hits RAM (<1ms) immediately on play
+    if raw_hls_map:
+        top_q = max(raw_hls_map.keys())
+        top_m3u8 = raw_hls_map[top_q]
+        threading.Thread(target=_prewarm_hls_manifest, args=(top_m3u8,), daemon=True).start()
     return result
 
 
@@ -1694,16 +1716,149 @@ def ensure_downloads_dir():
     os.makedirs(DOWNLOADS_DIR, exist_ok=True)
 
 
-def load_downloads_index():
+def _thumbs_dir():
+    d = os.path.join(DOWNLOADS_DIR, ".thumbs")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _staging_dir():
+    d = os.path.join(DOWNLOADS_DIR, ".staging")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _thumb_filename_for_video(video_filename):
+    h = hashlib.sha1((video_filename or "").encode("utf-8", "ignore")).hexdigest()[:16]
+    return f"th_{h}.jpg"
+
+
+def _salvage_broken_json_entries(raw_text):
+    """Best-effort recovery of video entry dicts from manually edited / broken downloads_index.json."""
+    if not raw_text or not raw_text.strip():
+        return []
+
+    s = raw_text.lstrip("\ufeff")
+    # Strip standalone // comment lines and /* ... */ block comments
+    s = re.sub(r"/\*.*?\*/", "", s, flags=re.S)
+    s = re.sub(r"(?m)^\s*//.*$", "", s)
+    # Normalize curly quotes if user edited in WordPad / Notes
+    s = s.replace("\u201c", '"').replace("\u201d", '"')
+    # Fix invalid backslash escapes (e.g. unescaped Windows paths C:\Users\...)
+    s = re.sub(r'\\(?!(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))', r"\\\\", s)
+    # Fix trailing commas before } or ] and missing commas between adjacent objects } {
+    s = re.sub(r",\s*([}\]])", r"\1", s)
+    s = re.sub(r"\}\s*\{", "},{", s)
+
+    dec = json.JSONDecoder(strict=False)
+    try:
+        parsed = dec.decode(s.strip())
+        if isinstance(parsed, list):
+            return [x for x in parsed if isinstance(x, dict)]
+        if isinstance(parsed, dict):
+            if isinstance(parsed.get("files"), list):
+                return [x for x in parsed["files"] if isinstance(x, dict)]
+            return [parsed]
+    except Exception:
+        pass
+
+    # Object-by-object scanner for truncated arrays, missing brackets, or mid-file syntax errors
+    recovered = []
+    idx = 0
+    n = len(s)
+    while idx < n:
+        brace = s.find("{", idx)
+        if brace == -1:
+            break
+        try:
+            obj, end_idx = dec.raw_decode(s, brace)
+            if isinstance(obj, dict) and any(k in obj for k in ("filename", "id", "title", "thumbnail")):
+                recovered.append(obj)
+                idx = max(brace + 1, end_idx)
+                continue
+        except Exception:
+            # Try isolating balanced { ... } block and cleaning inside it
+            depth = 0
+            in_str = False
+            esc_next = False
+            end_pos = -1
+            for j in range(brace, n):
+                ch = s[j]
+                if in_str:
+                    if esc_next:
+                        esc_next = False
+                    elif ch == "\\":
+                        esc_next = True
+                    elif ch == '"':
+                        in_str = False
+                else:
+                    if ch == '"':
+                        in_str = True
+                    elif ch == "{":
+                        depth += 1
+                    elif ch == "}":
+                        depth -= 1
+                        if depth == 0:
+                            end_pos = j + 1
+                            break
+            if end_pos > brace:
+                frag = s[brace:end_pos]
+                frag = re.sub(r",\s*([}\]])", r"\1", frag)
+                try:
+                    obj = dec.decode(frag)
+                    if isinstance(obj, dict) and any(k in obj for k in ("filename", "id", "title", "thumbnail")):
+                        recovered.append(obj)
+                        idx = end_pos
+                        continue
+                except Exception:
+                    pass
+        idx = brace + 1
+
+    return recovered
+
+
+def inspect_downloads_index_raw():
+    """Inspect downloads_index.json strictly and report validity, exact syntax error, and salvageable entries."""
     ensure_downloads_dir()
     if not os.path.exists(DOWNLOADS_INDEX_PATH):
-        return []
+        return {"exists": False, "valid": True, "error": "", "entries": [], "salvaged": []}
     try:
-        with open(DOWNLOADS_INDEX_PATH, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            return data if isinstance(data, list) else []
-    except Exception:
-        return []
+        with open(DOWNLOADS_INDEX_PATH, "r", encoding="utf-8-sig") as f:
+            raw = f.read()
+    except Exception as exc:
+        return {"exists": True, "valid": False, "error": str(exc), "entries": [], "salvaged": []}
+
+    if not raw.strip():
+        return {"exists": True, "valid": False, "error": "downloads_index.json is empty (0 bytes)", "entries": [], "salvaged": []}
+
+    try:
+        data = json.loads(raw)
+        if isinstance(data, list):
+            clean_list = [x for x in data if isinstance(x, dict)]
+            return {"exists": True, "valid": True, "error": "", "entries": clean_list, "salvaged": clean_list}
+        return {
+            "exists": True,
+            "valid": False,
+            "error": "Root JSON value must be a list [...]",
+            "entries": [],
+            "salvaged": _salvage_broken_json_entries(raw),
+        }
+    except Exception as exc:
+        salvaged = _salvage_broken_json_entries(raw)
+        return {
+            "exists": True,
+            "valid": False,
+            "error": str(exc),
+            "entries": [],
+            "salvaged": salvaged,
+        }
+
+
+def load_downloads_index():
+    info = inspect_downloads_index_raw()
+    if info["valid"]:
+        return info["entries"]
+    return info["salvaged"]
 
 
 def save_downloads_index(entries):
@@ -1717,8 +1872,10 @@ def save_downloads_index(entries):
 def list_downloads_and_jobs():
     ensure_downloads_dir()
     with _DOWNLOAD_LOCK:
-        index_entries = load_downloads_index()
+        idx_info = inspect_downloads_index_raw()
+        index_entries = idx_info["entries"] if idx_info["valid"] else idx_info["salvaged"]
         by_file = {e.get("filename"): e for e in index_entries if e.get("filename")}
+        by_file_lower = {str(k).lower(): v for k, v in by_file.items() if k}
 
         completed = []
         for fname in sorted(os.listdir(DOWNLOADS_DIR)):
@@ -1728,7 +1885,7 @@ def list_downloads_and_jobs():
             if not os.path.isfile(fpath):
                 continue
             st = os.stat(fpath)
-            meta = by_file.get(fname) or {}
+            meta = by_file.get(fname) or by_file_lower.get(fname.lower()) or {}
             completed.append(
                 {
                     "filename": fname,
@@ -1738,10 +1895,12 @@ def list_downloads_and_jobs():
                     "duration": meta.get("duration") or "",
                     "thumbnail": meta.get("thumbnail") or "",
                     "uploader": meta.get("uploader") or "Offline Library",
+                    "uploader_path": meta.get("uploader_path") or "",
                     "stars": meta.get("stars") or [],
                     "tags": meta.get("tags") or [],
                     "size_bytes": st.st_size,
                     "completed_at": meta.get("completed_at") or int(st.st_mtime),
+                    "has_index_meta": bool(meta),
                     "local_stream_url": f"/api/local_video?file={urllib.parse.quote(fname, safe='')}",
                 }
             )
@@ -1753,7 +1912,13 @@ def list_downloads_and_jobs():
         ]
         jobs.sort(key=lambda x: x["started_at"], reverse=True)
 
-    return {"jobs": jobs, "files": completed, "folder": DOWNLOADS_DIR}
+    return {
+        "jobs": jobs,
+        "files": completed,
+        "folder": DOWNLOADS_DIR,
+        "index_valid": idx_info["valid"],
+        "index_error": idx_info["error"],
+    }
 
 
 def start_turbo_download(payload):
@@ -2119,6 +2284,12 @@ def delete_downloaded_file(filename):
     with _DOWNLOAD_LOCK:
         if os.path.isfile(fpath):
             os.remove(fpath)
+        th_file = os.path.join(_thumbs_dir(), _thumb_filename_for_video(safe))
+        if os.path.isfile(th_file):
+            try:
+                os.remove(th_file)
+            except OSError:
+                pass
         entries = [e for e in load_downloads_index() if e.get("filename") != safe]
         save_downloads_index(entries)
         # Also remove completed job entries for this file
@@ -2130,6 +2301,843 @@ def delete_downloaded_file(filename):
         for jid in to_pop:
             _DOWNLOAD_JOBS.pop(jid, None)
     return {"ok": True}
+
+
+# ============================================================================
+# MANUAL DOWNLOADS MANAGEMENT (MDM / LIBRARY MANAGER) & "I FUCKED UP" REPAIR
+# ============================================================================
+_VIEWKEY_URL_RE = re.compile(r"(?:viewkey=|/embed/)([a-zA-Z0-9_-]{8,24})", re.I)
+_VIEWKEY_FILENAME_RE = re.compile(r"(?<![a-zA-Z0-9])(ph[0-9a-f]{11,16})(?![a-zA-Z0-9])", re.I)
+_RES_TAG_RE = re.compile(r"(?<![0-9])(2160|1440|1080|720|480|360|240)[pP](?![a-zA-Z0-9])")
+
+
+def _extract_viewkey_any(val):
+    raw = str(val or "").strip()
+    if not raw or raw.lower().startswith("local-"):
+        return ""
+    m = _VIEWKEY_URL_RE.search(raw)
+    if m:
+        return m.group(1)
+    if re.fullmatch(r"ph[0-9a-f]{10,18}", raw, re.I) or re.fullmatch(r"[0-9]{6,16}", raw):
+        return raw
+    if re.fullmatch(r"[a-zA-Z0-9]{10,22}", raw) and " " not in raw:
+        return raw
+    return ""
+
+
+def _fmt_duration_sec(sec):
+    if not sec or sec <= 0:
+        return ""
+    total = int(round(float(sec)))
+    s = total % 60
+    m = (total // 60) % 60
+    h = total // 3600
+    return f"{h}:{m:02d}:{s:02d}" if h > 0 else f"{m}:{s:02d}"
+
+
+def _parse_duration_str_to_sec(dur_str):
+    parts = [p.strip() for p in str(dur_str or "").strip().split(":") if p.strip().isdigit()]
+    if len(parts) == 2:
+        return int(parts[0]) * 60 + int(parts[1])
+    if len(parts) == 3:
+        return int(parts[0]) * 3600 + int(parts[1]) * 60 + int(parts[2])
+    return 0
+
+
+def _dims_to_quality(width, height, filename_hint=""):
+    w, h = int(width or 0), int(height or 0)
+    short = min(w, h) if (w > 0 and h > 0) else max(w, h)
+    if short >= 1900:
+        return 2160
+    if short >= 1260:
+        return 1440
+    if short >= 940:
+        return 1080
+    if short >= 620:
+        return 720
+    if short >= 410:
+        return 480
+    if short >= 310:
+        return 360
+    if short > 0:
+        return 240
+    m = _RES_TAG_RE.search(filename_hint or "")
+    if m:
+        return int(m.group(1))
+    if re.search(r"\b4k\b", filename_hint or "", re.I):
+        return 2160
+    return 0
+
+
+def _clean_title_from_filename(fname):
+    stem = os.path.splitext(os.path.basename(fname or ""))[0]
+    # Remove embedded viewkeys, resolution tags like (1080p) / [720p] / _1080p, and common codec junk
+    s = re.sub(r"[\(\[\{]\s*(?:2160|1440|1080|720|480|360|240)[pP]?\s*[\)\]\}]", " ", stem)
+    s = re.sub(r"(?:^|[\s._-])(?:2160|1440|1080|720|480|360|240)[pP](?=$|[\s._-])", " ", s)
+    s = re.sub(r"(?:^|[\s._-])ph[0-9a-f]{11,16}(?=$|[\s._-])", " ", s, flags=re.I)
+    s = re.sub(r"(?:^|[\s._-])(?:x264|x265|h264|hevc|aac|mp4|webrip|web-dl)(?=$|[\s._-])", " ", s, flags=re.I)
+    if "_" in s and s.count(" ") <= s.count("_"):
+        s = s.replace("_", " ")
+    if "." in s and " " not in s:
+        s = s.replace(".", " ")
+    s = re.sub(r"\s+", " ", s).strip(" -_.")
+    return s or stem or "Untitled Video"
+
+
+def _looks_like_raw_filename_title(title, filename):
+    t = str(title or "").strip()
+    if not t:
+        return True
+    stem = os.path.splitext(os.path.basename(filename or ""))[0]
+    if t == filename or t.lower().endswith((".mp4", ".mkv", ".webm", ".mov")):
+        return True
+    if "_" in t and " " not in t:
+        return True
+    if _VIEWKEY_FILENAME_RE.fullmatch(t):
+        return True
+    if t == stem and ("_" in stem or _RES_TAG_RE.search(stem) or _VIEWKEY_FILENAME_RE.search(stem)):
+        return True
+    return False
+
+
+def _probe_mp4_atoms(fpath):
+    """Zero-dependency pure-Python ISO BMFF (.mp4/.mov/.m4v) binary header parser for duration & dimensions."""
+    dur_sec = 0.0
+    max_w, max_h = 0, 0
+
+    def walk_boxes(buf, offset, end):
+        nonlocal dur_sec, max_w, max_h
+        pos = offset
+        while pos + 8 <= end:
+            sz, btype = struct.unpack(">I4s", buf[pos:pos + 8])
+            hdr = 8
+            if sz == 1:
+                if pos + 16 > end:
+                    break
+                sz = struct.unpack(">Q", buf[pos + 8:pos + 16])[0]
+                hdr = 16
+            elif sz == 0:
+                sz = end - pos
+            if sz < hdr or pos + sz > end:
+                break
+            body_start = pos + hdr
+            body_end = pos + sz
+
+            if btype in (b"moov", b"trak", b"mdia"):
+                walk_boxes(buf, body_start, body_end)
+            elif btype in (b"mvhd", b"mdhd") and body_end - body_start >= 20:
+                ver = buf[body_start]
+                if ver == 0 and body_end - body_start >= 20:
+                    ts, dur = struct.unpack(">II", buf[body_start + 12:body_start + 20])
+                    if ts > 0 and dur > 0 and dur != 0xFFFFFFFF:
+                        d = dur / float(ts)
+                        if btype == b"mvhd" or dur_sec <= 0:
+                            dur_sec = max(dur_sec, d)
+                elif ver == 1 and body_end - body_start >= 32:
+                    ts, dur = struct.unpack(">IQ", buf[body_start + 20:body_start + 32])
+                    if ts > 0 and dur > 0 and dur != 0xFFFFFFFFFFFFFFFF:
+                        d = dur / float(ts)
+                        if btype == b"mvhd" or dur_sec <= 0:
+                            dur_sec = max(dur_sec, d)
+            elif btype == b"tkhd" and body_end - body_start >= 84:
+                ver = buf[body_start]
+                w_off = 88 if ver == 1 else 76
+                if body_end - body_start >= w_off + 8:
+                    w_fp, h_fp = struct.unpack(">II", buf[body_start + w_off:body_start + w_off + 8])
+                    w = int(round(w_fp / 65536.0))
+                    h = int(round(h_fp / 65536.0))
+                    if w > 0 and h > 0 and (w * h) > (max_w * max_h):
+                        max_w, max_h = w, h
+
+            pos += sz
+
+    try:
+        file_size = os.path.getsize(fpath)
+        with open(fpath, "rb") as f:
+            fpos = 0
+            while fpos + 8 <= file_size:
+                f.seek(fpos)
+                hdr_bytes = f.read(16)
+                if len(hdr_bytes) < 8:
+                    break
+                sz, btype = struct.unpack(">I4s", hdr_bytes[:8])
+                hdr_len = 8
+                if sz == 1:
+                    if len(hdr_bytes) < 16:
+                        break
+                    sz = struct.unpack(">Q", hdr_bytes[8:16])[0]
+                    hdr_len = 16
+                elif sz == 0:
+                    sz = file_size - fpos
+                if sz < hdr_len:
+                    break
+                if btype == b"moov":
+                    payload_len = min(sz - hdr_len, 16 * 1024 * 1024)
+                    f.seek(fpos + hdr_len)
+                    moov_buf = f.read(payload_len)
+                    walk_boxes(moov_buf, 0, len(moov_buf))
+                    break
+                fpos += sz
+    except Exception:
+        pass
+
+    return {"duration_seconds": round(dur_sec, 2), "width": max_w, "height": max_h}
+
+
+def _probe_video_file(fpath):
+    """Probe duration, dimensions, quality tier, file size, cleaned title, and any embedded PH viewkey."""
+    if not fpath or not os.path.isfile(fpath):
+        raise FileNotFoundError("Selected video file was not found on disk")
+
+    fname = os.path.basename(fpath)
+    size_bytes = os.path.getsize(fpath)
+    dur_sec = 0.0
+    width, height = 0, 0
+
+    ff = _resolve_ffmpeg() if not IS_ANDROID else ""
+    if ff:
+        try:
+            proc = subprocess.run(
+                [ff, "-hide_banner", "-i", fpath],
+                timeout=8,
+                **_quiet_subprocess_kwargs(),
+            )
+            info_txt = (proc.stderr or b"").decode("utf-8", "ignore")
+            dm = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", info_txt)
+            if dm:
+                dur_sec = int(dm.group(1)) * 3600 + int(dm.group(2)) * 60 + float(dm.group(3))
+            for vm in re.finditer(r"Stream\s+#\d+:\d+[^\n]*Video:([^\n]+)", info_txt):
+                vline = vm.group(1)
+                rm = re.search(r"(?<![0-9x])(\d{2,5})x(\d{2,5})(?![0-9x])", vline)
+                if rm:
+                    width, height = int(rm.group(1)), int(rm.group(2))
+                    break
+        except Exception:
+            pass
+
+    if dur_sec <= 0 or width <= 0 or height <= 0:
+        atom = _probe_mp4_atoms(fpath)
+        if dur_sec <= 0 and atom["duration_seconds"] > 0:
+            dur_sec = atom["duration_seconds"]
+        if (width <= 0 or height <= 0) and atom["width"] > 0:
+            width, height = atom["width"], atom["height"]
+
+    quality = _dims_to_quality(width, height, filename_hint=fname)
+    vk_m = _VIEWKEY_FILENAME_RE.search(fname)
+    guessed_vk = vk_m.group(1) if vk_m else ""
+
+    return {
+        "filename": fname,
+        "size_bytes": size_bytes,
+        "duration_seconds": round(dur_sec, 1),
+        "duration": _fmt_duration_sec(dur_sec),
+        "width": width,
+        "height": height,
+        "quality": quality,
+        "suggested_title": _clean_title_from_filename(fname),
+        "guessed_viewkey": guessed_vk,
+    }
+
+
+def _extract_local_video_thumb(fpath, video_filename, duration_sec=0.0):
+    """Extract a 480px JPEG thumbnail frame from a local video via FFmpeg and return its /api/local_thumb URL."""
+    ff = _resolve_ffmpeg() if not IS_ANDROID else ""
+    if not ff or not os.path.isfile(fpath):
+        return ""
+
+    th_name = _thumb_filename_for_video(video_filename)
+    out_jpg = os.path.join(_thumbs_dir(), th_name)
+    seek_candidates = []
+    if duration_sec and duration_sec > 3.0:
+        seek_candidates.append(round(min(max(2.0, duration_sec * 0.18), 45.0), 2))
+    seek_candidates.append(0.5)
+    seek_candidates.append(0.0)
+
+    for sk in seek_candidates:
+        try:
+            cmd = [ff, "-y", "-loglevel", "error"]
+            if sk > 0:
+                cmd += ["-ss", str(sk)]
+            cmd += ["-i", fpath, "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4", out_jpg]
+            r = subprocess.run(cmd, timeout=12, **_quiet_subprocess_kwargs())
+            if r.returncode == 0 and os.path.isfile(out_jpg) and os.path.getsize(out_jpg) > 200:
+                ver = int(os.path.getmtime(out_jpg))
+                return f"/api/local_thumb?file={urllib.parse.quote(th_name, safe='')}&v={ver}"
+        except Exception:
+            continue
+    return ""
+
+
+def _cleanup_old_staging_files():
+    try:
+        st_dir = _staging_dir()
+        now = time.time()
+        for fn in os.listdir(st_dir):
+            fp = os.path.join(st_dir, fn)
+            if os.path.isfile(fp) and now - os.path.getmtime(fp) > 7200:
+                try:
+                    os.remove(fp)
+                except OSError:
+                    pass
+    except Exception:
+        pass
+
+
+def pick_local_video_dialog():
+    """Open native Desktop OS file picker and return the selected path + auto-probed technical metadata."""
+    if IS_ANDROID:
+        return {"ok": False, "use_upload": True, "error": "Native desktop file dialog not used on Android"}
+
+    chosen = ""
+    if os.name == "nt":
+        ps_script = (
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+            "Add-Type -AssemblyName System.Windows.Forms; "
+            "$owner = New-Object System.Windows.Forms.Form; "
+            "$owner.TopMost = $true; "
+            "$owner.StartPosition = 'CenterScreen'; "
+            "$owner.Width = 1; $owner.Height = 1; $owner.ShowInTaskbar = $false; $owner.Opacity = 0; "
+            "$owner.Show(); $owner.Activate(); "
+            "$dlg = New-Object System.Windows.Forms.OpenFileDialog; "
+            "$dlg.Title = 'Select Local Video for PH-Explorer Offline Library'; "
+            "$dlg.Filter = 'Video Files (*.mp4;*.mkv;*.webm;*.mov;*.m4v;*.ts)|*.mp4;*.mkv;*.webm;*.mov;*.m4v;*.ts|All Files (*.*)|*.*'; "
+            "if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $dlg.FileName }; "
+            "$owner.Close()"
+        )
+        kw = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE}
+        if hasattr(subprocess, "CREATE_NO_WINDOW"):
+            kw["creationflags"] = subprocess.CREATE_NO_WINDOW
+        proc = subprocess.run(["powershell", "-NoProfile", "-Sta", "-Command", ps_script], timeout=300, **kw)
+        chosen = (proc.stdout or b"").decode("utf-8", "ignore").strip()
+    elif sys.platform == "darwin":
+        proc = subprocess.run(
+            ["osascript", "-e", 'POSIX path of (choose file with prompt "Select Local Video")'],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=300,
+        )
+        chosen = (proc.stdout or b"").decode("utf-8", "ignore").strip()
+    else:
+        py_tk = (
+            "import tkinter as tk; from tkinter import filedialog; "
+            "r = tk.Tk(); r.withdraw(); r.attributes('-topmost', True); "
+            "p = filedialog.askopenfilename(title='Select Local Video', "
+            "filetypes=[('Video Files', '*.mp4 *.mkv *.webm *.mov *.m4v *.ts'), ('All Files', '*.*')]); "
+            "print(p or '')"
+        )
+        proc = subprocess.run([sys.executable, "-c", py_tk], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
+        chosen = (proc.stdout or b"").decode("utf-8", "ignore").strip()
+
+    if not chosen:
+        return {"ok": True, "cancelled": True}
+
+    abs_chosen = os.path.abspath(chosen)
+    if not os.path.isfile(abs_chosen):
+        raise FileNotFoundError("Selected file could not be accessed")
+
+    probe = _probe_video_file(abs_chosen)
+    in_downloads = (
+        os.path.normcase(os.path.abspath(os.path.dirname(abs_chosen)))
+        == os.path.normcase(os.path.abspath(DOWNLOADS_DIR))
+    )
+    return {
+        "ok": True,
+        "cancelled": False,
+        "path": abs_chosen,
+        "already_in_downloads": in_downloads,
+        "probe": probe,
+    }
+
+
+def _unique_dest_mp4_name(desired_title, quality):
+    safe_base = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", str(desired_title or "").strip()).strip(" .")[:85] or "Local_Video"
+    # Avoid doubling (1080p) if title already ends with it
+    suffix = f" ({int(quality)}p)" if quality and not re.search(rf"\({int(quality)}p\)\s*$", safe_base, re.I) else ""
+    candidate = f"{safe_base}{suffix}.mp4"
+    if not os.path.exists(os.path.join(DOWNLOADS_DIR, candidate)):
+        return candidate
+    idx = 2
+    while True:
+        cand = f"{safe_base}{suffix} ({idx}).mp4"
+        if not os.path.exists(os.path.join(DOWNLOADS_DIR, cand)):
+            return cand
+        idx += 1
+
+
+def _normalize_string_list(val):
+    if isinstance(val, list):
+        raw_items = [str(x).strip() for x in val]
+    else:
+        raw_items = [x.strip() for x in str(val or "").split(",")]
+    out = []
+    seen = set()
+    for item in raw_items:
+        if item and item.lower() not in seen:
+            seen.add(item.lower())
+            out.append(item)
+    return out
+
+
+def import_or_update_library_video(payload):
+    """Import an external local video (Copy or Cut/Move) or update metadata on an existing Offline Library video."""
+    ensure_downloads_dir()
+    _cleanup_old_staging_files()
+
+    existing_fname = os.path.basename(str(payload.get("existing_filename") or "").strip())
+    source_path = str(payload.get("source_path") or "").strip()
+    transfer_mode = str(payload.get("transfer_mode") or "copy").strip().lower()
+    if transfer_mode not in ("copy", "move"):
+        transfer_mode = "copy"
+    gen_local_thumb = bool(payload.get("generate_local_thumb", False))
+    meta_in = payload.get("metadata") or {}
+
+    if existing_fname:
+        dest_fname = existing_fname
+        dest_path = os.path.join(DOWNLOADS_DIR, dest_fname)
+        if not os.path.isfile(dest_path):
+            raise FileNotFoundError(f"Offline video '{existing_fname}' not found in Downloads")
+    else:
+        if not source_path or not os.path.isfile(source_path):
+            raise FileNotFoundError("Please select a valid local video file first")
+
+        abs_src = os.path.abspath(source_path)
+        abs_dl_dir = os.path.abspath(DOWNLOADS_DIR)
+        abs_stage_dir = os.path.abspath(_staging_dir())
+        src_parent = os.path.abspath(os.path.dirname(abs_src))
+
+        is_staged = os.path.normcase(src_parent) == os.path.normcase(abs_stage_dir)
+        already_in_dl = (
+            os.path.normcase(src_parent) == os.path.normcase(abs_dl_dir)
+            and abs_src.lower().endswith(".mp4")
+        )
+
+        raw_q = int(meta_in.get("quality") or 0)
+        desired_title = str(meta_in.get("title") or "").strip() or _clean_title_from_filename(os.path.basename(abs_src))
+
+        if already_in_dl:
+            dest_fname = os.path.basename(abs_src)
+            dest_path = abs_src
+        else:
+            dest_fname = _unique_dest_mp4_name(desired_title, raw_q)
+            dest_path = os.path.join(DOWNLOADS_DIR, dest_fname)
+            src_ext = os.path.splitext(abs_src)[1].lower()
+            ff = _resolve_ffmpeg() if not IS_ANDROID else ""
+
+            if src_ext != ".mp4" and ff:
+                tmp_remux = dest_path + ".import.mp4"
+                r = subprocess.run(
+                    [ff, "-y", "-loglevel", "error", "-i", abs_src, "-c", "copy", "-movflags", "+faststart", tmp_remux],
+                    timeout=300,
+                    **_quiet_subprocess_kwargs(),
+                )
+                if r.returncode != 0 or not os.path.isfile(tmp_remux) or os.path.getsize(tmp_remux) == 0:
+                    # Fallback re-encode if container codecs couldn't stream-copy into MP4
+                    r2 = subprocess.run(
+                        [
+                            ff, "-y", "-loglevel", "error", "-i", abs_src,
+                            "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+                            "-c:a", "aac", "-movflags", "+faststart", tmp_remux,
+                        ],
+                        timeout=900,
+                        **_quiet_subprocess_kwargs(),
+                    )
+                    if r2.returncode != 0 or not os.path.isfile(tmp_remux) or os.path.getsize(tmp_remux) == 0:
+                        if os.path.exists(tmp_remux):
+                            os.remove(tmp_remux)
+                        raise RuntimeError("Could not convert non-MP4 video into MP4 container")
+                os.replace(tmp_remux, dest_path)
+                if transfer_mode == "move" or is_staged:
+                    try:
+                        os.remove(abs_src)
+                    except OSError:
+                        pass
+            else:
+                if transfer_mode == "move" or is_staged:
+                    shutil.move(abs_src, dest_path)
+                else:
+                    shutil.copy2(abs_src, dest_path)
+
+    probe = _probe_video_file(dest_path)
+    ph_id = _extract_viewkey_any(meta_in.get("ph_url") or meta_in.get("id") or "")
+    final_id = ph_id or (str(meta_in.get("id") or "").strip() if str(meta_in.get("id") or "").startswith("local-") else f"local-{dest_fname}")
+
+    title_val = str(meta_in.get("title") or "").strip()
+    if not title_val:
+        title_val = os.path.splitext(dest_fname)[0]
+
+    try:
+        quality_val = int(meta_in.get("quality") or 0)
+    except (ValueError, TypeError):
+        quality_val = 0
+    if quality_val <= 0:
+        quality_val = probe["quality"]
+
+    dur_val = str(meta_in.get("duration") or "").strip() or probe["duration"]
+    thumb_val = str(meta_in.get("thumbnail") or "").strip()
+    if not thumb_val and gen_local_thumb:
+        thumb_val = _extract_local_video_thumb(dest_path, dest_fname, probe["duration_seconds"])
+
+    uploader_val = str(meta_in.get("uploader") or "").strip() or "Offline Library"
+    uploader_path_val = str(meta_in.get("uploader_path") or "").strip()
+    stars_val = _normalize_string_list(meta_in.get("stars"))
+    tags_val = _normalize_string_list(meta_in.get("tags"))
+    size_bytes = os.path.getsize(dest_path)
+
+    with _DOWNLOAD_LOCK:
+        existing_entries = load_downloads_index()
+        prev_entry = next((e for e in existing_entries if e.get("filename") == dest_fname), None)
+        completed_ts = int((prev_entry or {}).get("completed_at") or time.time())
+        record = {
+            "filename": dest_fname,
+            "id": final_id,
+            "title": title_val,
+            "quality": quality_val,
+            "duration": dur_val,
+            "thumbnail": thumb_val,
+            "uploader": uploader_val,
+            "uploader_path": uploader_path_val,
+            "stars": stars_val,
+            "tags": tags_val,
+            "size_bytes": size_bytes,
+            "completed_at": completed_ts,
+        }
+        updated_entries = [e for e in existing_entries if e.get("filename") != dest_fname]
+        updated_entries.insert(0, record)
+        save_downloads_index(updated_entries)
+
+    return {
+        "ok": True,
+        "item": {
+            **record,
+            "has_index_meta": True,
+            "local_stream_url": f"/api/local_video?file={urllib.parse.quote(dest_fname, safe='')}",
+        },
+    }
+
+
+def _norm_match_key(text):
+    return re.sub(r"[^a-z0-9]+", "", str(text or "").lower())
+
+
+def _match_entries_to_disk_files(entries, disk_mp4s):
+    """Smartly match index entries (even with slightly edited filenames) to actual .mp4 files on disk."""
+    matched = {}
+    remaining_files = set(disk_mp4s)
+    lower_map = {fn.lower(): fn for fn in disk_mp4s}
+
+    unmatched_entries = []
+    # Pass 1: exact or case-insensitive filename match
+    for ent in entries:
+        fn = str(ent.get("filename") or "").strip()
+        base = os.path.basename(fn) if fn else ""
+        target = base if base in remaining_files else lower_map.get(base.lower(), "")
+        if target and target in remaining_files:
+            matched[target] = dict(ent, filename=target)
+            remaining_files.remove(target)
+        else:
+            unmatched_entries.append(ent)
+
+    # Pass 2: match orphaned entries by Pornhub viewkey or normalized title stem
+    if unmatched_entries and remaining_files:
+        norm_disk = {fn: _norm_match_key(_clean_title_from_filename(fn)) for fn in remaining_files}
+        for ent in list(unmatched_entries):
+            vk = _extract_viewkey_any(ent.get("id") or "")
+            ent_title_norm = _norm_match_key(ent.get("title") or _clean_title_from_filename(ent.get("filename") or ""))
+            hit = ""
+            if vk:
+                for fn in remaining_files:
+                    if vk.lower() in fn.lower():
+                        hit = fn
+                        break
+            if not hit and len(ent_title_norm) >= 5:
+                for fn in remaining_files:
+                    dn = norm_disk.get(fn, "")
+                    if dn and (dn == ent_title_norm or (len(dn) >= 8 and (dn in ent_title_norm or ent_title_norm in dn))):
+                        hit = fn
+                        break
+            if hit:
+                matched[hit] = dict(ent, filename=hit)
+                remaining_files.remove(hit)
+                unmatched_entries.remove(ent)
+
+    return matched, unmatched_entries
+
+
+def _is_thumb_broken_or_empty(thumb_str):
+    t = str(thumb_str or "").strip()
+    if not t:
+        return True
+    if t.startswith("/api/local_thumb"):
+        qs = urllib.parse.parse_qs(urllib.parse.urlsplit(t).query)
+        fn = os.path.basename((qs.get("file") or [""])[0])
+        if not fn or not os.path.isfile(os.path.join(_thumbs_dir(), fn)):
+            return True
+    return False
+
+
+def diagnose_offline_library():
+    """Non-destructive health check for 'I Fucked Up' Repair Mode."""
+    ensure_downloads_dir()
+    with _DOWNLOAD_LOCK:
+        idx_info = inspect_downloads_index_raw()
+        disk_mp4s = sorted(
+            fn
+            for fn in os.listdir(DOWNLOADS_DIR)
+            if fn.lower().endswith(".mp4") and os.path.isfile(os.path.join(DOWNLOADS_DIR, fn))
+        )
+        active_entries = idx_info["entries"] if idx_info["valid"] else idx_info["salvaged"]
+        matched_map, orphaned = _match_entries_to_disk_files(active_entries, disk_mp4s)
+
+        missing_thumbs = 0
+        raw_titles = 0
+        missing_tech = 0
+        rehydratable_ph = 0
+
+        for fn in disk_mp4s:
+            meta = matched_map.get(fn) or {}
+            thumb_bad = _is_thumb_broken_or_empty(meta.get("thumbnail"))
+            title_raw = _looks_like_raw_filename_title(meta.get("title"), fn)
+            no_tech = not meta.get("duration") or not meta.get("quality")
+            vk = _extract_viewkey_any(meta.get("id") or "") or (
+                _VIEWKEY_FILENAME_RE.search(fn).group(1) if _VIEWKEY_FILENAME_RE.search(fn) else ""
+            )
+
+            if thumb_bad:
+                missing_thumbs += 1
+            if title_raw:
+                raw_titles += 1
+            if no_tech:
+                missing_tech += 1
+            if vk and (thumb_bad or title_raw or not meta.get("stars") or not meta.get("tags")):
+                rehydratable_ph += 1
+
+        unindexed_count = sum(1 for fn in disk_mp4s if fn not in matched_map)
+        needs_attention = (
+            (not idx_info["valid"] and idx_info["exists"])
+            or missing_thumbs > 0
+            or raw_titles > 0
+            or missing_tech > 0
+            or unindexed_count > 0
+            or len(orphaned) > 0
+        )
+
+        return {
+            "ok": True,
+            "needs_attention": needs_attention,
+            "json_exists": idx_info["exists"],
+            "json_valid": idx_info["valid"],
+            "json_error": idx_info["error"],
+            "salvageable_entries": len(idx_info["salvaged"]),
+            "mp4_files_on_disk": len(disk_mp4s),
+            "indexed_matches": len(matched_map),
+            "unindexed_files_count": unindexed_count,
+            "orphaned_entries_count": len(orphaned),
+            "missing_thumbnails_count": missing_thumbs,
+            "raw_filename_titles_count": raw_titles,
+            "missing_tech_meta_count": missing_tech,
+            "rehydratable_ph_count": rehydratable_ph,
+            "ffmpeg_available": bool(_resolve_ffmpeg() and not IS_ANDROID),
+        }
+
+
+def repair_offline_library(options=None):
+    """Execute 'I Fucked Up' Library & JSON recovery safely with automatic backup."""
+    opts = options or {}
+    do_clean_titles = bool(opts.get("clean_titles", True))
+    do_probe = bool(opts.get("probe_files", True))
+    do_refetch_ph = bool(opts.get("refetch_ph_metadata", True))
+    do_title_guess = bool(opts.get("match_by_title_search", False))
+    do_gen_thumbs = bool(opts.get("generate_missing_thumbs", True))
+
+    ensure_downloads_dir()
+    stats = {
+        "backed_up_json": False,
+        "fixed_json_syntax": False,
+        "salvaged_entries": 0,
+        "relinked_orphans": 0,
+        "probed_files": 0,
+        "cleaned_titles": 0,
+        "refetched_from_ph": 0,
+        "matched_by_search": 0,
+        "generated_local_thumbs": 0,
+        "removed_dead_orphans": 0,
+        "total_files_indexed": 0,
+    }
+
+    with _DOWNLOAD_LOCK:
+        idx_info = inspect_downloads_index_raw()
+        if idx_info["exists"]:
+            backup_path = os.path.join(DOWNLOADS_DIR, "downloads_index.backup.json")
+            try:
+                shutil.copy2(DOWNLOADS_INDEX_PATH, backup_path)
+                stats["backed_up_json"] = True
+            except Exception:
+                pass
+            if not idx_info["valid"]:
+                stats["fixed_json_syntax"] = True
+                stats["salvaged_entries"] = len(idx_info["salvaged"])
+
+        raw_entries = idx_info["entries"] if idx_info["valid"] else idx_info["salvaged"]
+        disk_mp4s = sorted(
+            fn
+            for fn in os.listdir(DOWNLOADS_DIR)
+            if fn.lower().endswith(".mp4") and os.path.isfile(os.path.join(DOWNLOADS_DIR, fn))
+        )
+
+        exact_before = {e.get("filename") for e in raw_entries if e.get("filename") in disk_mp4s}
+        matched_map, dead_orphans = _match_entries_to_disk_files(raw_entries, disk_mp4s)
+        stats["relinked_orphans"] = max(0, len(matched_map) - len(exact_before))
+        stats["removed_dead_orphans"] = len(dead_orphans)
+
+    # Work outside _DOWNLOAD_LOCK during network/FFmpeg I/O so streaming & UI stay responsive
+    records_by_file = {}
+    probe_cache = {}
+
+    for fn in disk_mp4s:
+        fpath = os.path.join(DOWNLOADS_DIR, fn)
+        st = os.stat(fpath)
+        prev = matched_map.get(fn) or {}
+        rec = {
+            "filename": fn,
+            "id": str(prev.get("id") or f"local-{fn}"),
+            "title": str(prev.get("title") or ""),
+            "quality": int(prev.get("quality") or 0) if str(prev.get("quality") or "").isdigit() else 0,
+            "duration": str(prev.get("duration") or ""),
+            "thumbnail": "" if _is_thumb_broken_or_empty(prev.get("thumbnail")) else str(prev.get("thumbnail") or ""),
+            "uploader": str(prev.get("uploader") or "Offline Library"),
+            "uploader_path": str(prev.get("uploader_path") or ""),
+            "stars": _normalize_string_list(prev.get("stars")),
+            "tags": _normalize_string_list(prev.get("tags")),
+            "size_bytes": st.st_size,
+            "completed_at": int(prev.get("completed_at") or st.st_mtime),
+        }
+
+        # Recover viewkey from filename if missing
+        vk = _extract_viewkey_any(rec["id"])
+        if not vk:
+            m_vk = _VIEWKEY_FILENAME_RE.search(fn)
+            if m_vk:
+                vk = m_vk.group(1)
+                rec["id"] = vk
+
+        need_probe = do_probe and (not rec["duration"] or rec["quality"] <= 0)
+        if need_probe or (do_gen_thumbs and not rec["thumbnail"]):
+            try:
+                pr = _probe_video_file(fpath)
+                probe_cache[fn] = pr
+                if need_probe:
+                    if not rec["duration"] and pr["duration"]:
+                        rec["duration"] = pr["duration"]
+                    if rec["quality"] <= 0 and pr["quality"] > 0:
+                        rec["quality"] = pr["quality"]
+                    stats["probed_files"] += 1
+            except Exception:
+                pass
+
+        if do_clean_titles and _looks_like_raw_filename_title(rec["title"], fn):
+            cleaned = _clean_title_from_filename(fn)
+            if cleaned and cleaned != rec["title"]:
+                rec["title"] = cleaned
+                stats["cleaned_titles"] += 1
+        elif not rec["title"]:
+            rec["title"] = os.path.splitext(fn)[0]
+
+        records_by_file[fn] = rec
+
+    # Re-fetch Pornhub metadata (concurrently via Keep-Alive pool) for entries with PH IDs or optional title search
+    if do_refetch_ph or do_title_guess:
+        def _enrich_one(fn):
+            rec = records_by_file[fn]
+            vk = _extract_viewkey_any(rec["id"])
+            matched_via_search = False
+
+            if not vk and do_title_guess and (not rec["thumbnail"] or rec["uploader"] == "Offline Library"):
+                q_title = _clean_title_from_filename(rec["title"] or fn)
+                if len(q_title) >= 4:
+                    try:
+                        sres = search_videos(query=q_title, ordering="relevant", page=1)
+                        cands = (sres or {}).get("videos") or []
+                        local_dur = _parse_duration_str_to_sec(rec["duration"])
+                        q_tokens = {w for w in re.findall(r"[a-z0-9]{3,}", q_title.lower())}
+                        best_cand = None
+                        for c in cands[:6]:
+                            c_tokens = {w for w in re.findall(r"[a-z0-9]{3,}", (c.get("title") or "").lower())}
+                            overlap = len(q_tokens & c_tokens) / max(1, len(q_tokens))
+                            c_dur = int(c.get("duration_seconds") or _parse_duration_str_to_sec(c.get("duration")) or 0)
+                            dur_close = local_dur > 0 and c_dur > 0 and abs(local_dur - c_dur) <= 8
+                            if overlap >= 0.6 or (overlap >= 0.35 and dur_close):
+                                best_cand = c
+                                break
+                        if best_cand and best_cand.get("id"):
+                            vk = best_cand["id"]
+                            matched_via_search = True
+                    except Exception:
+                        pass
+
+            if not vk:
+                return None
+
+            need_ph = (
+                matched_via_search
+                or not rec["thumbnail"]
+                or _looks_like_raw_filename_title(rec["title"], fn)
+                or not rec["stars"]
+                or not rec["tags"]
+                or rec["uploader"] in ("", "Offline Library")
+            )
+            if not need_ph or not (do_refetch_ph or matched_via_search):
+                return None
+
+            try:
+                w = get_video_watch_details(vk)
+                vi = w.get("video") or {}
+                return (fn, vk, vi, matched_via_search)
+            except Exception:
+                return None
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for res in pool.map(_enrich_one, disk_mp4s):
+                if not res:
+                    continue
+                fn, vk, vi, via_search = res
+                rec = records_by_file[fn]
+                rec["id"] = vk
+                if vi.get("title") and (via_search or _looks_like_raw_filename_title(rec["title"], fn) or rec["title"] == _clean_title_from_filename(fn)):
+                    rec["title"] = vi["title"]
+                if not rec["thumbnail"] and (vi.get("poster") or vi.get("thumbnail")):
+                    rec["thumbnail"] = vi.get("poster") or vi.get("thumbnail")
+                if not rec["duration"] and vi.get("duration"):
+                    rec["duration"] = vi["duration"]
+                if (not rec["uploader"] or rec["uploader"] == "Offline Library") and vi.get("uploader"):
+                    rec["uploader"] = vi["uploader"]
+                    rec["uploader_path"] = vi.get("uploader_path") or ""
+                if not rec["stars"] and vi.get("stars"):
+                    rec["stars"] = vi["stars"]
+                if not rec["tags"] and (vi.get("tags") or vi.get("categories")):
+                    rec["tags"] = _normalize_string_list((vi.get("categories") or []) + (vi.get("tags") or []))
+                if via_search:
+                    stats["matched_by_search"] += 1
+                else:
+                    stats["refetched_from_ph"] += 1
+
+    # Generate local frame thumbnails for any videos STILL missing a thumbnail
+    if do_gen_thumbs:
+        for fn in disk_mp4s:
+            rec = records_by_file[fn]
+            if not rec["thumbnail"]:
+                fpath = os.path.join(DOWNLOADS_DIR, fn)
+                dur_s = (probe_cache.get(fn) or {}).get("duration_seconds") or _parse_duration_str_to_sec(rec["duration"])
+                th_url = _extract_local_video_thumb(fpath, fn, dur_s)
+                if th_url:
+                    rec["thumbnail"] = th_url
+                    stats["generated_local_thumbs"] += 1
+
+    final_entries = sorted(records_by_file.values(), key=lambda x: x["completed_at"], reverse=True)
+    with _DOWNLOAD_LOCK:
+        save_downloads_index(final_entries)
+    stats["total_files_indexed"] = len(final_entries)
+
+    return {"ok": True, "stats": stats}
 
 
 # ============================================================================
@@ -2671,6 +3679,40 @@ def rewrite_m3u8_manifest(manifest_text, base_url, api_prefix):
     return "\n".join(out_lines) + "\n"
 
 
+_M3U8_CACHE = {}  # url -> (ts, raw_text)
+_INDEX_HTML_CACHE = {"mtime": 0.0, "raw": b"", "gz": b"", "etag": ""}
+
+
+def _fetch_m3u8_cached(url, ttl=45.0):
+    ent = _M3U8_CACHE.get(url)
+    now = time.time()
+    if ent and now - ent[0] < ttl:
+        return ent[1]
+    raw_bytes, _ = ka_fetch_bytes(
+        url,
+        headers={"Referer": "https://www.pornhub.com/", "Accept-Encoding": "gzip, deflate"},
+        timeout=12,
+        retries=2,
+    )
+    txt = raw_bytes.decode("utf-8", "ignore")
+    if len(_M3U8_CACHE) > 250:
+        _M3U8_CACHE.clear()
+    _M3U8_CACHE[url] = (now, txt)
+    return txt
+
+
+def _prewarm_hls_manifest(master_url):
+    try:
+        mt = _fetch_m3u8_cached(master_url)
+        if "#EXTINF" not in mt:
+            rel = [l.strip() for l in mt.splitlines() if l.strip() and not l.startswith("#")]
+            if rel:
+                child = urllib.parse.urljoin(master_url, rel[0])
+                _fetch_m3u8_cached(child)
+    except Exception:
+        pass
+
+
 class AppHandler(SimpleHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -2680,7 +3722,7 @@ class AppHandler(SimpleHTTPRequestHandler):
     def end_headers(self):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, HEAD, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Range")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Range, X-Filename")
         self.send_header(
             "Access-Control-Expose-Headers",
             "Content-Length, Content-Range, Accept-Ranges",
@@ -2693,9 +3735,15 @@ class AppHandler(SimpleHTTPRequestHandler):
         self.end_headers()
 
     def send_json(self, payload, status=200):
-        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        accept_gz = "gzip" in (self.headers.get("Accept-Encoding") or "").lower()
+        use_gz = accept_gz and len(body) > 1400
+        if use_gz:
+            body = gzip.compress(body, compresslevel=4)
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
+        if use_gz:
+            self.send_header("Content-Encoding", "gzip")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -2758,36 +3806,117 @@ class AppHandler(SimpleHTTPRequestHandler):
         path_lower = urllib.parse.urlsplit(target).path.lower()
         want_m3u8 = path_lower.endswith(".m3u8")
         try:
-            raw_bytes, resp_hdrs = ka_fetch_bytes(
-                target,
-                headers={
-                    "Referer": "https://www.pornhub.com/",
-                    "Accept-Encoding": "gzip, deflate" if want_m3u8 else "identity",
-                },
-                timeout=14,
-                retries=2,
-            )
-            ctype = (resp_hdrs.get("content-type") or "").lower()
-            is_m3u8 = "mpegurl" in ctype or want_m3u8
-
-            if is_m3u8:
-                raw_txt = raw_bytes.decode("utf-8", "ignore")
+            if want_m3u8:
+                raw_txt = _fetch_m3u8_cached(target)
                 host_hdr = self.headers.get("Host") or f"127.0.0.1:{PORT}"
                 api_prefix = f"http://{host_hdr}"
                 rewritten = rewrite_m3u8_manifest(raw_txt, target, api_prefix).encode("utf-8")
-                self.send_response(200)
+                accept_gz = "gzip" in (self.headers.get("Accept-Encoding") or "").lower()
+                if accept_gz and len(rewritten) > 1024:
+                    rewritten = gzip.compress(rewritten, compresslevel=4)
+                    self.send_response(200)
+                    self.send_header("Content-Encoding", "gzip")
+                else:
+                    self.send_response(200)
                 self.send_header("Content-Type", "application/vnd.apple.mpegurl")
                 self.send_header("Cache-Control", "no-cache")
                 self.send_header("Content-Length", str(len(rewritten)))
                 self.end_headers()
                 self.wfile.write(rewritten)
-            else:
-                self.send_response(200)
-                self.send_header("Content-Type", ctype or "video/mp2t")
-                self.send_header("Cache-Control", "public, max-age=600")
-                self.send_header("Content-Length", str(len(raw_bytes)))
-                self.end_headers()
-                self.wfile.write(raw_bytes)
+                return
+
+            # Stream HLS .ts / .m4s media segments in 64 KB chunks directly off warm Keep-Alive sockets
+            cur_url = target
+            for _hop in range(4):
+                sp = urllib.parse.urlsplit(cur_url)
+                scheme = (sp.scheme or "https").lower()
+                host = sp.hostname or ""
+                port = sp.port or (443 if scheme == "https" else 80)
+                path_q = (sp.path or "/") + (f"?{sp.query}" if sp.query else "")
+
+                last_exc = None
+                redirect_to = None
+                for attempt in range(3):
+                    conn, was_reused = _ka_checkout(scheme, host, port, 14)
+                    try:
+                        conn.request(
+                            "GET",
+                            path_q,
+                            headers={
+                                "User-Agent": USER_AGENT,
+                                "Referer": "https://www.pornhub.com/",
+                                "Accept-Encoding": "identity",
+                                "Connection": "keep-alive",
+                            },
+                        )
+                        resp = conn.getresponse()
+                        status = resp.status
+                        rhdrs = {k.lower(): v for k, v in resp.getheaders()}
+                        if status in (301, 302, 303, 307, 308) and rhdrs.get("location"):
+                            resp.read()
+                            if "close" not in rhdrs.get("connection", "").lower() and not resp.will_close:
+                                _ka_checkin(scheme, host, port, conn)
+                            else:
+                                conn.close()
+                            redirect_to = urllib.parse.urljoin(cur_url, rhdrs["location"])
+                            last_exc = None
+                            break
+                        if status >= 400:
+                            resp.read()
+                            conn.close()
+                            return self.send_json({"error": f"Upstream HTTP {status}"}, status=status)
+
+                        ctype = (rhdrs.get("content-type") or "video/mp2t").lower()
+                        clen = rhdrs.get("content-length")
+                        self.send_response(200)
+                        self.send_header("Content-Type", ctype)
+                        self.send_header("Cache-Control", "public, max-age=600")
+                        if clen:
+                            self.send_header("Content-Length", clen)
+                        else:
+                            self.send_header("Connection", "close")
+                            self.close_connection = True
+                        self.end_headers()
+
+                        stream_completed = False
+                        try:
+                            while True:
+                                chunk = resp.read(65536)
+                                if not chunk:
+                                    stream_completed = True
+                                    break
+                                self.wfile.write(chunk)
+                        finally:
+                            if stream_completed and "close" not in rhdrs.get("connection", "").lower() and not resp.will_close:
+                                _ka_checkin(scheme, host, port, conn)
+                            else:
+                                try:
+                                    conn.close()
+                                except Exception:
+                                    pass
+                        return
+                    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                        try:
+                            conn.close()
+                        except Exception:
+                            pass
+                        return
+                    except Exception as exc:
+                        last_exc = exc
+                        try:
+                            conn.close()
+                        except Exception:
+                            pass
+                        if not was_reused and attempt >= 2:
+                            break
+                        if not was_reused:
+                            time.sleep(0.2 * (attempt + 1))
+
+                if redirect_to:
+                    cur_url = redirect_to
+                    continue
+                if last_exc is not None:
+                    raise last_exc
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             return
         except urllib.error.HTTPError as exc:
@@ -2843,9 +3972,53 @@ class AppHandler(SimpleHTTPRequestHandler):
         except Exception as exc:
             return self.send_json({"error": str(exc)}, status=502)
 
+    def handle_library_upload_temp(self, qs):
+        try:
+            _cleanup_old_staging_files()
+            clen = int(self.headers.get("Content-Length") or "0")
+            if clen <= 0:
+                return self.send_json({"error": "Empty file upload"}, status=400)
+            raw_name = urllib.parse.unquote(
+                (qs.get("name") or [self.headers.get("X-Filename") or "video.mp4"])[0]
+            )
+            orig_base = os.path.basename(raw_name) or "video.mp4"
+            safe_orig = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", orig_base).strip(" .") or "video.mp4"
+            staged_name = f"{uuid.uuid4().hex[:8]}_{safe_orig}"
+            staged_path = os.path.join(_staging_dir(), staged_name)
+
+            remaining = clen
+            with open(staged_path, "wb") as out_f:
+                while remaining > 0:
+                    chunk = self.rfile.read(min(65536, remaining))
+                    if not chunk:
+                        break
+                    out_f.write(chunk)
+                    remaining -= len(chunk)
+
+            probe = _probe_video_file(staged_path)
+            probe["filename"] = orig_base
+            probe["suggested_title"] = _clean_title_from_filename(orig_base)
+            vk_m = _VIEWKEY_FILENAME_RE.search(orig_base)
+            if vk_m:
+                probe["guessed_viewkey"] = vk_m.group(1)
+
+            return self.send_json({
+                "ok": True,
+                "cancelled": False,
+                "path": staged_path,
+                "is_staged": True,
+                "already_in_downloads": False,
+                "probe": probe,
+            })
+        except Exception as exc:
+            return self.send_json({"error": str(exc)}, status=500)
+
     def do_POST(self):
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
+        if path == "/api/library/upload_temp":
+            return self.handle_library_upload_temp(urllib.parse.parse_qs(parsed.query))
+
         try:
             payload = self.read_json_body()
         except Exception as exc:
@@ -2868,6 +4041,42 @@ class AppHandler(SimpleHTTPRequestHandler):
                 return self.send_json(delete_downloaded_file(fname))
             except Exception as exc:
                 return self.send_json({"error": str(exc)}, status=400)
+
+        if path == "/api/library/pick_file":
+            try:
+                return self.send_json(pick_local_video_dialog())
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=500)
+
+        if path == "/api/library/probe_path":
+            raw_p = str(payload.get("path") or "").strip().strip('"')
+            try:
+                abs_p = os.path.abspath(raw_p)
+                probe = _probe_video_file(abs_p)
+                in_dl = (
+                    os.path.normcase(os.path.abspath(os.path.dirname(abs_p)))
+                    == os.path.normcase(os.path.abspath(DOWNLOADS_DIR))
+                )
+                return self.send_json({
+                    "ok": True,
+                    "path": abs_p,
+                    "already_in_downloads": in_dl,
+                    "probe": probe,
+                })
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=400)
+
+        if path == "/api/library/import":
+            try:
+                return self.send_json(import_or_update_library_video(payload))
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=400)
+
+        if path == "/api/library/repair":
+            try:
+                return self.send_json(repair_offline_library(payload))
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=500)
 
         if path == "/api/shutdown":
             client_ip = (self.client_address[0] if self.client_address else "")
@@ -3004,6 +4213,30 @@ class AppHandler(SimpleHTTPRequestHandler):
         if path == "/api/downloads":
             return self.send_json(list_downloads_and_jobs())
 
+        if path == "/api/library/diagnose":
+            try:
+                return self.send_json(diagnose_offline_library())
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=500)
+
+        if path == "/api/local_thumb":
+            safe_th = os.path.basename(qs.get("file", [""])[0] or "")
+            th_path = os.path.join(_thumbs_dir(), safe_th)
+            if not safe_th or not os.path.isfile(th_path):
+                return self.send_json({"error": "Local thumbnail not found"}, status=404)
+            try:
+                with open(th_path, "rb") as tf:
+                    img = tf.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Cache-Control", "public, max-age=86400")
+                self.send_header("Content-Length", str(len(img)))
+                self.end_headers()
+                self.wfile.write(img)
+                return
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                return
+
         if path == "/api/local_video":
             fname = qs.get("file", [""])[0]
             return self.handle_local_video_stream(fname)
@@ -3043,6 +4276,35 @@ class AppHandler(SimpleHTTPRequestHandler):
 
         if path.startswith("/api/"):
             return self.send_json({"error": f"Unknown API endpoint: {path}"}, status=404)
+
+        if path in ("/", "/index.html"):
+            idx_path = os.path.join(BASE_DIR, "index.html")
+            if os.path.isfile(idx_path):
+                st = os.stat(idx_path)
+                if _INDEX_HTML_CACHE["mtime"] != st.st_mtime:
+                    raw_html = open(idx_path, "rb").read()
+                    _INDEX_HTML_CACHE["mtime"] = st.st_mtime
+                    _INDEX_HTML_CACHE["raw"] = raw_html
+                    _INDEX_HTML_CACHE["gz"] = gzip.compress(raw_html, compresslevel=5)
+                    _INDEX_HTML_CACHE["etag"] = f'W/"{int(st.st_mtime)}-{len(raw_html)}"'
+                etag = _INDEX_HTML_CACHE["etag"]
+                if self.headers.get("If-None-Match") == etag:
+                    self.send_response(304)
+                    self.send_header("ETag", etag)
+                    self.end_headers()
+                    return
+                use_gz = "gzip" in (self.headers.get("Accept-Encoding") or "").lower()
+                payload = _INDEX_HTML_CACHE["gz"] if use_gz else _INDEX_HTML_CACHE["raw"]
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("ETag", etag)
+                self.send_header("Cache-Control", "no-cache")
+                if use_gz:
+                    self.send_header("Content-Encoding", "gzip")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                return
 
         return super().do_GET()
 
