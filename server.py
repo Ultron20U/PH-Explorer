@@ -2589,25 +2589,88 @@ def pick_local_video_dialog():
         return {"ok": False, "use_upload": True, "error": "Native desktop file dialog not used on Android"}
 
     chosen = ""
+    env = os.environ.copy()
+    env["PYTHONIOENCODING"] = "utf-8"
+
     if os.name == "nt":
-        ps_script = (
-            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
-            "Add-Type -AssemblyName System.Windows.Forms; "
-            "$owner = New-Object System.Windows.Forms.Form; "
-            "$owner.TopMost = $true; "
-            "$owner.StartPosition = 'CenterScreen'; "
-            "$owner.Width = 1; $owner.Height = 1; $owner.ShowInTaskbar = $false; $owner.Opacity = 0; "
-            "$owner.Show(); $owner.Activate(); "
-            "$dlg = New-Object System.Windows.Forms.OpenFileDialog; "
-            "$dlg.Title = 'Select Local Video for PH-Explorer Offline Library'; "
-            "$dlg.Filter = 'Video Files (*.mp4;*.mkv;*.webm;*.mov;*.m4v;*.ts)|*.mp4;*.mkv;*.webm;*.mov;*.m4v;*.ts|All Files (*.*)|*.*'; "
-            "if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $dlg.FileName }; "
-            "$owner.Close()"
+        py_win_picker = r"""
+import sys
+chosen = ""
+try:
+    import tkinter as tk
+    from tkinter import filedialog
+    r = tk.Tk()
+    r.withdraw()
+    try:
+        r.attributes("-topmost", True)
+    except Exception:
+        pass
+    r.update()
+    chosen = filedialog.askopenfilename(
+        parent=r,
+        title="Select Local Video for PH-Explorer Offline Library",
+        filetypes=[
+            ("Video Files", "*.mp4 *.mkv *.webm *.mov *.m4v *.ts"),
+            ("All Files", "*.*"),
+        ],
+    ) or ""
+    r.destroy()
+except Exception:
+    import ctypes
+    from ctypes import wintypes
+    class OPENFILENAMEW(ctypes.Structure):
+        _fields_ = [
+            ("lStructSize", wintypes.DWORD),
+            ("hwndOwner", wintypes.HWND),
+            ("hInstance", wintypes.HINSTANCE),
+            ("lpstrFilter", wintypes.LPCWSTR),
+            ("lpstrCustomFilter", wintypes.LPWSTR),
+            ("nMaxCustFilter", wintypes.DWORD),
+            ("nFilterIndex", wintypes.DWORD),
+            ("lpstrFile", wintypes.LPWSTR),
+            ("nMaxFile", wintypes.DWORD),
+            ("lpstrFileTitle", wintypes.LPWSTR),
+            ("nMaxFileTitle", wintypes.DWORD),
+            ("lpstrInitialDir", wintypes.LPCWSTR),
+            ("lpstrTitle", wintypes.LPCWSTR),
+            ("Flags", wintypes.DWORD),
+            ("nFileOffset", wintypes.WORD),
+            ("nFileExtension", wintypes.WORD),
+            ("lpstrDefExt", wintypes.LPCWSTR),
+            ("lCustData", wintypes.LPARAM),
+            ("lpfnHook", ctypes.c_void_p),
+            ("lpTemplateName", wintypes.LPCWSTR),
+            ("pvReserved", ctypes.c_void_p),
+            ("dwReserved", wintypes.DWORD),
+            ("FlagsEx", wintypes.DWORD),
+        ]
+    buf = ctypes.create_unicode_buffer(4096)
+    ofn = OPENFILENAMEW()
+    ofn.lStructSize = ctypes.sizeof(OPENFILENAMEW)
+    ofn.hwndOwner = ctypes.windll.user32.GetForegroundWindow()
+    ofn.lpstrFilter = "Video Files (*.mp4;*.mkv;*.webm;*.mov;*.m4v;*.ts)\0*.mp4;*.mkv;*.webm;*.mov;*.m4v;*.ts\0All Files (*.*)\0*.*\0\0"
+    ofn.lpstrFile = ctypes.cast(buf, wintypes.LPWSTR)
+    ofn.nMaxFile = 4096
+    ofn.lpstrTitle = "Select Local Video for PH-Explorer Offline Library"
+    ofn.Flags = 0x00080000 | 0x00001000 | 0x00000800 | 0x00000008
+    if ctypes.windll.comdlg32.GetOpenFileNameW(ctypes.byref(ofn)):
+        chosen = buf.value
+sys.stdout.write(chosen)
+sys.stdout.flush()
+"""
+        pyw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+        py_bin = pyw if os.path.isfile(pyw) else sys.executable
+        proc = subprocess.run(
+            [py_bin, "-c", py_win_picker],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+            timeout=300,
         )
-        kw = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE}
-        if hasattr(subprocess, "CREATE_NO_WINDOW"):
-            kw["creationflags"] = subprocess.CREATE_NO_WINDOW
-        proc = subprocess.run(["powershell", "-NoProfile", "-Sta", "-Command", ps_script], timeout=300, **kw)
+        if proc.returncode != 0:
+            err_txt = (proc.stderr or b"").decode("utf-8", "ignore").strip()
+            return {"ok": False, "use_upload": True, "error": err_txt or "Native file dialog unavailable"}
         chosen = (proc.stdout or b"").decode("utf-8", "ignore").strip()
     elif sys.platform == "darwin":
         proc = subprocess.run(
@@ -2619,13 +2682,22 @@ def pick_local_video_dialog():
         chosen = (proc.stdout or b"").decode("utf-8", "ignore").strip()
     else:
         py_tk = (
-            "import tkinter as tk; from tkinter import filedialog; "
-            "r = tk.Tk(); r.withdraw(); r.attributes('-topmost', True); "
-            "p = filedialog.askopenfilename(title='Select Local Video', "
+            "import sys, tkinter as tk; from tkinter import filedialog; "
+            "r = tk.Tk(); r.withdraw(); r.attributes('-topmost', True); r.update(); "
+            "p = filedialog.askopenfilename(parent=r, title='Select Local Video', "
             "filetypes=[('Video Files', '*.mp4 *.mkv *.webm *.mov *.m4v *.ts'), ('All Files', '*.*')]); "
-            "print(p or '')"
+            "r.destroy(); sys.stdout.write(p or '')"
         )
-        proc = subprocess.run([sys.executable, "-c", py_tk], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
+        proc = subprocess.run(
+            [sys.executable, "-c", py_tk],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+            timeout=300,
+        )
+        if proc.returncode != 0:
+            return {"ok": False, "use_upload": True, "error": "Native file dialog unavailable"}
         chosen = (proc.stdout or b"").decode("utf-8", "ignore").strip()
 
     if not chosen:
