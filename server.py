@@ -28,6 +28,7 @@ import json
 import os
 import re
 import math
+import secrets
 import select
 import shutil
 import socket
@@ -47,9 +48,13 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(os.environ.get("PORT", "8765"))
-APP_VERSION = "1.6.0"
+APP_VERSION = "1.7.0"
 GITHUB_REPO = "Ultron20U/PH-Explorer"
 GITHUB_LATEST_RELEASE_URL = f"https://github.com/{GITHUB_REPO}/releases/latest"
+SUPPORT_RELAY_URL = (
+    os.environ.get("PHE_SUPPORT_RELAY_URL")
+    or "https://phexplorer-support.phexplorer-r08fov.workers.dev"
+).strip().rstrip("/")
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.environ.get("PHE_DATA_DIR") or BASE_DIR
 IS_ANDROID = bool(
@@ -205,6 +210,36 @@ def is_allowed_media_host(url):
 _KA_POOL_LOCK = threading.Lock()
 _KA_POOL = {}  # (scheme, host, port) -> list[(ts, conn)]
 _KA_IDLE_TTL = 45.0
+_SYS_PROXY_CACHE = {"ts": 0.0, "active": False, "opener": None}
+
+
+def _get_system_proxy_opener():
+    """If the user has an OS HTTP/HTTPS proxy (e.g. Clash/v2ray/VPN proxy), route consistently through it so pornhub.com and phncdn.com share the same egress IP."""
+    if IS_ANDROID:
+        return None
+    now = time.time()
+    if now - _SYS_PROXY_CACHE["ts"] < 30.0:
+        return _SYS_PROXY_CACHE["opener"] if _SYS_PROXY_CACHE["active"] else None
+    try:
+        px = urllib.request.getproxies() or {}
+        has_px = bool(px.get("http") or px.get("https"))
+        opener = (
+            urllib.request.build_opener(
+                urllib.request.ProxyHandler(px),
+                urllib.request.HTTPSHandler(context=_SSL_CTX),
+            )
+            if has_px
+            else None
+        )
+        _SYS_PROXY_CACHE["ts"] = now
+        _SYS_PROXY_CACHE["active"] = has_px
+        _SYS_PROXY_CACHE["opener"] = opener
+        return opener
+    except Exception:
+        _SYS_PROXY_CACHE["ts"] = now
+        _SYS_PROXY_CACHE["active"] = False
+        _SYS_PROXY_CACHE["opener"] = None
+        return None
 
 
 def _ka_checkout(scheme, host, port, timeout):
@@ -294,6 +329,21 @@ def ka_fetch_bytes(url, headers=None, timeout=12, retries=2, cookie_session=None
     }
     if headers:
         base_headers.update(headers)
+
+    px_opener = _get_system_proxy_opener()
+    if px_opener is not None:
+        req_headers = dict(base_headers)
+        if cookie_session is not None and "Cookie" not in req_headers:
+            req_headers["Cookie"] = cookie_session.header_value()
+        req = urllib.request.Request(cur_url, headers=req_headers)
+        with px_opener.open(req, timeout=timeout) as resp:
+            raw = resp.read()
+            rhdrs = {k.lower(): v for k, v in resp.headers.items()}
+            if cookie_session is not None:
+                sc = resp.headers.get_all("Set-Cookie") or []
+                if sc:
+                    cookie_session.update_from_set_cookies(sc)
+            return _decompress_http_body(raw, rhdrs.get("content-encoding", "")), rhdrs
 
     for _hop in range(5):
         sp = urllib.parse.urlsplit(cur_url)
@@ -1295,15 +1345,19 @@ def parse_comments_from_html(raw_html):
     return comments
 
 
-def get_video_watch_details(vkey):
+def get_video_watch_details(vkey, force_refresh=False):
     vkey = (vkey or "").strip()
     if not vkey:
         raise ValueError("Missing video id")
 
     ck = f"watch:{vkey}"
-    cached = cache_get(ck, ttl=600)
-    if cached is not None:
-        return cached
+    if force_refresh:
+        _CACHE.pop(ck, None)
+        _M3U8_CACHE.clear()
+    else:
+        cached = cache_get(ck, ttl=600)
+        if cached is not None:
+            return cached
 
     opener = make_opener()
     watch_url = f"https://www.pornhub.com/view_video.php?viewkey={urllib.parse.quote(vkey)}"
@@ -3213,6 +3267,409 @@ def repair_offline_library(options=None):
 
 
 # ============================================================================
+# ANONYMOUS UID SUPPORT CHAT & "PH-EXPLORER OFFICIAL" DEV CONSOLE (OPTION B)
+# ============================================================================
+_SUPPORT_LOCK = threading.Lock()
+_UID_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+_UID_VALID_RE = re.compile(r"^PHE-[A-Z2-9]{4}-[A-Z2-9]{4}$")
+
+
+def _support_config_path():
+    ensure_downloads_dir()
+    return os.path.join(DOWNLOADS_DIR, "uid_support.json")
+
+
+def _official_admin_key():
+    """Read local git-ignored Official Admin key (only exists on the creator's PC)."""
+    if IS_ANDROID:
+        return ""
+    kp = os.path.join(TOOLS_DIR, "official_admin.key")
+    if not os.path.isfile(kp):
+        return ""
+    try:
+        with open(kp, "r", encoding="utf-8") as f:
+            val = f.read().strip()
+        return val if len(val) >= 32 else ""
+    except Exception:
+        return ""
+
+
+def _active_support_relay_url(cfg=None):
+    if cfg and cfg.get("relay_url"):
+        return str(cfg["relay_url"]).strip().rstrip("/")
+    return SUPPORT_RELAY_URL
+
+
+def _platform_label():
+    if IS_ANDROID:
+        return "Android"
+    if os.name == "nt":
+        return "Windows"
+    if sys.platform == "darwin":
+        return "macOS"
+    return "Linux"
+
+
+def _load_support_config():
+    p = _support_config_path()
+    if not os.path.isfile(p):
+        return {"enabled": False, "uid": "", "inbox_secret": ""}
+    try:
+        with open(p, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        if not isinstance(d, dict):
+            return {"enabled": False, "uid": "", "inbox_secret": ""}
+        return {
+            "enabled": bool(d.get("enabled", False)),
+            "uid": str(d.get("uid") or "").strip().upper(),
+            "inbox_secret": str(d.get("inbox_secret") or "").strip(),
+            "relay_url": str(d.get("relay_url") or "").strip(),
+        }
+    except Exception:
+        return {"enabled": False, "uid": "", "inbox_secret": ""}
+
+
+def _save_support_config(cfg):
+    p = _support_config_path()
+    tmp = p + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, p)
+
+
+def _generate_uid_and_secret():
+    part1 = "".join(secrets.choice(_UID_ALPHABET) for _ in range(4))
+    part2 = "".join(secrets.choice(_UID_ALPHABET) for _ in range(4))
+    return f"PHE-{part1}-{part2}", secrets.token_hex(32)
+
+
+def _relay_json(method, rel_path, body=None, extra_headers=None, timeout=10, cfg=None):
+    base = _active_support_relay_url(cfg)
+    if not base:
+        raise RuntimeError("Support relay server URL is not configured yet")
+    url = base + rel_path
+    hdrs = {
+        "User-Agent": USER_AGENT,
+        "Accept": "application/json",
+    }
+    data_bytes = None
+    if body is not None:
+        data_bytes = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        hdrs["Content-Type"] = "application/json; charset=utf-8"
+    if extra_headers:
+        hdrs.update(extra_headers)
+
+    req = urllib.request.Request(url, data=data_bytes, headers=hdrs, method=method)
+    px_op = _get_system_proxy_opener()
+    try:
+        if px_op is not None:
+            with px_op.open(req, timeout=timeout) as resp:
+                raw = resp.read().decode("utf-8", "ignore")
+                return json.loads(raw) if raw else {}, resp.status
+        with urllib.request.urlopen(req, timeout=timeout, context=_SSL_CTX) as resp:
+            raw = resp.read().decode("utf-8", "ignore")
+            return json.loads(raw) if raw else {}, resp.status
+    except urllib.error.HTTPError as exc:
+        err_body = ""
+        try:
+            err_body = exc.read().decode("utf-8", "ignore")
+            parsed = json.loads(err_body)
+            return parsed, exc.code
+        except Exception:
+            return {"error": err_body or f"Relay HTTP {exc.code}"}, exc.code
+
+
+def get_support_status():
+    with _SUPPORT_LOCK:
+        cfg = _load_support_config()
+    is_admin = bool(_official_admin_key())
+    relay_ok = bool(_active_support_relay_url(cfg))
+    enabled = bool(cfg.get("enabled") and cfg.get("uid") and cfg.get("inbox_secret"))
+
+    unread_user = 0
+    unread_admin = 0
+
+    if relay_ok and enabled:
+        try:
+            res, st = _relay_json(
+                "POST",
+                "/v1/register",
+                body={
+                    "uid": cfg["uid"],
+                    "inbox_secret": cfg["inbox_secret"],
+                    "platform": _platform_label(),
+                    "app_version": APP_VERSION,
+                },
+                timeout=7,
+                cfg=cfg,
+            )
+            if st == 200:
+                unread_user = int(res.get("unread_count") or 0)
+        except Exception:
+            pass
+
+    if relay_ok and is_admin:
+        try:
+            res_a, st_a = _relay_json(
+                "GET",
+                "/v1/admin/threads",
+                extra_headers={"Authorization": f"Bearer {_official_admin_key()}"},
+                timeout=7,
+                cfg=cfg,
+            )
+            if st_a == 200:
+                unread_admin = int(res_a.get("total_unread") or 0)
+        except Exception:
+            pass
+
+    return {
+        "ok": True,
+        "enabled": enabled,
+        "uid": cfg["uid"] if enabled else "",
+        "is_official_admin": is_admin,
+        "relay_configured": relay_ok,
+        "unread_user": unread_user,
+        "unread_admin": unread_admin,
+    }
+
+
+def set_support_enabled(enable_flag):
+    with _SUPPORT_LOCK:
+        cfg = _load_support_config()
+        if not enable_flag:
+            if cfg.get("uid") and cfg.get("inbox_secret") and _active_support_relay_url(cfg):
+                try:
+                    _relay_json(
+                        "POST",
+                        "/v1/user/burn",
+                        body={"uid": cfg["uid"]},
+                        extra_headers={"X-Inbox-Secret": cfg["inbox_secret"]},
+                        timeout=8,
+                        cfg=cfg,
+                    )
+                except Exception:
+                    pass
+            new_cfg = {"enabled": False, "uid": "", "inbox_secret": "", "relay_url": cfg.get("relay_url", "")}
+            _save_support_config(new_cfg)
+            return {"ok": True, "enabled": False, "uid": ""}
+
+        # Enable: generate fresh UID if none stored, and register on relay
+        for _ in range(4):
+            uid = cfg.get("uid") if _UID_VALID_RE.match(cfg.get("uid") or "") else ""
+            sec = cfg.get("inbox_secret") if len(cfg.get("inbox_secret") or "") >= 32 else ""
+            if not uid or not sec:
+                uid, sec = _generate_uid_and_secret()
+
+            if _active_support_relay_url(cfg):
+                res, st = _relay_json(
+                    "POST",
+                    "/v1/register",
+                    body={
+                        "uid": uid,
+                        "inbox_secret": sec,
+                        "platform": _platform_label(),
+                        "app_version": APP_VERSION,
+                    },
+                    timeout=10,
+                    cfg=cfg,
+                )
+                if st == 409:
+                    cfg["uid"], cfg["inbox_secret"] = "", ""
+                    continue
+                if st >= 400:
+                    raise RuntimeError(res.get("error") or f"Relay error {st}")
+
+            new_cfg = {
+                "enabled": True,
+                "uid": uid,
+                "inbox_secret": sec,
+                "relay_url": cfg.get("relay_url", ""),
+            }
+            _save_support_config(new_cfg)
+            return {"ok": True, "enabled": True, "uid": uid}
+
+    raise RuntimeError("Could not allocate a unique UID — please try again")
+
+
+def rotate_support_uid():
+    """'Change My UID': permanently burns the old UID & messages on the relay and issues a brand-new UID."""
+    with _SUPPORT_LOCK:
+        cfg = _load_support_config()
+        if cfg.get("uid") and cfg.get("inbox_secret") and _active_support_relay_url(cfg):
+            try:
+                _relay_json(
+                    "POST",
+                    "/v1/user/burn",
+                    body={"uid": cfg["uid"]},
+                    extra_headers={"X-Inbox-Secret": cfg["inbox_secret"]},
+                    timeout=8,
+                    cfg=cfg,
+                )
+            except Exception:
+                pass
+
+        for _ in range(4):
+            new_uid, new_sec = _generate_uid_and_secret()
+            if _active_support_relay_url(cfg):
+                res, st = _relay_json(
+                    "POST",
+                    "/v1/register",
+                    body={
+                        "uid": new_uid,
+                        "inbox_secret": new_sec,
+                        "platform": _platform_label(),
+                        "app_version": APP_VERSION,
+                    },
+                    timeout=10,
+                    cfg=cfg,
+                )
+                if st == 409:
+                    continue
+                if st >= 400:
+                    raise RuntimeError(res.get("error") or f"Relay error {st}")
+            new_cfg = {
+                "enabled": True,
+                "uid": new_uid,
+                "inbox_secret": new_sec,
+                "relay_url": cfg.get("relay_url", ""),
+            }
+            _save_support_config(new_cfg)
+            return {"ok": True, "enabled": True, "uid": new_uid}
+
+    raise RuntimeError("Could not rotate UID")
+
+
+def get_support_user_messages(mark_read=False):
+    cfg = _load_support_config()
+    if not cfg.get("enabled") or not cfg.get("uid") or not cfg.get("inbox_secret"):
+        return {"ok": True, "enabled": False, "uid": "", "unread_count": 0, "messages": []}
+    q = f"/v1/user/messages?uid={urllib.parse.quote(cfg['uid'])}&mark_read={'1' if mark_read else '0'}"
+    res, st = _relay_json(
+        "GET",
+        q,
+        extra_headers={"X-Inbox-Secret": cfg["inbox_secret"]},
+        timeout=10,
+        cfg=cfg,
+    )
+    if st == 401:
+        # Re-register if mailbox was never created on relay yet
+        _relay_json(
+            "POST",
+            "/v1/register",
+            body={
+                "uid": cfg["uid"],
+                "inbox_secret": cfg["inbox_secret"],
+                "platform": _platform_label(),
+                "app_version": APP_VERSION,
+            },
+            timeout=8,
+            cfg=cfg,
+        )
+        res, st = _relay_json(
+            "GET",
+            q,
+            extra_headers={"X-Inbox-Secret": cfg["inbox_secret"]},
+            timeout=10,
+            cfg=cfg,
+        )
+    if st >= 400:
+        raise RuntimeError(res.get("error") or f"Relay error {st}")
+    return {
+        "ok": True,
+        "enabled": True,
+        "uid": cfg["uid"],
+        "unread_count": int(res.get("unread_count") or 0),
+        "messages": res.get("messages") or [],
+    }
+
+
+def send_support_user_message(text):
+    cfg = _load_support_config()
+    if not cfg.get("enabled") or not cfg.get("uid") or not cfg.get("inbox_secret"):
+        raise RuntimeError("UID Messaging is currently disabled")
+    msg_txt = str(text or "").strip()
+    if not msg_txt:
+        raise ValueError("Message cannot be empty")
+    res, st = _relay_json(
+        "POST",
+        "/v1/user/send",
+        body={
+            "uid": cfg["uid"],
+            "body": msg_txt,
+            "platform": _platform_label(),
+            "app_version": APP_VERSION,
+        },
+        extra_headers={"X-Inbox-Secret": cfg["inbox_secret"]},
+        timeout=10,
+        cfg=cfg,
+    )
+    if st >= 400:
+        raise RuntimeError(res.get("error") or f"Relay error {st}")
+    return res
+
+
+def _require_admin_header():
+    ak = _official_admin_key()
+    if not ak:
+        raise PermissionError("Official Admin key not present on this device")
+    return {"Authorization": f"Bearer {ak}"}
+
+
+def admin_list_support_threads():
+    cfg = _load_support_config()
+    res, st = _relay_json("GET", "/v1/admin/threads", extra_headers=_require_admin_header(), timeout=10, cfg=cfg)
+    if st >= 400:
+        raise RuntimeError(res.get("error") or f"Relay error {st}")
+    return res
+
+
+def admin_get_support_thread(uid, mark_read=True):
+    cfg = _load_support_config()
+    clean_uid = str(uid or "").strip().upper()
+    if not _UID_VALID_RE.match(clean_uid):
+        raise ValueError("Invalid UID format (expected PHE-XXXX-XXXX)")
+    q = f"/v1/admin/thread?uid={urllib.parse.quote(clean_uid)}&mark_read={'1' if mark_read else '0'}"
+    res, st = _relay_json("GET", q, extra_headers=_require_admin_header(), timeout=10, cfg=cfg)
+    if st >= 400:
+        raise RuntimeError(res.get("error") or f"Relay error {st}")
+    return res
+
+
+def admin_send_support_message(to_uid, body):
+    cfg = _load_support_config()
+    clean_uid = str(to_uid or "").strip().upper()
+    if not _UID_VALID_RE.match(clean_uid):
+        raise ValueError("Invalid UID format (expected PHE-XXXX-XXXX)")
+    res, st = _relay_json(
+        "POST",
+        "/v1/admin/send",
+        body={"to_uid": clean_uid, "body": str(body or "").strip()},
+        extra_headers=_require_admin_header(),
+        timeout=10,
+        cfg=cfg,
+    )
+    if st >= 400:
+        raise RuntimeError(res.get("error") or f"Relay error {st}")
+    return res
+
+
+def admin_delete_support_thread(uid):
+    cfg = _load_support_config()
+    clean_uid = str(uid or "").strip().upper()
+    res, st = _relay_json(
+        "POST",
+        "/v1/admin/delete_thread",
+        body={"uid": clean_uid},
+        extra_headers=_require_admin_header(),
+        timeout=10,
+        cfg=cfg,
+    )
+    if st >= 400:
+        raise RuntimeError(res.get("error") or f"Relay error {st}")
+    return res
+
+
+# ============================================================================
 # SUBTITLES v2 (PC BETA): PORNHUB CAPTIONS + SILERO VAD + WHISPER SMALL/BASE
 # ============================================================================
 TOOLS_DIR = os.path.join(DATA_DIR, "tools")
@@ -3897,6 +4354,36 @@ class AppHandler(SimpleHTTPRequestHandler):
                 self.wfile.write(rewritten)
                 return
 
+            # If an OS HTTP/HTTPS proxy is active, stream through it so phncdn.com sees the same IP as pornhub.com
+            px_op = _get_system_proxy_opener()
+            if px_op is not None:
+                px_req = urllib.request.Request(
+                    target,
+                    headers={
+                        "User-Agent": USER_AGENT,
+                        "Referer": "https://www.pornhub.com/",
+                        "Accept-Encoding": "identity",
+                    },
+                )
+                with px_op.open(px_req, timeout=16) as resp:
+                    ctype = (resp.headers.get("Content-Type") or "video/mp2t").lower()
+                    clen = resp.headers.get("Content-Length")
+                    self.send_response(200)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Cache-Control", "public, max-age=600")
+                    if clen:
+                        self.send_header("Content-Length", clen)
+                    else:
+                        self.send_header("Connection", "close")
+                        self.close_connection = True
+                    self.end_headers()
+                    while True:
+                        chunk = resp.read(65536)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                return
+
             # Stream HLS .ts / .m4s media segments in 64 KB chunks directly off warm Keep-Alive sockets
             cur_url = target
             for _hop in range(4):
@@ -4150,6 +4637,42 @@ class AppHandler(SimpleHTTPRequestHandler):
             except Exception as exc:
                 return self.send_json({"error": str(exc)}, status=500)
 
+        if path == "/api/support/toggle":
+            try:
+                return self.send_json(set_support_enabled(bool(payload.get("enabled"))))
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=400)
+
+        if path == "/api/support/rotate":
+            try:
+                return self.send_json(rotate_support_uid())
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=400)
+
+        if path == "/api/support/send":
+            try:
+                return self.send_json(send_support_user_message(payload.get("body") or ""))
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=400)
+
+        if path == "/api/support/admin/send":
+            try:
+                return self.send_json(
+                    admin_send_support_message(payload.get("to_uid") or "", payload.get("body") or "")
+                )
+            except PermissionError as exc:
+                return self.send_json({"error": str(exc)}, status=403)
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=400)
+
+        if path == "/api/support/admin/delete_thread":
+            try:
+                return self.send_json(admin_delete_support_thread(payload.get("uid") or ""))
+            except PermissionError as exc:
+                return self.send_json({"error": str(exc)}, status=403)
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=400)
+
         if path == "/api/shutdown":
             client_ip = (self.client_address[0] if self.client_address else "")
             if client_ip in ("127.0.0.1", "::1"):
@@ -4220,8 +4743,9 @@ class AppHandler(SimpleHTTPRequestHandler):
 
         if path == "/api/video":
             vid = qs.get("id", [""])[0]
+            force_ref = qs.get("refresh", ["0"])[0] == "1"
             try:
-                res = get_video_watch_details(vid)
+                res = get_video_watch_details(vid, force_refresh=force_ref)
                 # Strip internal _raw_mp4_map before sending to client
                 public_res = {k: v for k, v in res.items() if not k.startswith("_")}
                 public_streams = {
@@ -4231,6 +4755,34 @@ class AppHandler(SimpleHTTPRequestHandler):
                 return self.send_json(public_res)
             except Exception as exc:
                 return self.send_json({"error": str(exc)}, status=502)
+
+        if path == "/api/support/status":
+            return self.send_json(get_support_status())
+
+        if path == "/api/support/messages":
+            mark_read = qs.get("mark_read", ["0"])[0] == "1"
+            try:
+                return self.send_json(get_support_user_messages(mark_read=mark_read))
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=502)
+
+        if path == "/api/support/admin/threads":
+            try:
+                return self.send_json(admin_list_support_threads())
+            except PermissionError as exc:
+                return self.send_json({"error": str(exc)}, status=403)
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=502)
+
+        if path == "/api/support/admin/thread":
+            uid = qs.get("uid", [""])[0]
+            mark_read = qs.get("mark_read", ["1"])[0] != "0"
+            try:
+                return self.send_json(admin_get_support_thread(uid, mark_read=mark_read))
+            except PermissionError as exc:
+                return self.send_json({"error": str(exc)}, status=403)
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=400)
 
         if path == "/api/comments":
             vkey = qs.get("vkey", [""])[0]
@@ -4353,16 +4905,18 @@ class AppHandler(SimpleHTTPRequestHandler):
             idx_path = os.path.join(BASE_DIR, "index.html")
             if os.path.isfile(idx_path):
                 st = os.stat(idx_path)
-                if _INDEX_HTML_CACHE["mtime"] != st.st_mtime:
+                cache_key = f"{APP_VERSION}:{st.st_mtime}:{st.st_size}"
+                if _INDEX_HTML_CACHE.get("key") != cache_key:
                     raw_html = open(idx_path, "rb").read()
-                    _INDEX_HTML_CACHE["mtime"] = st.st_mtime
+                    _INDEX_HTML_CACHE["key"] = cache_key
                     _INDEX_HTML_CACHE["raw"] = raw_html
                     _INDEX_HTML_CACHE["gz"] = gzip.compress(raw_html, compresslevel=5)
-                    _INDEX_HTML_CACHE["etag"] = f'W/"{int(st.st_mtime)}-{len(raw_html)}"'
+                    _INDEX_HTML_CACHE["etag"] = f'W/"{APP_VERSION}-{int(st.st_mtime)}-{len(raw_html)}"'
                 etag = _INDEX_HTML_CACHE["etag"]
                 if self.headers.get("If-None-Match") == etag:
                     self.send_response(304)
                     self.send_header("ETag", etag)
+                    self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
                     self.end_headers()
                     return
                 use_gz = "gzip" in (self.headers.get("Accept-Encoding") or "").lower()
@@ -4370,7 +4924,7 @@ class AppHandler(SimpleHTTPRequestHandler):
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("ETag", etag)
-                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
                 if use_gz:
                     self.send_header("Content-Encoding", "gzip")
                 self.send_header("Content-Length", str(len(payload)))
@@ -4383,7 +4937,12 @@ class AppHandler(SimpleHTTPRequestHandler):
     def log_message(self, fmt, *args):
         try:
             msg = fmt % args
-            if "/api/hls" in msg or "/api/thumb" in msg or "/api/downloads" in msg:
+            if (
+                "/api/hls" in msg
+                or "/api/thumb" in msg
+                or "/api/downloads" in msg
+                or "/api/support/status" in msg
+            ):
                 return
             sys.stderr.write("[Server] " + msg + "\n")
             sys.stderr.flush()

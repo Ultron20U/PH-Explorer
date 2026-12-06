@@ -5,7 +5,7 @@
 <br />
 
 [![Desktop ZIP](https://img.shields.io/badge/Desktop%20(Win%2FMac%2FLinux)-Download%20ZIP-0078D4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Ultron20U/PH-Explorer/releases/latest/download/PH-Explorer-Desktop.zip)
-[![Android APK](https://img.shields.io/badge/Android%20APK-Download%20v1.6.0-3DDC84?style=for-the-badge&logo=android&logoColor=black)](https://github.com/Ultron20U/PH-Explorer/releases/latest/download/PH-Explorer-Android.apk)
+[![Android APK](https://img.shields.io/badge/Android%20APK-Download%20v1.7.0-3DDC84?style=for-the-badge&logo=android&logoColor=black)](https://github.com/Ultron20U/PH-Explorer/releases/latest/download/PH-Explorer-Android.apk)
 [![Total Downloads](https://img.shields.io/github/downloads/Ultron20U/PH-Explorer/total?style=for-the-badge&logo=github&label=Total%20Downloads&color=FF9900)](https://github.com/Ultron20U/PH-Explorer/releases/latest)
 [![GitHub Stars](https://img.shields.io/github/stars/Ultron20U/PH-Explorer?style=for-the-badge&logo=github&color=FFB84D)](https://github.com/Ultron20U/PH-Explorer/stargazers)
 [![Anonymous Feedback](https://img.shields.io/badge/Feedback-100%25%20Anonymous%20Form-8B5CF6?style=for-the-badge)](https://forms.gle/uM6TshWm4QYj7kRDA)

@@ -2531,7 +2531,8 @@
     body.stealth-active #appSettingsModal,
     body.stealth-active #updatePromptModal,
     body.stealth-active #mdmModal,
-    body.stealth-active #libraryRepairModal {
+    body.stealth-active #libraryRepairModal,
+    body.stealth-active #supportChatModal {
       display: none !important;
     }
 
@@ -3359,6 +3360,199 @@
       accent-color: var(--accent);
       flex-shrink: 0;
     }
+
+    /* ======================================================================
+       v1.7.0: ANONYMOUS UID SUPPORT CHAT & OFFICIAL DEV CONSOLE
+       ====================================================================== */
+    .support-modal-card {
+      max-width: 580px;
+      max-height: 90dvh;
+      overflow: hidden;
+      gap: 11px;
+    }
+    .support-modal-card.admin-wide {
+      max-width: 860px;
+    }
+    .uid-code-pill {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12.5px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      color: var(--accent);
+      background: rgba(255, 144, 0, 0.12);
+      border: 1px solid rgba(255, 144, 0, 0.38);
+      padding: 3px 9px;
+      border-radius: 6px;
+      user-select: all;
+    }
+    .support-uid-bar {
+      background: #1d1d26;
+      border: 1px solid #2e2e3c;
+      border-radius: 8px;
+      padding: 9px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .support-messages-box {
+      background: #121217;
+      border: 1px solid #292935;
+      border-radius: 8px;
+      padding: 12px;
+      height: 330px;
+      max-height: 48dvh;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .smsg-row {
+      display: flex;
+      flex-direction: column;
+      max-width: 84%;
+      gap: 3px;
+    }
+    .smsg-row.mine {
+      align-self: flex-end;
+      align-items: flex-end;
+    }
+    .smsg-row.theirs {
+      align-self: flex-start;
+      align-items: flex-start;
+    }
+    .smsg-sender {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--text-muted);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .smsg-sender.official {
+      color: var(--accent);
+    }
+    .smsg-bubble {
+      padding: 8px 12px;
+      border-radius: 10px;
+      font-size: 13px;
+      line-height: 1.45;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .smsg-row.mine .smsg-bubble {
+      background: #282836;
+      border: 1px solid #3c3c50;
+      color: #f3f4f6;
+      border-bottom-right-radius: 3px;
+    }
+    .smsg-row.theirs .smsg-bubble {
+      background: #1c1c24;
+      border: 1px solid #30303f;
+      color: #e5e7eb;
+      border-bottom-left-radius: 3px;
+    }
+    .smsg-row.official-bubble .smsg-bubble {
+      background: rgba(255, 144, 0, 0.12);
+      border: 1px solid rgba(255, 144, 0, 0.42);
+      color: #fff7ed;
+    }
+    .smsg-time {
+      font-size: 10.2px;
+      color: var(--text-muted);
+    }
+    .support-compose-row {
+      display: flex;
+      gap: 7px;
+      align-items: flex-end;
+    }
+    .support-textarea {
+      flex: 1;
+      min-height: 38px;
+      max-height: 100px;
+      resize: vertical;
+      background: #121217;
+      border: 1px solid #323242;
+      border-radius: 7px;
+      padding: 8px 11px;
+      color: #f3f4f6;
+      font-family: inherit;
+      font-size: 13px;
+      line-height: 1.38;
+      outline: none;
+    }
+    .support-textarea:focus {
+      border-color: var(--accent);
+    }
+    .admin-split-grid {
+      display: grid;
+      grid-template-columns: 255px 1fr;
+      gap: 11px;
+      min-height: 390px;
+      max-height: 64dvh;
+    }
+    @media (max-width: 680px) {
+      .admin-split-grid {
+        grid-template-columns: 1fr;
+        max-height: 72dvh;
+        overflow-y: auto;
+      }
+    }
+    .admin-threads-col {
+      background: #131319;
+      border: 1px solid #292936;
+      border-radius: 8px;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      overflow: hidden;
+    }
+    .admin-thread-list {
+      flex: 1;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .admin-thread-btn {
+      width: 100%;
+      text-align: left;
+      background: #1b1b24;
+      border: 1px solid #2b2b38;
+      border-radius: 6px;
+      padding: 7px 9px;
+      color: #e4e4ec;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      transition: border-color 0.12s, background 0.12s;
+    }
+    .admin-thread-btn:hover {
+      background: #22222e;
+    }
+    .admin-thread-btn.active {
+      border-color: var(--accent);
+      background: rgba(255, 144, 0, 0.1);
+    }
+    .admin-thread-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 800;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    .admin-thread-snip {
+      font-size: 11.2px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
   </style>
 </head>
 <body class="ui-modern">
@@ -3421,6 +3615,15 @@
       <p class="feedback-modal-body" style="font-size:12px; color:var(--text-muted);">
         No Google sign-in, account, or email is collected — completely private and takes ~30 seconds.
       </p>
+      <div class="support-uid-bar" id="feedbackUidBar">
+        <div style="font-size:12px; color:#d4d4df; line-height:1.4;" id="feedbackUidInfoText">
+          Want a direct reply in-app? Enable an anonymous Support UID (off by default).
+        </div>
+        <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+          <button type="button" class="ui-btn" id="feedbackUidActionBtn" style="height:28px; font-size:11.5px;">Enable UID</button>
+          <button type="button" class="ui-btn" id="feedbackOpenChatBtn" style="height:28px; font-size:11.5px;">Direct Support Chat</button>
+        </div>
+      </div>
       <div class="feedback-modal-actions">
         <button type="button" class="ui-btn" id="dismissFeedbackBtn">Maybe Later</button>
         <a
@@ -3482,7 +3685,7 @@
       <div class="feedback-modal-head">
         <div class="feedback-modal-title" id="appSettingsHeading">
           <span>Explorer Settings</span>
-          <span class="feedback-pill" id="settingsVerBadge">v1.6.0</span>
+          <span class="feedback-pill" id="settingsVerBadge">v1.7.0</span>
         </div>
         <button type="button" class="pbtn" id="closeAppSettingsBtn" title="Close">&times;</button>
       </div>
@@ -3544,12 +3747,40 @@
         </div>
       </div>
 
+      <!-- 3B. Anonymous UID Messaging & Support -->
+      <div class="pref-block">
+        <div class="pref-title">
+          <span>Anonymous UID Messaging</span>
+          <span style="font-size:11px; color:var(--text-muted);" id="settingsUidStateLabel">Disabled (Default)</span>
+        </div>
+        <div class="pref-desc">
+          Off by default. When enabled, assigns a random anonymous mailbox ID (e.g. <code>PHE-XXXX-XXXX</code>) so <strong>PH-Explorer Official</strong> can reply to your bug reports or questions right inside the app. Change or disable your UID anytime to permanently dump the old one.
+        </div>
+        <div class="pref-row-inline">
+          <label style="display:flex; align-items:center; gap:8px; font-size:13px; cursor:pointer;">
+            <input type="checkbox" id="prefUidSupportToggle" style="width:15px; height:15px; accent-color:var(--accent);" />
+            <span>Enable UID Support Inbox</span>
+          </label>
+          <button type="button" class="ui-btn" id="settingsOpenSupportChatBtn" style="height:28px; font-size:11.5px;">Open Support Chat</button>
+        </div>
+        <div class="pref-row-inline" id="settingsUidActiveRow" style="display:none;">
+          <div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">
+            <span style="font-size:12px; color:var(--text-secondary);">Your UID:</span>
+            <span class="uid-code-pill" id="settingsUidValuePill">PHE-0000-0000</span>
+          </div>
+          <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+            <button type="button" class="ui-btn" id="settingsCopyUidBtn" style="height:28px; font-size:11.5px;">Copy UID</button>
+            <button type="button" class="ui-btn" id="settingsRotateUidBtn" style="height:28px; font-size:11.5px; color:#fca5a5;" title="Permanently delete your current UID & messages and generate a brand new UID">Change UID</button>
+          </div>
+        </div>
+      </div>
+
       <!-- 4. Updates -->
       <div class="pref-block">
         <div class="pref-title">Updates &amp; Releases</div>
         <div class="pref-row-inline">
           <div style="font-size:12.5px; color:#d4d4df;" id="settingsUpdateStatusText">
-            Running <strong>v1.6.0</strong>
+            Running <strong>v1.7.0</strong>
           </div>
           <div style="display:flex; gap:6px; align-items:center;">
             <button type="button" class="ui-btn" id="manualCheckUpdateBtn" style="height:30px; font-size:12px;">Check for Updates</button>
@@ -3800,6 +4031,98 @@
     </div>
   </div>
 
+  <!-- ==================== ANONYMOUS UID SUPPORT CHAT & OFFICIAL DEV CONSOLE ==================== -->
+  <div class="feedback-modal-backdrop" id="supportChatModal">
+    <div class="feedback-modal-card support-modal-card" id="supportModalCard" role="dialog" aria-modal="true" aria-labelledby="supportModalHeading">
+      <div class="feedback-modal-head">
+        <div class="feedback-modal-title" id="supportModalHeading">
+          <span>PH-Explorer Support</span>
+          <span class="feedback-pill" id="supportHeaderPill">Anonymous UID</span>
+        </div>
+        <div style="display:flex; align-items:center; gap:6px;">
+          <div class="pref-pills" id="supportRoleTabs" style="display:none;">
+            <button type="button" class="pref-pill selected" data-sup-tab="admin" style="height:27px; padding:0 10px; font-size:11.5px;">Official Console &#10003;</button>
+            <button type="button" class="pref-pill" data-sup-tab="user" style="height:27px; padding:0 10px; font-size:11.5px;">User View</button>
+          </div>
+          <button type="button" class="pbtn" id="closeSupportModalBtn" title="Close">&times;</button>
+        </div>
+      </div>
+
+      <!-- USER OPT-IN SCREEN (WHEN UID IS DISABLED) -->
+      <div id="supportOptInPane" class="mdm-section" style="gap:11px;">
+        <div class="mdm-sec-title">Anonymous UID Messaging is Off (Default)</div>
+        <p style="font-size:12.8px; color:#cbd5e1; line-height:1.5; margin:0;">
+          Need help with a bug, want a reply to your feedback form, or want to message <strong>PH-Explorer Official</strong> directly?
+          Enabling this generates a random anonymous ID (like <code>PHE-8K4M-29XP</code>) stored only on your device — zero accounts, zero emails.
+        </p>
+        <div style="background:#14141b; border:1px solid #2b2b39; border-radius:6px; padding:9px 11px; font-size:12px; color:var(--text-secondary); line-height:1.45;">
+          &bull; <strong>Full Privacy Control:</strong> Click <em>Change UID</em> anytime to permanently burn your old ID, or turn UID Messaging off completely whenever you're done.
+        </div>
+        <div style="display:flex; justify-content:flex-end; gap:8px;">
+          <button type="button" class="ui-btn ui-btn-primary" id="enableSupportUidNowBtn">Enable Anonymous UID &amp; Open Chat</button>
+        </div>
+      </div>
+
+      <!-- USER ACTIVE CHAT PANE -->
+      <div id="supportUserChatPane" style="display:none; flex-direction:column; gap:10px;">
+        <div class="support-uid-bar">
+          <div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">
+            <span style="font-size:12px; color:var(--text-secondary);">Your UID:</span>
+            <span class="uid-code-pill" id="supportActiveUidBadge">PHE-0000-0000</span>
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button type="button" class="ui-btn" id="supportCopyUidBtn" style="height:27px; padding:0 9px; font-size:11.5px;">Copy</button>
+            <button type="button" class="ui-btn" id="supportChangeUidBtn" style="height:27px; padding:0 9px; font-size:11.5px; color:#fca5a5;" title="Dump this UID and generate a brand-new one">Change UID</button>
+            <button type="button" class="ui-btn" id="supportDisableUidBtn" style="height:27px; padding:0 9px; font-size:11.5px;">Turn Off</button>
+          </div>
+        </div>
+
+        <div class="support-messages-box" id="supportUserMessagesBox"></div>
+
+        <form class="support-compose-row" id="supportUserSendForm">
+          <textarea class="support-textarea" id="supportUserMsgInput" rows="1" maxlength="2000" placeholder="Message PH-Explorer Official... (Enter to send, Shift+Enter for new line)"></textarea>
+          <button type="submit" class="ui-btn ui-btn-primary" id="supportUserSendBtn" style="height:38px; padding:0 14px; flex-shrink:0;">Send</button>
+        </form>
+      </div>
+
+      <!-- OFFICIAL DEVELOPER CONSOLE PANE (ONLY UNLOCKED BY LOCAL official_admin.key) -->
+      <div id="supportAdminConsolePane" style="display:none; flex-direction:column; gap:9px;">
+        <div class="admin-split-grid">
+          <div class="admin-threads-col">
+            <form style="display:flex; gap:5px;" id="adminOpenUidForm">
+              <input type="text" class="mdm-input" id="adminTargetUidInput" placeholder="PHE-XXXX-XXXX" autocomplete="off" style="height:31px; font-size:12px; font-family:monospace;" />
+              <button type="submit" class="ui-btn ui-btn-primary" style="height:31px; padding:0 9px; font-size:11.5px; flex-shrink:0;">Open</button>
+            </form>
+            <div style="display:flex; align-items:center; justify-content:space-between; font-size:11px; color:var(--text-muted); padding:0 2px;">
+              <span id="adminThreadsCountLabel">Threads (0)</span>
+              <button type="button" class="ac-clear-btn" id="adminRefreshThreadsBtn">Refresh</button>
+            </div>
+            <div class="admin-thread-list" id="adminThreadsList"></div>
+          </div>
+
+          <div style="display:flex; flex-direction:column; gap:8px; min-width:0;">
+            <div class="support-uid-bar" style="padding:7px 10px;">
+              <div style="min-width:0;">
+                <div style="font-size:12.5px; font-weight:800; color:#fff;" id="adminActiveUidTitle">Select or enter a User UID</div>
+                <div style="font-size:11px; color:var(--text-muted);" id="adminActiveUidMeta">Sending as PH-Explorer Official &#10003;</div>
+              </div>
+              <button type="button" class="ui-btn" id="adminDeleteThreadBtn" style="height:26px; padding:0 8px; font-size:11px; color:#fca5a5; display:none;">Delete Thread</button>
+            </div>
+
+            <div class="support-messages-box" id="adminMessagesBox" style="height:285px;"></div>
+
+            <form class="support-compose-row" id="adminSendForm">
+              <textarea class="support-textarea" id="adminMsgInput" rows="1" maxlength="2000" placeholder="Reply as PH-Explorer Official..."></textarea>
+              <button type="submit" class="ui-btn ui-btn-primary" id="adminSendBtn" style="height:38px; padding:0 13px; flex-shrink:0;">Send Official &#10003;</button>
+            </form>
+          </div>
+        </div>
+      </div>
+
+      <div id="supportErrorBanner" style="display:none; background:rgba(239,68,68,0.14); border:1px solid rgba(239,68,68,0.45); color:#fecaca; border-radius:6px; padding:7px 10px; font-size:12px;"></div>
+    </div>
+  </div>
+
   <!-- ==================== VERTICAL SLIDE-OUT SIDE DRAWER ==================== -->
   <div class="side-drawer-backdrop" id="sideNavBackdrop"></div>
   <aside class="side-drawer" id="sideNavDrawer" aria-label="Main Navigation">
@@ -3809,7 +4132,7 @@
           <span class="brand-main">PH</span>
           <span class="brand-tag">Explorer</span>
         </div>
-        <span class="drawer-ver-pill" id="drawerVerPill">v1.6.0</span>
+        <span class="drawer-ver-pill" id="drawerVerPill">v1.7.0</span>
       </div>
       <button type="button" class="pbtn" id="closeSideDrawerBtn" title="Close Menu">&times;</button>
     </div>
@@ -3901,6 +4224,16 @@
 
       <div class="drawer-divider"></div>
 
+      <button type="button" class="drawer-item" id="drawerSupportChatBtn">
+        <span class="drawer-item-left">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M4 4h16c1.1 0 2 .9 2 2v10c0 1.1-.9 2-2 2H8l-4 4V6c0-1.1.9-2 2-2z"/>
+          </svg>
+          <span>Official Support Chat</span>
+        </span>
+        <span class="drawer-badge" id="drawerSupportBadge" style="display:none;">0</span>
+      </button>
+
       <button type="button" class="drawer-item" id="drawerFeedbackBtn">
         <span class="drawer-item-left">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -3922,7 +4255,7 @@
     </div>
 
     <div class="drawer-foot">
-      <span id="drawerFooterVer">PH-Explorer v1.6.0</span>
+      <span id="drawerFooterVer">PH-Explorer v1.7.0</span>
       <a href="https://github.com/Ultron20U/PH-Explorer" target="_blank" rel="noopener noreferrer" style="color:var(--accent); font-weight:600;">GitHub &nearr;</a>
     </div>
   </aside>
@@ -4028,6 +4361,14 @@
             <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
           </svg>
           <span>Settings</span>
+        </button>
+
+        <button type="button" class="ui-btn classic-only-nav" id="classicSupportBtn" title="Official Support Chat (Anonymous UID)">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M4 4h16c1.1 0 2 .9 2 2v10c0 1.1-.9 2-2 2H8l-4 4V6c0-1.1.9-2 2-2z"/>
+          </svg>
+          <span>Support</span>
+          <span class="dl-nav-badge" id="classicSupportBadge">0</span>
         </button>
 
         <button type="button" class="ui-btn classic-only-nav" id="feedbackNavBtn" title="Send Anonymous Feedback or Report a Bug">
@@ -5290,6 +5631,7 @@
     }
     document.getElementById("feedbackNavBtn").addEventListener("click", () => {
       if (!elVideo.paused && state.activeView === "watch") elVideo.pause();
+      if (typeof syncSupportUiEverywhere === "function") syncSupportUiEverywhere();
       elFeedbackModal.classList.add("open");
     });
     document.getElementById("closeFeedbackModalBtn").addEventListener("click", closeFeedbackModal);
@@ -5333,7 +5675,7 @@
     /* ======================================================================
        v1.4.0: PREFERENCES, SIDE DRAWER, SETTINGS, HISTORY & UPDATE CHECKER
        ====================================================================== */
-    let APP_VERSION = "1.6.0";
+    let APP_VERSION = "1.7.0";
     const GITHUB_RELEASES_URL = "https://github.com/Ultron20U/PH-Explorer/releases/latest";
     const WATCH_HISTORY_KEY = "phx_watch_history";
     const SEARCH_HISTORY_KEY = "phx_search_history";
@@ -5900,6 +6242,7 @@
         viewport: `${window.innerWidth}x${window.innerHeight} (dpr ${window.devicePixelRatio || 1})`,
         android_bridge: Boolean(window.AndroidBridge),
         hls_supported: Boolean(window.Hls && window.Hls.isSupported()),
+        support_uid: typeof supportState !== "undefined" && supportState.enabled && supportState.uid ? supportState.uid : "disabled",
         latest_github_check: latestUpdateInfo ? latestUpdateInfo.latest_tag : "pending",
         last_error: lastApiErrorMsg || subs.lastError || "none",
       };
@@ -6366,13 +6709,17 @@
         ? `${Math.round(v.rating_percent)}%`
         : "";
 
+      const proxiedPreview = v.preview_video
+        ? apiUrl(`/api/stream?url=${encodeURIComponent(v.preview_video)}`)
+        : "";
+
       return `
         <article class="vcard" data-vid="${esc(v.id)}">
           <a
             class="vcard-thumb"
             href="#watch=${encodeURIComponent(v.id)}"
             data-open-vid="${esc(v.id)}"
-            data-preview="${esc(v.preview_video || "")}"
+            data-preview="${esc(proxiedPreview)}"
           >
             ${v.rank ? `<span class="vcard-rank">#${v.rank}</span>` : ""}
             <img src="${esc(tSrc)}" data-proxy="${esc(pSrc)}" alt="${esc(v.title)}" loading="lazy" />
@@ -6976,9 +7323,10 @@
       }
       const p = (async () => {
         let lastWatchErr = null;
+        const refFlag = forceFresh ? "&refresh=1" : "";
         for (let attempt = 0; attempt < 2; attempt++) {
           try {
-            const resp = await fetch(apiUrl(`/api/video?id=${encodeURIComponent(vid)}`));
+            const resp = await fetch(apiUrl(`/api/video?id=${encodeURIComponent(vid)}${refFlag}`));
             const j = await resp.json();
             if (!resp.ok || j.error) throw new Error(j.error || `HTTP ${resp.status}`);
             if (_watchPrefetchCache.size > 24) {
@@ -7463,6 +7811,15 @@
           if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && hlsMediaRecoveries < 2) {
             hlsMediaRecoveries++;
             hls.recoverMediaError();
+            return;
+          }
+          // If signed CDN token returned 410/403 (e.g. VPN toggled or stale cache), force-refresh stream tokens once
+          if (!state.isLocalWatch && state.currentWatchId && state.autoHealedVid !== state.currentWatchId) {
+            state.autoHealedVid = state.currentWatchId;
+            hls.destroy();
+            state.hlsInstance = null;
+            showPlayerToast("Refreshing signed stream link...");
+            openWatchPlayer(state.currentWatchId, false, true);
             return;
           }
           const mp4s = (state.watchData && state.watchData.streams.mp4) || [];
@@ -8013,6 +8370,21 @@
       renderScrubMarkerTicks(elVideo.duration);
     });
 
+    elVideo.addEventListener("error", () => {
+      if (state.isLocalWatch || state.embedMode || state.activeView !== "watch") return;
+      if (state.hlsInstance) return; // Handled by hls.js ERROR listener
+      const srcAttr = elVideo.getAttribute("src") || "";
+      if (!srcAttr) return;
+      if (state.currentWatchId && state.autoHealedVid !== state.currentWatchId) {
+        state.autoHealedVid = state.currentWatchId;
+        showPlayerToast("Refreshing signed MP4 stream...");
+        openWatchPlayer(state.currentWatchId, false, true);
+        return;
+      }
+      showPlayerToast("Direct stream unavailable (check VPN/proxy) — switching to Embed");
+      enableEmbedFallback();
+    });
+
     elVideo.addEventListener("ended", () => {
       if (!state.isLocalWatch && elAutoplayToggle.checked && state.watchData) {
         const nextCandidate =
@@ -8470,6 +8842,10 @@
         closeLibraryRepairModal();
         return "handled";
       }
+      if (document.getElementById("supportChatModal").classList.contains("open")) {
+        closeSupportChatModal();
+        return "handled";
+      }
       if (elAppSettingsModal.classList.contains("open")) {
         closeAppSettings();
         return "handled";
@@ -8918,6 +9294,13 @@
       closeSideDrawer();
       document.getElementById("feedbackNavBtn").click();
     });
+    document.getElementById("drawerSupportChatBtn").addEventListener("click", () => {
+      closeSideDrawer();
+      openSupportChatModal();
+    });
+    document.getElementById("classicSupportBtn").addEventListener("click", () => {
+      openSupportChatModal();
+    });
     elDrawerUpdateItemBtn.addEventListener("click", () => {
       closeSideDrawer();
       if (latestUpdateInfo && latestUpdateInfo.update_available) {
@@ -9028,6 +9411,7 @@
         if (elUpdatePromptModal.classList.contains("open")) dismissUpdatePrompt();
         if (document.getElementById("mdmModal").classList.contains("open")) closeMdmModal();
         if (document.getElementById("libraryRepairModal").classList.contains("open")) closeLibraryRepairModal();
+        if (document.getElementById("supportChatModal").classList.contains("open")) closeSupportChatModal();
         if (elDlQualityMenu.classList.contains("open")) elDlQualityMenu.classList.remove("open");
       }
     });
@@ -9808,6 +10192,546 @@
     });
 
     // Boot
+    /* ======================================================================
+       v1.7.0: ANONYMOUS UID SUPPORT CHAT & OFFICIAL DEV CONSOLE CONTROLLER
+       ====================================================================== */
+    const elSupportChatModal = document.getElementById("supportChatModal");
+    const elSupportModalCard = document.getElementById("supportModalCard");
+    const elSupportHeaderPill = document.getElementById("supportHeaderPill");
+    const elSupportRoleTabs = document.getElementById("supportRoleTabs");
+    const elSupportOptInPane = document.getElementById("supportOptInPane");
+    const elSupportUserChatPane = document.getElementById("supportUserChatPane");
+    const elSupportAdminConsolePane = document.getElementById("supportAdminConsolePane");
+    const elSupportErrorBanner = document.getElementById("supportErrorBanner");
+
+    const supportState = {
+      enabled: false,
+      uid: "",
+      isOfficialAdmin: false,
+      relayConfigured: false,
+      unreadUser: 0,
+      unreadAdmin: 0,
+      activeTab: "user", // 'user' | 'admin'
+      adminSelectedUid: "",
+      bgTimer: null,
+      liveTimer: null,
+      busy: false,
+    };
+
+    function setSupportError(msg) {
+      if (!msg) {
+        elSupportErrorBanner.style.display = "none";
+        elSupportErrorBanner.textContent = "";
+      } else {
+        elSupportErrorBanner.textContent = msg;
+        elSupportErrorBanner.style.display = "block";
+      }
+    }
+
+    function fmtSupportTime(tsSec) {
+      if (!tsSec) return "";
+      const d = new Date(Number(tsSec) * 1000);
+      return d.toLocaleString(undefined, {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+    }
+
+    async function copyUidText(uidStr, triggerBtn = null) {
+      if (!uidStr) return;
+      try {
+        await navigator.clipboard.writeText(uidStr);
+      } catch (_) {
+        const ta = document.createElement("textarea");
+        ta.value = uidStr;
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand("copy"); } catch (__) {}
+        document.body.removeChild(ta);
+      }
+      if (triggerBtn) {
+        const orig = triggerBtn.textContent;
+        triggerBtn.textContent = "Copied!";
+        setTimeout(() => { triggerBtn.textContent = orig; }, 1400);
+      }
+      showPlayerToast(`Copied ${uidStr}`);
+    }
+
+    function syncSupportUiEverywhere() {
+      const enabled = supportState.enabled && Boolean(supportState.uid);
+      const totalUnread = supportState.isOfficialAdmin
+        ? supportState.unreadAdmin + supportState.unreadUser
+        : supportState.unreadUser;
+
+      // Drawer & Classic Badges
+      const elDrawerBadge = document.getElementById("drawerSupportBadge");
+      const elClassicBadge = document.getElementById("classicSupportBadge");
+      if (totalUnread > 0) {
+        elDrawerBadge.textContent = String(totalUnread);
+        elDrawerBadge.classList.add("accent");
+        elDrawerBadge.style.display = "inline-block";
+        elClassicBadge.textContent = String(totalUnread);
+        elClassicBadge.classList.add("visible");
+        elNavDrawerDot.classList.add("visible");
+      } else if (supportState.isOfficialAdmin) {
+        elDrawerBadge.textContent = "DEV";
+        elDrawerBadge.classList.remove("accent");
+        elDrawerBadge.style.display = "inline-block";
+        elClassicBadge.classList.remove("visible");
+      } else {
+        elDrawerBadge.style.display = "none";
+        elClassicBadge.classList.remove("visible");
+      }
+
+      // Settings Modal Controls
+      const elToggle = document.getElementById("prefUidSupportToggle");
+      const elStateLbl = document.getElementById("settingsUidStateLabel");
+      const elActiveRow = document.getElementById("settingsUidActiveRow");
+      const elValPill = document.getElementById("settingsUidValuePill");
+      if (elToggle) elToggle.checked = enabled;
+      if (elStateLbl) {
+        elStateLbl.textContent = enabled ? "Active" : "Disabled (Default)";
+        elStateLbl.style.color = enabled ? "#86efac" : "var(--text-muted)";
+      }
+      if (elActiveRow) elActiveRow.style.display = enabled ? "flex" : "none";
+      if (elValPill && enabled) elValPill.textContent = supportState.uid;
+
+      // Feedback Modal Bar
+      const fbInfo = document.getElementById("feedbackUidInfoText");
+      const fbAct = document.getElementById("feedbackUidActionBtn");
+      if (fbInfo && fbAct) {
+        if (enabled) {
+          fbInfo.innerHTML = `Your anonymous Support UID: <span class="uid-code-pill" style="font-size:11.5px; padding:1px 6px;">${esc(supportState.uid)}</span>`;
+          fbAct.textContent = "Copy UID";
+        } else {
+          fbInfo.textContent = "Want a direct reply in-app? Enable an anonymous Support UID (off by default).";
+          fbAct.textContent = "Enable UID";
+        }
+      }
+
+      // Background poll lifecycle: ONLY poll if UID is enabled OR Official Admin key is present
+      if ((enabled || supportState.isOfficialAdmin) && supportState.relayConfigured) {
+        if (!supportState.bgTimer) {
+          supportState.bgTimer = setInterval(() => refreshSupportStatus(true), 45000);
+        }
+      } else if (supportState.bgTimer) {
+        clearInterval(supportState.bgTimer);
+        supportState.bgTimer = null;
+      }
+    }
+
+    async function refreshSupportStatus(silent = false) {
+      try {
+        const resp = await fetch(apiUrl("/api/support/status"));
+        const data = await resp.json();
+        if (!resp.ok || data.error) return;
+        const wasAdmin = supportState.isOfficialAdmin;
+        supportState.enabled = Boolean(data.enabled);
+        supportState.uid = data.uid || "";
+        supportState.isOfficialAdmin = Boolean(data.is_official_admin);
+        supportState.relayConfigured = Boolean(data.relay_configured);
+        supportState.unreadUser = Number(data.unread_user || 0);
+        supportState.unreadAdmin = Number(data.unread_admin || 0);
+        if (supportState.isOfficialAdmin && !wasAdmin) {
+          supportState.activeTab = "admin";
+        }
+        syncSupportUiEverywhere();
+      } catch (_) {}
+    }
+
+    function renderChatBubblesHtml(messages, viewerIsAdmin) {
+      if (!messages || messages.length === 0) {
+        return viewerIsAdmin
+          ? `<div style="margin:auto; text-align:center; color:var(--text-muted); font-size:12.5px; padding:24px;">No messages in this UID thread yet.<br/>Send a message below — it will appear as <strong style="color:var(--accent);">PH-Explorer Official &#10003;</strong> when this user comes online.</div>`
+          : `<div style="margin:auto; text-align:center; color:var(--text-muted); font-size:12.5px; padding:24px;">Your anonymous inbox (<strong style="color:var(--accent);">${esc(supportState.uid)}</strong>) is ready.<br/>Send a bug report or question below, or paste your UID in the Feedback Form to receive replies here!</div>`;
+      }
+
+      return messages
+        .map((m) => {
+          const isOfficial = m.sender_role === "official";
+          const isMine = viewerIsAdmin ? isOfficial : !isOfficial;
+          const senderTitle = isOfficial
+            ? `<span>PH-Explorer Official</span>${verifiedBadgeHtml(true, "Official Developer", 13)}`
+            : `<span>${esc(m.sender_label || m.uid || "User")}</span>`;
+          return `
+            <div class="smsg-row ${isMine ? "mine" : "theirs"} ${isOfficial ? "official-bubble" : ""}">
+              <span class="smsg-sender ${isOfficial ? "official" : ""}">${senderTitle}</span>
+              <div class="smsg-bubble">${esc(m.body)}</div>
+              <span class="smsg-time">${esc(fmtSupportTime(m.created_at))}</span>
+            </div>`;
+        })
+        .join("");
+    }
+
+    async function loadUserSupportConversation(markRead = true) {
+      if (!supportState.enabled || !supportState.uid) return;
+      const box = document.getElementById("supportUserMessagesBox");
+      try {
+        const resp = await fetch(apiUrl(`/api/support/messages?mark_read=${markRead ? "1" : "0"}`));
+        const data = await resp.json();
+        if (!resp.ok || data.error) throw new Error(data.error || "Failed to load inbox");
+        const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 90;
+        const prevCount = box.querySelectorAll(".smsg-row").length;
+        const msgs = data.messages || [];
+        box.innerHTML = renderChatBubblesHtml(msgs, false);
+        if (nearBottom || msgs.length !== prevCount) {
+          box.scrollTop = box.scrollHeight;
+        }
+        if (markRead) {
+          supportState.unreadUser = 0;
+          syncSupportUiEverywhere();
+        }
+      } catch (err) {
+        setSupportError(err.message || String(err));
+      }
+    }
+
+    async function loadAdminThreadsList() {
+      if (!supportState.isOfficialAdmin) return;
+      const listEl = document.getElementById("adminThreadsList");
+      const countLbl = document.getElementById("adminThreadsCountLabel");
+      try {
+        const resp = await fetch(apiUrl("/api/support/admin/threads"));
+        const data = await resp.json();
+        if (!resp.ok || data.error) throw new Error(data.error || "Could not load threads");
+        const threads = data.threads || [];
+        supportState.unreadAdmin = Number(data.total_unread || 0);
+        syncSupportUiEverywhere();
+        countLbl.textContent = `Threads (${threads.length})`;
+
+        if (!threads.length) {
+          listEl.innerHTML = `<div style="font-size:11.5px; color:var(--text-muted); padding:14px 6px; text-align:center;">No user UIDs yet.<br/>Enter any <code>PHE-XXXX-XXXX</code> above to message a responder first!</div>`;
+          return;
+        }
+
+        listEl.innerHTML = threads
+          .map((t) => {
+            const active = supportState.adminSelectedUid === t.uid;
+            const unread = Number(t.unread_count || 0);
+            const metaLine = [t.platform, t.app_version ? `v${t.app_version}` : "", !t.mailbox_active ? "Burned" : ""].filter(Boolean).join(" · ");
+            return `
+              <button type="button" class="admin-thread-btn ${active ? "active" : ""}" data-admin-uid="${esc(t.uid)}">
+                <div class="admin-thread-top">
+                  <span style="color:${active ? "var(--accent)" : "#fff"};">${esc(t.uid)}</span>
+                  ${unread > 0 ? `<span class="drawer-badge accent" style="font-size:10px; padding:0 6px;">${unread}</span>` : ""}
+                </div>
+                ${metaLine ? `<div style="font-size:10.2px; color:var(--text-muted);">${esc(metaLine)}</div>` : ""}
+                <div class="admin-thread-snip">${t.last_body ? `${t.last_sender === "official" ? "You: " : ""}${esc(t.last_body)}` : "<em>No messages yet</em>"}</div>
+              </button>`;
+          })
+          .join("");
+
+        listEl.querySelectorAll("[data-admin-uid]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            openAdminUidThread(btn.getAttribute("data-admin-uid"));
+          });
+        });
+
+        if (!supportState.adminSelectedUid && threads[0]) {
+          openAdminUidThread(threads[0].uid);
+        }
+      } catch (err) {
+        setSupportError(err.message || String(err));
+      }
+    }
+
+    async function openAdminUidThread(rawUid) {
+      const uid = String(rawUid || "").trim().toUpperCase();
+      if (!/^PHE-[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(uid)) {
+        setSupportError("Enter a valid UID in format PHE-XXXX-XXXX");
+        return;
+      }
+      setSupportError("");
+      supportState.adminSelectedUid = uid;
+      document.getElementById("adminTargetUidInput").value = uid;
+      document.getElementById("adminActiveUidTitle").textContent = uid;
+      document.getElementById("adminDeleteThreadBtn").style.display = "inline-flex";
+
+      document.querySelectorAll("#adminThreadsList [data-admin-uid]").forEach((b) => {
+        b.classList.toggle("active", b.getAttribute("data-admin-uid") === uid);
+      });
+
+      const box = document.getElementById("adminMessagesBox");
+      try {
+        const resp = await fetch(apiUrl(`/api/support/admin/thread?uid=${encodeURIComponent(uid)}&mark_read=1`));
+        const data = await resp.json();
+        if (!resp.ok || data.error) throw new Error(data.error || "Could not load thread");
+        const mb = data.mailbox;
+        document.getElementById("adminActiveUidMeta").textContent = mb
+          ? `${mb.platform || "App"} ${mb.app_version ? `v${mb.app_version}` : ""} · Last seen ${fmtSupportTime(mb.last_seen_at)}`
+          : "UID not online yet (or rotated) — message will wait in queue";
+        const msgs = data.messages || [];
+        box.innerHTML = renderChatBubblesHtml(msgs, true);
+        box.scrollTop = box.scrollHeight;
+        loadAdminThreadsList();
+      } catch (err) {
+        setSupportError(err.message || String(err));
+      }
+    }
+
+    function syncSupportModalView() {
+      setSupportError("");
+      elSupportRoleTabs.style.display = supportState.isOfficialAdmin ? "flex" : "none";
+      elSupportRoleTabs.querySelectorAll("[data-sup-tab]").forEach((b) => {
+        b.classList.toggle("selected", b.getAttribute("data-sup-tab") === supportState.activeTab);
+      });
+
+      const showAdmin = supportState.isOfficialAdmin && supportState.activeTab === "admin";
+      elSupportModalCard.classList.toggle("admin-wide", showAdmin);
+
+      if (showAdmin) {
+        elSupportHeaderPill.textContent = "PH-Explorer Official ✓";
+        elSupportOptInPane.style.display = "none";
+        elSupportUserChatPane.style.display = "none";
+        elSupportAdminConsolePane.style.display = "flex";
+        loadAdminThreadsList();
+        if (supportState.adminSelectedUid) openAdminUidThread(supportState.adminSelectedUid);
+      } else {
+        elSupportAdminConsolePane.style.display = "none";
+        if (supportState.enabled && supportState.uid) {
+          elSupportHeaderPill.textContent = supportState.uid;
+          elSupportOptInPane.style.display = "none";
+          elSupportUserChatPane.style.display = "flex";
+          document.getElementById("supportActiveUidBadge").textContent = supportState.uid;
+          loadUserSupportConversation(true);
+        } else {
+          elSupportHeaderPill.textContent = "Off by Default";
+          elSupportUserChatPane.style.display = "none";
+          elSupportOptInPane.style.display = "flex";
+        }
+      }
+    }
+
+    async function openSupportChatModal(forceTab = "") {
+      if (!elVideo.paused && state.activeView === "watch") elVideo.pause();
+      await refreshSupportStatus(true);
+      if (forceTab === "user" || forceTab === "admin") {
+        supportState.activeTab = forceTab;
+      } else if (supportState.isOfficialAdmin && !supportState.activeTab) {
+        supportState.activeTab = "admin";
+      }
+      syncSupportModalView();
+      elSupportChatModal.classList.add("open");
+
+      clearInterval(supportState.liveTimer);
+      supportState.liveTimer = setInterval(() => {
+        if (!elSupportChatModal.classList.contains("open")) return;
+        if (supportState.isOfficialAdmin && supportState.activeTab === "admin") {
+          if (supportState.adminSelectedUid) openAdminUidThread(supportState.adminSelectedUid);
+          else loadAdminThreadsList();
+        } else if (supportState.enabled && supportState.uid) {
+          loadUserSupportConversation(true);
+        }
+      }, 8000);
+    }
+
+    function closeSupportChatModal() {
+      elSupportChatModal.classList.remove("open");
+      if (supportState.liveTimer) {
+        clearInterval(supportState.liveTimer);
+        supportState.liveTimer = null;
+      }
+    }
+
+    async function toggleSupportUidEnabled(wantEnabled) {
+      if (supportState.busy) return false;
+      supportState.busy = true;
+      setSupportError("");
+      try {
+        const resp = await fetch(apiUrl("/api/support/toggle"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled: Boolean(wantEnabled) }),
+        });
+        const data = await resp.json();
+        if (!resp.ok || data.error) throw new Error(data.error || "Failed to update UID setting");
+        supportState.enabled = Boolean(data.enabled);
+        supportState.uid = data.uid || "";
+        if (!supportState.enabled) supportState.unreadUser = 0;
+        syncSupportUiEverywhere();
+        if (elSupportChatModal.classList.contains("open")) syncSupportModalView();
+        showPlayerToast(supportState.enabled ? `Support UID active: ${supportState.uid}` : "UID Messaging disabled & cleared");
+        return true;
+      } catch (err) {
+        setSupportError(err.message || String(err));
+        showPlayerToast(`UID error: ${err.message}`);
+        syncSupportUiEverywhere();
+        return false;
+      } finally {
+        supportState.busy = false;
+      }
+    }
+
+    async function rotateUserSupportUid() {
+      if (supportState.busy) return;
+      supportState.busy = true;
+      setSupportError("");
+      try {
+        const resp = await fetch(apiUrl("/api/support/rotate"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        });
+        const data = await resp.json();
+        if (!resp.ok || data.error) throw new Error(data.error || "Could not change UID");
+        supportState.enabled = true;
+        supportState.uid = data.uid || "";
+        supportState.unreadUser = 0;
+        syncSupportUiEverywhere();
+        if (elSupportChatModal.classList.contains("open")) syncSupportModalView();
+        showPlayerToast(`Old UID dumped! New UID: ${supportState.uid}`);
+      } catch (err) {
+        setSupportError(err.message || String(err));
+        showPlayerToast(`UID error: ${err.message}`);
+      } finally {
+        supportState.busy = false;
+      }
+    }
+
+    // Wire Support Modal & Settings Buttons
+    document.getElementById("closeSupportModalBtn").addEventListener("click", closeSupportChatModal);
+    elSupportChatModal.addEventListener("click", (e) => {
+      if (e.target === elSupportChatModal) closeSupportChatModal();
+    });
+
+    elSupportRoleTabs.querySelectorAll("[data-sup-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        supportState.activeTab = btn.getAttribute("data-sup-tab");
+        syncSupportModalView();
+      });
+    });
+
+    document.getElementById("enableSupportUidNowBtn").addEventListener("click", () => {
+      toggleSupportUidEnabled(true);
+    });
+    document.getElementById("supportCopyUidBtn").addEventListener("click", (e) => {
+      copyUidText(supportState.uid, e.currentTarget);
+    });
+    document.getElementById("supportChangeUidBtn").addEventListener("click", rotateUserSupportUid);
+    document.getElementById("supportDisableUidBtn").addEventListener("click", () => {
+      toggleSupportUidEnabled(false);
+    });
+
+    document.getElementById("prefUidSupportToggle").addEventListener("change", (e) => {
+      toggleSupportUidEnabled(e.target.checked);
+    });
+    document.getElementById("settingsOpenSupportChatBtn").addEventListener("click", () => {
+      closeAppSettings();
+      openSupportChatModal();
+    });
+    document.getElementById("settingsCopyUidBtn").addEventListener("click", (e) => {
+      copyUidText(supportState.uid, e.currentTarget);
+    });
+    document.getElementById("settingsRotateUidBtn").addEventListener("click", rotateUserSupportUid);
+
+    document.getElementById("feedbackUidActionBtn").addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      if (supportState.enabled && supportState.uid) {
+        copyUidText(supportState.uid, btn);
+      } else {
+        const ok = await toggleSupportUidEnabled(true);
+        if (ok && supportState.uid) copyUidText(supportState.uid, btn);
+      }
+    });
+    document.getElementById("feedbackOpenChatBtn").addEventListener("click", () => {
+      closeFeedbackModal();
+      openSupportChatModal();
+    });
+
+    // User Message Send
+    const elUserMsgInput = document.getElementById("supportUserMsgInput");
+    elUserMsgInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        document.getElementById("supportUserSendForm").requestSubmit();
+      }
+    });
+    document.getElementById("supportUserSendForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const txt = elUserMsgInput.value.trim();
+      if (!txt || supportState.busy) return;
+      supportState.busy = true;
+      const btn = document.getElementById("supportUserSendBtn");
+      btn.disabled = true;
+      setSupportError("");
+      try {
+        const resp = await fetch(apiUrl("/api/support/send"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ body: txt }),
+        });
+        const data = await resp.json();
+        if (!resp.ok || data.error) throw new Error(data.error || "Send failed");
+        elUserMsgInput.value = "";
+        await loadUserSupportConversation(true);
+      } catch (err) {
+        setSupportError(err.message || String(err));
+      } finally {
+        supportState.busy = false;
+        btn.disabled = false;
+      }
+    });
+
+    // Official Admin Console Actions
+    document.getElementById("adminOpenUidForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      openAdminUidThread(document.getElementById("adminTargetUidInput").value);
+    });
+    document.getElementById("adminRefreshThreadsBtn").addEventListener("click", loadAdminThreadsList);
+
+    const elAdminMsgInput = document.getElementById("adminMsgInput");
+    elAdminMsgInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        document.getElementById("adminSendForm").requestSubmit();
+      }
+    });
+    document.getElementById("adminSendForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const txt = elAdminMsgInput.value.trim();
+      const toUid = supportState.adminSelectedUid || document.getElementById("adminTargetUidInput").value.trim().toUpperCase();
+      if (!txt || !toUid || supportState.busy) return;
+      supportState.busy = true;
+      const btn = document.getElementById("adminSendBtn");
+      btn.disabled = true;
+      setSupportError("");
+      try {
+        const resp = await fetch(apiUrl("/api/support/admin/send"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ to_uid: toUid, body: txt }),
+        });
+        const data = await resp.json();
+        if (!resp.ok || data.error) throw new Error(data.error || "Send failed");
+        elAdminMsgInput.value = "";
+        await openAdminUidThread(toUid);
+      } catch (err) {
+        setSupportError(err.message || String(err));
+      } finally {
+        supportState.busy = false;
+        btn.disabled = false;
+      }
+    });
+
+    document.getElementById("adminDeleteThreadBtn").addEventListener("click", async () => {
+      const uid = supportState.adminSelectedUid;
+      if (!uid) return;
+      try {
+        await fetch(apiUrl("/api/support/admin/delete_thread"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ uid }),
+        });
+        supportState.adminSelectedUid = "";
+        document.getElementById("adminActiveUidTitle").textContent = "Select or enter a User UID";
+        document.getElementById("adminMessagesBox").innerHTML = "";
+        document.getElementById("adminDeleteThreadBtn").style.display = "none";
+        loadAdminThreadsList();
+      } catch (_) {}
+    });
+
     (function init() {
       applyUiLayout(userPrefs.uiLayout);
       applyPreferredQuality(userPrefs.preferredQuality);
@@ -9815,6 +10739,7 @@
       renderCountryMenu();
       probeServerCapabilities();
       refreshDownloadsState();
+      refreshSupportStatus(true);
       checkForAppUpdates({ manual: false });
       const m = window.location.hash.match(/^#watch=(.+)$/);
       if (m) {

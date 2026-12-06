@@ -120,7 +120,7 @@ jobs:
             fi
           else
             cat << EOF > /tmp/release_notes.md
-          ### PH-Explorer ${TAG} — Library Manager (MDM), "I Fucked Up" Repair Mode & Turbo Speed Boost
+          ### PH-Explorer ${TAG} — Clean Android Updates, Proxy/Stream Resilience & Anonymous UID Support
 
           #### 📱 Download Native Android Edition
           - Tap **\`PH-Explorer-Android.apk\`** below on your Android phone or tablet (Android 8.0+) to install directly (or auto-update smoothly via Obtainium)!
@@ -129,15 +129,14 @@ jobs:
           - Download **\`PH-Explorer-Desktop.zip\`** below, extract it, and run \`start_server.bat\` (Windows) or \`./start.sh\` (macOS / Linux).
 
           #### 🚀 What's New in ${TAG}
-          - **Library Manager (Manual Downloads Management / MDM)**: Import external local videos (\`.mp4\`, \`.mkv\`, \`.mov\`, \`.webm\`, \`.ts\`) from your PC or Android phone into your Offline Library! Automatically probes video length, file size, and resolution (\`1080p\`/\`720p\`/etc.), lets you **Copy** or **Cut (Move)** files into \`Downloads/\`, includes an inline **Mini Pornhub Search** inside the popup (click any match to populate title, pornstars, tags, uploader, thumbnail, and \`Watch on PH\` link without leaving or playing), and lets you manually edit any field or import completely bare.
-          - **"I Fucked Up" Library & JSON Repair Mode**: Accidentally broke \`Downloads/downloads_index.json\` by hand, lost all thumbnails, or seeing raw filenames instead of titles? 1-click Repair backs up your file to \`downloads_index.backup.json\`, salvages broken JSON syntax, re-links orphaned entries, re-probes MP4 length/quality, cleans raw filenames, re-fetches missing Pornhub metadata & thumbnails, and extracts local frame thumbnails via FFmpeg for local-only videos.
-          - **Rich Offline Library Cards & Player Metadata**: Offline videos now show **Edit / Match** buttons, Pornhub links, and clickable **Uploader / Stars / Tags** chips right under the offline player.
-          - **Even Faster Loading & Streaming**: Added persistent Keep-Alive cookie sessions for watch pages/comments/autocomplete, zero-buffering 64 KB streaming HLS proxy with \`.m3u8\` RAM cache & background pre-warming, hover/pointerdown speculative watch prefetching, gzip + ETag compression on \`/api/*\` & UI assets, and pre-compiled feed parsers.
+          - **Clean In-Place Android Updates (Fixed Stale UI Cache)**: Fixed an Android WebView & Chaquopy asset caching bug where updating the APK over an older version showed the new version number while still loading the old cached UI until reinstalled. APK upgrades now automatically purge stale WebView/asset caches and load cleanly in-place!
+          - **System-Proxy Awareness & \`410 Gone\` Stream Auto-Healing**: Added automatic OS HTTP/HTTPS proxy detection so VPN/proxy users (Clash, v2ray, Windscribe, etc.) route \`pornhub.com\` and \`phncdn.com\` through the same IP, proxied card hover previews for Firefox compatibility, automatic stream token refresh (\`?refresh=1\`) when signed CDN URLs expire or switch networks, and graceful MP4-to-Embed error recovery.
+          - **Opt-In Anonymous UID Support Chat (Off by Default)**: Want a direct reply to a bug report or question without sharing an email or account? Optionally enable **Anonymous UID Messaging** in Settings or the Feedback popup to generate a disposable \`PHE-XXXX-XXXX\` inbox and chat directly with **PH-Explorer Official ✓** inside the app (change or burn your UID anytime in 1 click).
           EOF
             sed -i 's/^          //' /tmp/release_notes.md
 
             gh release create "$TAG" PH-Explorer-Desktop.zip PH-Explorer-Android.apk \
               --target "${{ github.sha }}" \
-              --title "${TAG} — Library Manager (MDM), JSON Repair Mode & Turbo Speed Boost" \
+              --title "${TAG} — Clean Android Updates, Stream Auto-Healing & Official Support Chat" \
               --notes-file /tmp/release_notes.md
           fi

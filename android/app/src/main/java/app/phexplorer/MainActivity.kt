@@ -34,6 +34,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.concurrent.thread
@@ -294,9 +295,35 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun getAppVersionCode(): Long {
+        return try {
+            val pkg = packageManager.getPackageInfo(packageName, 0)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pkg.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                pkg.versionCode.toLong()
+            }
+        } catch (_: Exception) {
+            1L
+        }
+    }
+
     private fun bootEmbeddedPythonServer() {
+        val curVerCode = getAppVersionCode()
+        val prefs = getSharedPreferences("phe_app_meta", MODE_PRIVATE)
+        val prevVerCode = prefs.getLong("last_ver_code", -1L)
+        val isAppUpdated = curVerCode != prevVerCode
+
         thread(name = "PHExplorerBoot", isDaemon = true) {
             try {
+                if (isAppUpdated) {
+                    // Force Chaquopy AssetFinder to re-extract fresh index.html & Python modules after an APK update
+                    try {
+                        File(filesDir, "chaquopy/AssetFinder/app").deleteRecursively()
+                    } catch (_: Exception) {
+                    }
+                }
                 if (!Python.isStarted()) {
                     Python.start(AndroidPlatform(applicationContext))
                 }
@@ -325,7 +352,14 @@ class MainActivity : AppCompatActivity() {
 
                 runOnUiThread {
                     if (ready) {
-                        webView.loadUrl(localUrl)
+                        if (isAppUpdated) {
+                            try {
+                                webView.clearCache(true)
+                            } catch (_: Exception) {
+                            }
+                            prefs.edit().putLong("last_ver_code", curVerCode).apply()
+                        }
+                        webView.loadUrl("$localUrl?v=$curVerCode")
                     } else {
                         statusLabel.text = "Failed to bind local server on 127.0.0.1:8765"
                     }
