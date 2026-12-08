@@ -10,10 +10,12 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.util.Rational
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
@@ -29,14 +31,18 @@ import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
+import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 class MainActivity : AppCompatActivity() {
@@ -49,6 +55,8 @@ class MainActivity : AppCompatActivity() {
     private var customFullscreenCallback: WebChromeClient.CustomViewCallback? = null
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private val localUrl = "http://127.0.0.1:8765/"
+    private val apkDownloadBusy = AtomicBoolean(false)
+    private var pendingApkFile: File? = null
 
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -68,9 +76,15 @@ class MainActivity : AppCompatActivity() {
         window.statusBarColor = Color.parseColor("#0F0F0F")
         window.navigationBarColor = Color.parseColor("#0F0F0F")
 
+        val prefs = getSharedPreferences("phe_app_meta", MODE_PRIVATE)
+        if (prefs.getBoolean("privacy_screen_secure", false)) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+
         rootContainer = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor("#0F0F0F"))
-            keepScreenOn = true
+            // Dynamic wake-lock: enabled via AndroidBridge only while video is actively playing
+            keepScreenOn = false
         }
 
         webView = WebView(this).apply {
@@ -119,6 +133,32 @@ class MainActivity : AppCompatActivity() {
         })
 
         bootEmbeddedPythonServer()
+    }
+
+    override fun onPause() {
+        val inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode
+        if (!inPip) {
+            rootContainer.keepScreenOn = false
+            try {
+                webView.onPause()
+            } catch (_: Exception) {
+            }
+        }
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        try {
+            webView.onResume()
+        } catch (_: Exception) {
+        }
+        // If user just granted "Install unknown apps" permission, auto-resume pending APK install
+        val pending = pendingApkFile
+        if (pending != null && pending.exists() && canInstallPackages()) {
+            pendingApkFile = null
+            launchApkInstallerIntent(pending)
+        }
     }
 
     private fun buildSplashOverlay(): LinearLayout {
@@ -372,6 +412,58 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun canInstallPackages(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            packageManager.canRequestPackageInstalls()
+        } else {
+            true
+        }
+    }
+
+    private fun postApkProgressToJs(pct: Int, message: String) {
+        val safeMsg = JSONObject.quote(message)
+        runOnUiThread {
+            try {
+                webView.evaluateJavascript(
+                    "if(window.__onApkUpdateProgress){window.__onApkUpdateProgress($pct,$safeMsg);}",
+                    null
+                )
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun launchApkInstallerIntent(apkFile: File) {
+        runOnUiThread {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+                    pendingApkFile = apkFile
+                    postApkProgressToJs(100, "Allow 'Install unknown apps' for PH-Explorer to finish updating...")
+                    val permIntent = Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:$packageName")
+                    )
+                    startActivity(permIntent)
+                    return@runOnUiThread
+                }
+                val apkUri = FileProvider.getUriForFile(
+                    this@MainActivity,
+                    "${packageName}.fileprovider",
+                    apkFile
+                )
+                val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(apkUri, "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                postApkProgressToJs(100, "Opening Android update installer...")
+                startActivity(installIntent)
+            } catch (e: Exception) {
+                postApkProgressToJs(0, "Installer error: ${e.message ?: "Could not open APK"}")
+            }
+        }
+    }
+
     inner class AndroidBridge {
         @JavascriptInterface
         fun isAndroid(): Boolean = true
@@ -379,6 +471,119 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun setFullscreenLandscape(enable: Boolean) {
             applyLandscapeImmersive(enable)
+        }
+
+        @JavascriptInterface
+        fun setKeepScreenOn(enable: Boolean) {
+            runOnUiThread {
+                rootContainer.keepScreenOn = enable
+            }
+        }
+
+        @JavascriptInterface
+        fun setPrivacyScreen(enable: Boolean) {
+            val prefs = getSharedPreferences("phe_app_meta", MODE_PRIVATE)
+            prefs.edit().putBoolean("privacy_screen_secure", enable).apply()
+            runOnUiThread {
+                if (enable) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun isPrivacyScreenEnabled(): Boolean {
+            return getSharedPreferences("phe_app_meta", MODE_PRIVATE)
+                .getBoolean("privacy_screen_secure", false)
+        }
+
+        @JavascriptInterface
+        fun downloadAndInstallApk(apkUrl: String) {
+            val cleanUrl = apkUrl.trim()
+            if (
+                !cleanUrl.startsWith("https://github.com/Ultron20U/PH-Explorer/") &&
+                !cleanUrl.startsWith("https://objects.githubusercontent.com/")
+            ) {
+                postApkProgressToJs(0, "Blocked untrusted APK update URL")
+                return
+            }
+            if (!apkDownloadBusy.compareAndSet(false, true)) {
+                return
+            }
+
+            thread(name = "PHExplorerApkUpdater", isDaemon = true) {
+                try {
+                    val baseCache = externalCacheDir ?: cacheDir
+                    val updateDir = File(baseCache, "updates").apply { mkdirs() }
+                    val outFile = File(updateDir, "PH-Explorer-Update.apk")
+                    if (outFile.exists()) outFile.delete()
+
+                    var currentUrl = cleanUrl
+                    var conn: HttpURLConnection? = null
+                    for (hop in 0 until 6) {
+                        val c = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                            instanceFollowRedirects = false
+                            connectTimeout = 15000
+                            readTimeout = 30000
+                            setRequestProperty("User-Agent", "PH-Explorer-Android-Updater")
+                        }
+                        val code = c.responseCode
+                        if (code in listOf(301, 302, 303, 307, 308)) {
+                            val loc = c.getHeaderField("Location") ?: break
+                            c.disconnect()
+                            currentUrl = URL(URL(currentUrl), loc).toString()
+                            continue
+                        }
+                        conn = c
+                        break
+                    }
+
+                    if (conn == null || conn.responseCode != 200) {
+                        val code = conn?.responseCode ?: 0
+                        conn?.disconnect()
+                        postApkProgressToJs(0, "Download failed (HTTP $code)")
+                        return@thread
+                    }
+
+                    val totalBytes = conn.contentLengthLong
+                    var downloaded = 0L
+                    var lastPct = -1
+
+                    conn.inputStream.use { input ->
+                        FileOutputStream(outFile).use { output ->
+                            val buf = ByteArray(64 * 1024)
+                            while (true) {
+                                val read = input.read(buf)
+                                if (read <= 0) break
+                                output.write(buf, 0, read)
+                                downloaded += read
+                                if (totalBytes > 0) {
+                                    val pct = ((downloaded * 100L) / totalBytes).toInt().coerceIn(1, 99)
+                                    if (pct != lastPct) {
+                                        lastPct = pct
+                                        val mbDone = String.format("%.1f", downloaded / (1024.0 * 1024.0))
+                                        val mbTot = String.format("%.1f", totalBytes / (1024.0 * 1024.0))
+                                        postApkProgressToJs(pct, "Downloading update... $pct% ($mbDone / $mbTot MB)")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    conn.disconnect()
+
+                    if (outFile.length() < 1024 * 1024) {
+                        postApkProgressToJs(0, "Downloaded APK was incomplete")
+                        return@thread
+                    }
+                    launchApkInstallerIntent(outFile)
+                } catch (e: Exception) {
+                    postApkProgressToJs(0, "Update error: ${e.message ?: e.javaClass.simpleName}")
+                } finally {
+                    apkDownloadBusy.set(false)
+                }
+            }
         }
 
         @JavascriptInterface

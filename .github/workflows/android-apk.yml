@@ -16,6 +16,7 @@ on:
       - 'setup_ai.py'
       - 'start_server.bat'
       - 'start.sh'
+      - 'RELEASE_NOTES.md'
       - '.github/workflows/android-apk.yml'
 
 permissions:
@@ -38,7 +39,7 @@ jobs:
       - name: Package Desktop Edition ZIP (Windows / macOS / Linux)
         run: |
           mkdir -p dist_pkg/PH-Explorer
-          cp index.html server.py setup_ai.py setup_ai.bat start_server.bat start.sh README.md LICENSE dist_pkg/PH-Explorer/
+          cp index.html server.py setup_ai.py setup_ai.bat start_server.bat start.sh README.md RELEASE_NOTES.md LICENSE dist_pkg/PH-Explorer/
           mkdir -p dist_pkg/PH-Explorer/assets
           cp assets/banner.svg dist_pkg/PH-Explorer/assets/
           (cd dist_pkg && zip -r ../PH-Explorer-Desktop.zip PH-Explorer)
@@ -119,24 +120,19 @@ jobs:
               echo "Release $TAG already exists — skipping asset overwrite to preserve GitHub download counters (bump versionName in build.gradle.kts for a new release)."
             fi
           else
-            cat << EOF > /tmp/release_notes.md
-          ### PH-Explorer ${TAG} — Clean Android Updates, Proxy/Stream Resilience & Anonymous UID Support
-
-          #### 📱 Download Native Android Edition
-          - Tap **\`PH-Explorer-Android.apk\`** below on your Android phone or tablet (Android 8.0+) to install directly (or auto-update smoothly via Obtainium)!
-
-          #### 💻 Download Desktop Edition (Windows / macOS / Linux)
-          - Download **\`PH-Explorer-Desktop.zip\`** below, extract it, and run \`start_server.bat\` (Windows) or \`./start.sh\` (macOS / Linux).
-
-          #### 🚀 What's New in ${TAG}
-          - **Clean In-Place Android Updates (Fixed Stale UI Cache)**: Fixed an Android WebView & Chaquopy asset caching bug where updating the APK over an older version showed the new version number while still loading the old cached UI until reinstalled. APK upgrades now automatically purge stale WebView/asset caches and load cleanly in-place!
-          - **System-Proxy Awareness & \`410 Gone\` Stream Auto-Healing**: Added automatic OS HTTP/HTTPS proxy detection so VPN/proxy users (Clash, v2ray, Windscribe, etc.) route \`pornhub.com\` and \`phncdn.com\` through the same IP, proxied card hover previews for Firefox compatibility, automatic stream token refresh (\`?refresh=1\`) when signed CDN URLs expire or switch networks, and graceful MP4-to-Embed error recovery.
-          - **Opt-In Anonymous UID Support Chat (Off by Default)**: Want a direct reply to a bug report or question without sharing an email or account? Optionally enable **Anonymous UID Messaging** in Settings or the Feedback popup to generate a disposable \`PHE-XXXX-XXXX\` inbox and chat directly with **PH-Explorer Official ✓** inside the app (change or burn your UID anytime in 1 click).
-          EOF
-            sed -i 's/^          //' /tmp/release_notes.md
+            if [ -f RELEASE_NOTES.md ]; then
+              cp RELEASE_NOTES.md /tmp/release_notes.md
+              TITLE=$(head -n 1 RELEASE_NOTES.md | sed 's/^#* *//')
+            else
+              echo "PH-Explorer ${TAG} Release" > /tmp/release_notes.md
+              TITLE="${TAG} — Latest Release"
+            fi
+            if [ -z "$TITLE" ]; then
+              TITLE="${TAG} — Latest Release"
+            fi
 
             gh release create "$TAG" PH-Explorer-Desktop.zip PH-Explorer-Android.apk \
               --target "${{ github.sha }}" \
-              --title "${TAG} — Clean Android Updates, Stream Auto-Healing & Official Support Chat" \
+              --title "$TITLE" \
               --notes-file /tmp/release_notes.md
           fi

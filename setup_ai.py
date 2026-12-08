@@ -1,20 +1,25 @@
 #!/usr/bin/env python3
 """
-One-step installer for optional Local Whisper AI Subtitles.
+One-step installer for optional Local Whisper AI Subtitles (v1.7.1).
 Downloads:
   1. Standalone FFmpeg binary (via imageio-ffmpeg if system ffmpeg isn't installed)
-  2. whisper.cpp CPU binaries (OpenBLAS x64 on Windows / x64 on Linux)
-  3. Quantized English Whisper models:
-       - ggml-tiny.en-q5_1.bin (~31 MB, "AI Fast")
-       - ggml-base.en-q5_1.bin (~57 MB, "AI Accurate")
+  2. whisper.cpp binaries (OpenBLAS CPU or optional Vulkan GPU on Windows x64 / Linux x64)
+  3. Quantized Whisper + Silero VAD models:
+       - Lite Pack (~90 MB): Silero VAD + tiny.en (Fast) + base.en (Accurate)
+       - Full Pack (~580 MB): Lite Pack + small.en (Ultra) + multilingual small (99-language + Translate)
 
 Usage:
-  python setup_ai.py
+  python setup_ai.py            # Interactive tier prompt (or Full Pack if non-interactive)
+  python setup_ai.py --lite     # Quick ~90 MB English pack
+  python setup_ai.py --full     # Full ~580 MB Ultra + 99-language pack
+  python setup_ai.py --vulkan   # Prefer Vulkan GPU binary on Windows x64 (AMD / NVIDIA / Intel)
 """
 
+import json
 import os
 import platform
 import shutil
+import ssl
 import subprocess
 import sys
 import tarfile
@@ -25,14 +30,16 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 TOOLS_DIR = os.path.join(BASE_DIR, "tools")
 WHISPER_DIR = os.path.join(TOOLS_DIR, "whisper")
 MODELS_DIR = os.path.join(TOOLS_DIR, "models")
+SSL_CTX = ssl.create_default_context()
 
-WHISPER_WIN_X64_URL = (
+WHISPER_WIN_BLAS_URL = (
     "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-blas-bin-x64.zip"
 )
 WHISPER_LINUX_X64_URL = (
     "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-ubuntu-x64.tar.gz"
 )
-MODELS = [
+
+LITE_MODELS = [
     (
         "ggml-silero-v5.1.2.bin",
         "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin",
@@ -48,6 +55,9 @@ MODELS = [
         "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en-q5_1.bin",
         20_000_000,
     ),
+]
+
+EXTRA_FULL_MODELS = [
     (
         "ggml-small.en-q5_1.bin",
         "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en-q5_1.bin",
@@ -61,8 +71,36 @@ MODELS = [
 ]
 
 
+def _build_opener():
+    px = urllib.request.getproxies() or {}
+    handlers = [urllib.request.HTTPSHandler(context=SSL_CTX)]
+    if px.get("http") or px.get("https"):
+        handlers.insert(0, urllib.request.ProxyHandler(px))
+    return urllib.request.build_opener(*handlers)
+
+
+def _find_latest_vulkan_win_url():
+    """Discover latest official ggml-org/whisper.cpp Vulkan x64 zip if available."""
+    try:
+        op = _build_opener()
+        req = urllib.request.Request(
+            "https://api.github.com/repos/ggml-org/whisper.cpp/releases/latest",
+            headers={"User-Agent": "PH-Explorer-Setup", "Accept": "application/vnd.github+json"},
+        )
+        with op.open(req, timeout=10) as resp:
+            rel = json.loads(resp.read().decode("utf-8", "ignore"))
+        for asset in rel.get("assets") or []:
+            name = str(asset.get("name") or "").lower()
+            if "vulkan" in name and "x64" in name and name.endswith(".zip"):
+                return str(asset.get("browser_download_url") or "")
+    except Exception:
+        pass
+    return ""
+
+
 def download_with_progress(url, dest_path, label):
     tmp_path = dest_path + ".part"
+    opener = _build_opener()
     print(f"Downloading {label} ...")
     for attempt in range(8):
         done = os.path.getsize(tmp_path) if os.path.isfile(tmp_path) else 0
@@ -71,7 +109,7 @@ def download_with_progress(url, dest_path, label):
             headers["Range"] = f"bytes={done}-"
         try:
             req = urllib.request.Request(url, headers=headers)
-            with urllib.request.urlopen(req, timeout=60) as resp:
+            with opener.open(req, timeout=60) as resp:
                 is_partial = resp.status == 206
                 if not is_partial:
                     done = 0
@@ -126,14 +164,14 @@ def setup_ffmpeg():
     print(f"[OK] FFmpeg installed to {local_ff}")
 
 
-def setup_whisper_cli():
+def setup_whisper_cli(prefer_vulkan=False):
     is_win = os.name == "nt"
     local_cli = os.path.join(WHISPER_DIR, "whisper-cli.exe" if is_win else "whisper-cli")
-    if os.path.isfile(local_cli):
+    if os.path.isfile(local_cli) and not prefer_vulkan:
         print(f"[OK] whisper-cli already present: {local_cli}")
         return
     sys_cli = shutil.which("whisper-cli")
-    if sys_cli:
+    if sys_cli and not prefer_vulkan:
         print(f"[OK] System whisper-cli detected: {sys_cli}")
         return
 
@@ -141,8 +179,17 @@ def setup_whisper_cli():
     sys_name = platform.system().lower()
 
     if is_win and arch in ("amd64", "x86_64"):
-        zip_path = os.path.join(TOOLS_DIR, "whisper-blas-x64.zip")
-        download_with_progress(WHISPER_WIN_X64_URL, zip_path, "whisper.cpp Windows OpenBLAS x64")
+        win_url = WHISPER_WIN_BLAS_URL
+        win_label = "whisper.cpp Windows OpenBLAS CPU x64"
+        if prefer_vulkan:
+            vk_url = _find_latest_vulkan_win_url()
+            if vk_url:
+                win_url = vk_url
+                win_label = "whisper.cpp Windows Vulkan GPU x64"
+            else:
+                print("[i] Vulkan release asset not listed; installing OpenBLAS x64 build.")
+        zip_path = os.path.join(TOOLS_DIR, "whisper-win-x64.zip")
+        download_with_progress(win_url, zip_path, win_label)
         with zipfile.ZipFile(zip_path, "r") as zf:
             for member in zf.namelist():
                 fname = os.path.basename(member)
@@ -175,8 +222,9 @@ def setup_whisper_cli():
         )
 
 
-def setup_models():
-    for fname, url, min_bytes in MODELS:
+def setup_models(full_pack=True):
+    selected = list(LITE_MODELS) + (list(EXTRA_FULL_MODELS) if full_pack else [])
+    for fname, url, min_bytes in selected:
         dest = os.path.join(MODELS_DIR, fname)
         if os.path.isfile(dest) and os.path.getsize(dest) > min_bytes:
             mb = os.path.getsize(dest) / (1024 * 1024)
@@ -187,13 +235,31 @@ def setup_models():
 
 
 def main():
+    args = {a.lower() for a in sys.argv[1:]}
+    prefer_vulkan = "--vulkan" in args or "--gpu" in args
+    if "--lite" in args:
+        full_pack = False
+    elif "--full" in args or "--all" in args:
+        full_pack = True
+    elif sys.stdin and sys.stdin.isatty():
+        print("=== PH-Explorer Local Whisper AI Subtitles Setup (v1.7.1) ===")
+        print("  [1] Recommended Fast English Pack (~90 MB — tiny.en + base.en + Silero VAD)")
+        print("  [2] Full Ultra + 99-Language Pack (~580 MB — adds small.en + multi/translate)")
+        choice = input("Choose model pack [1/2, default=2]: ").strip()
+        full_pack = choice != "1"
+        if os.name == "nt" and not prefer_vulkan:
+            gpu_ans = input("Enable experimental Vulkan GPU acceleration (AMD/NVIDIA/Intel)? [y/N]: ").strip().lower()
+            prefer_vulkan = gpu_ans in ("y", "yes")
+        print()
+    else:
+        full_pack = True
+
     os.makedirs(WHISPER_DIR, exist_ok=True)
     os.makedirs(MODELS_DIR, exist_ok=True)
-    print("=== Setting up Local Whisper AI Subtitles ===\n")
     setup_ffmpeg()
-    setup_whisper_cli()
-    setup_models()
-    print("\nAll set! Restart server.py (if needed) and click 'CC' in the video player.")
+    setup_whisper_cli(prefer_vulkan=prefer_vulkan)
+    setup_models(full_pack=full_pack)
+    print("\nAll set! Click 'CC' in the PH-Explorer video player to enable AI subtitles.")
 
 
 if __name__ == "__main__":

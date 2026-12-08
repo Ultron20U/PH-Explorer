@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#0f0f0f" />
   <title>PH Explorer</title>
+  <link id="appFavicon" rel="icon" type="image/svg+xml" href="/favicon.ico" />
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
   <style>
     :root {
@@ -2383,6 +2384,8 @@
         font-size: 12px;
       }
       #downloadsNavBtn span:not(.dl-nav-badge),
+      #classicSupportBtn span:not(.dl-nav-badge),
+      #classicCollectionsBtn span:not(.dl-nav-badge),
       #feedbackNavBtn span {
         display: none;
       }
@@ -2424,7 +2427,10 @@
 
     @media (max-width: 580px) {
       #theaterBtn,
-      #helpBtn {
+      #helpBtn,
+      #abLoopBtn,
+      #loopToggleBtn,
+      #screenshotBtn {
         display: none;
       }
       .time-readout {
@@ -2432,8 +2438,8 @@
         font-size: 11px;
       }
       .pbtn {
-        min-width: 30px;
-        padding: 0 5px;
+        min-width: 28px;
+        padding: 0 4px;
       }
     }
 
@@ -2526,13 +2532,11 @@
     /* ======================================================================
        v1.4.0: MODERN SIDE DRAWER, CLASSIC TOGGLE, SETTINGS, HISTORY & FIXES
        ====================================================================== */
+    body.stealth-active .feedback-modal-backdrop,
     body.stealth-active #sideNavDrawer,
     body.stealth-active #sideNavBackdrop,
-    body.stealth-active #appSettingsModal,
-    body.stealth-active #updatePromptModal,
-    body.stealth-active #mdmModal,
-    body.stealth-active #libraryRepairModal,
-    body.stealth-active #supportChatModal {
+    body.stealth-active #appToastHost,
+    body.stealth-active #mobileBottomNav {
       display: none !important;
     }
 
@@ -3365,13 +3369,13 @@
        v1.7.0: ANONYMOUS UID SUPPORT CHAT & OFFICIAL DEV CONSOLE
        ====================================================================== */
     .support-modal-card {
-      max-width: 580px;
+      max-width: 600px;
       max-height: 90dvh;
-      overflow: hidden;
+      overflow-y: auto;
       gap: 11px;
     }
     .support-modal-card.admin-wide {
-      max-width: 860px;
+      max-width: 900px;
     }
     .uid-code-pill {
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -3553,6 +3557,457 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
+
+    /* ======================================================================
+       v1.7.1: GLOBAL TOASTS, BROADCAST, COMMAND PALETTE, COLLECTIONS & MOBILE NAV
+       ====================================================================== */
+    #appToastHost {
+      position: fixed;
+      right: 18px;
+      bottom: 22px;
+      z-index: 9999;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      align-items: flex-end;
+      pointer-events: none;
+      max-width: calc(100vw - 36px);
+    }
+    @media (max-width: 780px) {
+      body.mobile-bnav-on #appToastHost {
+        bottom: 72px;
+      }
+      body.mobile-bnav-on .page-wrap {
+        padding-bottom: 84px;
+      }
+    }
+    .app-toast-item {
+      pointer-events: auto;
+      background: rgba(20, 20, 27, 0.96);
+      border: 1px solid #38384a;
+      border-left: 3px solid var(--accent);
+      color: #f3f4f6;
+      border-radius: 8px;
+      padding: 9px 13px;
+      font-size: 12.8px;
+      font-weight: 600;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.72);
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      animation: toastSlideIn 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+    @keyframes toastSlideIn {
+      from { opacity: 0; transform: translateY(10px) scale(0.97); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .app-toast-action {
+      background: rgba(255, 144, 0, 0.16);
+      border: 1px solid rgba(255, 144, 0, 0.45);
+      color: var(--accent);
+      border-radius: 5px;
+      padding: 2px 8px;
+      font-size: 11.5px;
+      font-weight: 800;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .app-toast-action:hover {
+      background: var(--accent);
+      color: #000;
+    }
+
+    /* Official Status Broadcast Banner */
+    .broadcast-banner {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: rgba(255, 144, 0, 0.10);
+      border: 1px solid rgba(255, 144, 0, 0.38);
+      border-radius: 7px;
+      padding: 10px 14px;
+      margin-bottom: 16px;
+      font-size: 12.8px;
+      color: #fff7ed;
+    }
+    .broadcast-banner.visible { display: flex; }
+    .broadcast-banner.lvl-warn {
+      background: rgba(239, 68, 68, 0.11);
+      border-color: rgba(239, 68, 68, 0.42);
+      color: #fecaca;
+    }
+    .broadcast-banner.lvl-update {
+      background: rgba(34, 197, 94, 0.11);
+      border-color: rgba(34, 197, 94, 0.42);
+      color: #dcfce7;
+    }
+    .broadcast-banner-img {
+      max-width: min(100%, 460px);
+      max-height: 220px;
+      border-radius: 7px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      object-fit: contain;
+      background: rgba(10, 10, 14, 0.55);
+      cursor: zoom-in;
+      display: block;
+      margin-top: 6px;
+    }
+    .bcast-admin-img-pill {
+      display: none;
+      align-items: center;
+      gap: 6px;
+      background: #14141d;
+      border: 1px solid rgba(255, 144, 0, 0.45);
+      border-radius: 6px;
+      padding: 2px 7px 2px 3px;
+      font-size: 11px;
+      color: #fde68a;
+    }
+    .bcast-admin-img-pill img {
+      width: 30px;
+      height: 20px;
+      object-fit: cover;
+      border-radius: 4px;
+      background: #0b0b0f;
+    }
+    #broadcastImgLightbox {
+      z-index: 9995;
+      cursor: zoom-out;
+      padding: 20px;
+    }
+    #broadcastImgLightbox img {
+      max-width: min(94vw, 1280px);
+      max-height: 88dvh;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.88);
+      object-fit: contain;
+      background: #0d0d12;
+    }
+
+    /* Video Card Favorite / Save Overlay Button */
+    .vcard-fav-btn {
+      position: absolute;
+      top: 6px;
+      right: 6px;
+      z-index: 4;
+      width: 27px;
+      height: 27px;
+      border-radius: 999px;
+      background: rgba(10, 10, 14, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      color: #d4d4df;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.14s, transform 0.12s, background 0.12s, color 0.12s;
+    }
+    .vcard-thumb:hover .vcard-fav-btn,
+    .vcard-fav-btn.saved {
+      opacity: 1;
+    }
+    @media (hover: none) {
+      .vcard-fav-btn { opacity: 0.92; }
+    }
+    .vcard-fav-btn.saved {
+      color: #ff4d6d;
+      border-color: rgba(255, 77, 109, 0.55);
+      background: rgba(20, 10, 16, 0.88);
+    }
+    .vcard-fav-btn:hover {
+      transform: scale(1.08);
+      color: #ff4d6d;
+    }
+
+    /* Collections View */
+    #collectionsView { display: none; }
+    .collection-tabs-row {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+
+    /* Command Palette (Ctrl+K) */
+    .cmd-modal-card {
+      max-width: 560px;
+      padding: 14px;
+      gap: 10px;
+    }
+    .cmd-search-input {
+      width: 100%;
+      height: 40px;
+      background: #101015;
+      border: 1.5px solid #353546;
+      border-radius: 7px;
+      padding: 0 13px;
+      color: #fff;
+      font-size: 14px;
+      outline: none;
+    }
+    .cmd-search-input:focus { border-color: var(--accent); }
+    .cmd-results-list {
+      max-height: 340px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .cmd-item-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 11px;
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      color: #e4e4ec;
+      font-size: 13px;
+      text-align: left;
+      cursor: pointer;
+    }
+    .cmd-item-btn:hover,
+    .cmd-item-btn.focused {
+      background: #23232f;
+      border-color: rgba(255, 144, 0, 0.35);
+      color: #fff;
+    }
+    .cmd-item-tag {
+      font-size: 10.5px;
+      font-weight: 700;
+      color: var(--text-muted);
+      background: #1c1c25;
+      border: 1px solid #2e2e3c;
+      padding: 1px 7px;
+      border-radius: 999px;
+      flex-shrink: 0;
+    }
+
+    /* MDM Batch Folder List */
+    .mdm-folder-list {
+      max-height: 230px;
+      overflow-y: auto;
+      background: #121218;
+      border: 1px solid #2b2b38;
+      border-radius: 7px;
+      padding: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .mdm-folder-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 8px;
+      border-radius: 5px;
+      background: #191922;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .mdm-folder-row:hover { background: #21212d; }
+
+    /* Double-Tap Seek Ripple Overlay */
+    .seek-ripple {
+      position: absolute;
+      top: 50%;
+      transform: translateY(-50%) scale(0.92);
+      background: rgba(15, 15, 20, 0.76);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 800;
+      padding: 12px 18px;
+      border-radius: 999px;
+      pointer-events: none;
+      opacity: 0;
+      z-index: 19;
+      transition: opacity 0.16s, transform 0.18s;
+    }
+    .seek-ripple.left { left: 10%; }
+    .seek-ripple.right { right: 10%; }
+    .seek-ripple.show {
+      opacity: 1;
+      transform: translateY(-50%) scale(1);
+    }
+
+    /* Optional Mobile Bottom Navigation Bar */
+    .mobile-bottom-nav {
+      display: none;
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 56px;
+      background: rgba(18, 18, 23, 0.97);
+      backdrop-filter: blur(10px);
+      border-top: 1px solid #2b2b36;
+      z-index: 9300;
+      align-items: stretch;
+      justify-content: space-around;
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+    @media (max-width: 780px) {
+      body.mobile-bnav-on .mobile-bottom-nav {
+        display: flex;
+      }
+    }
+    .mbnav-btn {
+      flex: 1;
+      background: transparent;
+      border: none;
+      color: var(--text-secondary);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      font-size: 10.2px;
+      font-weight: 600;
+      cursor: pointer;
+      position: relative;
+    }
+    .mbnav-btn.active { color: var(--accent); font-weight: 800; }
+
+    /* YouTube-Style Card 3-Dot Menu, Swipe-Preview Bar & Quick Action Sheet */
+    .vcard-title-row {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 4px;
+    }
+    .vcard-title-row .vcard-title {
+      flex: 1;
+      min-width: 0;
+    }
+    .vcard-menu-btn {
+      flex-shrink: 0;
+      width: 26px;
+      height: 26px;
+      margin-top: -2px;
+      margin-right: -4px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background 0.14s, color 0.14s;
+    }
+    .vcard-menu-btn:hover {
+      background: rgba(255, 255, 255, 0.1);
+      color: #fff;
+    }
+    .vcard-swipe-bar {
+      position: absolute;
+      left: 0;
+      bottom: 0;
+      height: 3px;
+      width: 0%;
+      background: var(--accent);
+      z-index: 5;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.12s;
+    }
+    .vcard-thumb.swiping .vcard-swipe-bar {
+      opacity: 1;
+    }
+    .card-action-modal-card {
+      max-width: 420px;
+      padding: 15px;
+      gap: 11px;
+    }
+    .cam-video-header {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid #2b2b37;
+    }
+    .cam-video-thumb {
+      width: 84px;
+      aspect-ratio: 16 / 9;
+      border-radius: 6px;
+      object-fit: cover;
+      background: #121217;
+      flex-shrink: 0;
+      border: 1px solid #2d2d3a;
+    }
+    .cam-action-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .cam-action-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 12px;
+      background: #1a1a23;
+      border: 1px solid #2b2b38;
+      border-radius: 7px;
+      color: #f1f5f9;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: left;
+      transition: background 0.12s, border-color 0.12s;
+    }
+    .cam-action-btn:hover {
+      background: #232330;
+      border-color: rgba(255, 144, 0, 0.4);
+    }
+    .cam-action-btn.active-saved {
+      border-color: rgba(255, 144, 0, 0.55);
+      background: rgba(255, 144, 0, 0.11);
+      color: var(--accent);
+    }
+
+    /* Support Chat Copy Message Button & Agent Badge */
+    .smsg-meta-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 3px;
+    }
+    .smsg-copy-btn {
+      background: transparent;
+      border: 1px solid #2d2d3b;
+      color: var(--text-muted);
+      border-radius: 4px;
+      padding: 1px 6px;
+      font-size: 10px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: color 0.12s, border-color 0.12s, background 0.12s;
+    }
+    .smsg-copy-btn:hover {
+      color: #fff;
+      border-color: var(--accent);
+      background: rgba(255, 144, 0, 0.14);
+    }
+    .agent-role-badge {
+      font-size: 9.5px;
+      font-weight: 800;
+      color: #38bdf8;
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.4);
+      border-radius: 999px;
+      padding: 0 6px;
+      letter-spacing: 0.3px;
+    }
   </style>
 </head>
 <body class="ui-modern">
@@ -3569,6 +4024,10 @@
         <button type="submit">Add Task</button>
       </form>
       <ul class="chores-list" id="choresList"></ul>
+      <form id="stealthPinUnlockForm" style="display:none; margin-top:14px; gap:8px; align-items:center; justify-content:center;">
+        <input type="password" id="stealthPinPromptInput" inputmode="numeric" maxlength="8" placeholder="Enter workspace PIN..." style="border:1px solid #cbd5e1; border-radius:6px; padding:6px 10px; font-size:12.5px; width:165px; color:#0f172a; background:#f8fafc;" />
+        <button type="submit" style="background:#0f172a; color:#fff; border:none; border-radius:6px; padding:6px 12px; font-size:12px; font-weight:600; cursor:pointer;">Unlock</button>
+      </form>
       <div id="choresSubtleHint" style="display:none; margin-top:12px; text-align:center; font-size:11.5px; color:#94a3b8;">
         Tip: Double-tap the "Household Chores" title above to switch workspace.
       </div>
@@ -3658,21 +4117,20 @@
       <div id="updateReleaseTitleBox" style="background:#202028; border:1px solid #323240; border-radius:7px; padding:9px 11px; font-size:12.5px; color:#e4e4ec; font-weight:600;">
         Latest Release
       </div>
+      <div id="inAppUpdateStatusBox" style="display:none; background:#14141b; border:1px solid #2e2e3d; border-radius:7px; padding:8px 11px; font-size:12px; color:#cbd5e1;"></div>
       <div class="feedback-modal-actions" style="justify-content:space-between; align-items:center; flex-wrap:wrap;">
         <button type="button" class="ac-clear-btn" id="skipUpdateVersionBtn" title="Don't remind me again for this specific version">Skip this version</button>
-        <div style="display:flex; gap:8px; align-items:center;">
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
           <button type="button" class="ui-btn" id="dismissUpdateBtn">Later</button>
+          <button type="button" class="ui-btn ui-btn-primary" id="inAppSelfUpdateBtn" title="Download and install the latest update right inside PH-Explorer">Update Now (1-Click)</button>
           <a
             href="https://github.com/Ultron20U/PH-Explorer/releases/latest"
             target="_blank"
             rel="noopener noreferrer"
-            class="ui-btn ui-btn-primary"
+            class="ui-btn"
             id="openLatestReleaseLink"
           >
-            <span>Get Latest Release</span>
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
-              <path d="M7 17L17 7M9 7h8v8"/>
-            </svg>
+            <span>GitHub &nearr;</span>
           </a>
         </div>
       </div>
@@ -3685,7 +4143,7 @@
       <div class="feedback-modal-head">
         <div class="feedback-modal-title" id="appSettingsHeading">
           <span>Explorer Settings</span>
-          <span class="feedback-pill" id="settingsVerBadge">v1.7.0</span>
+          <span class="feedback-pill" id="settingsVerBadge">v1.7.1</span>
         </div>
         <button type="button" class="pbtn" id="closeAppSettingsBtn" title="Close">&times;</button>
       </div>
@@ -3726,11 +4184,23 @@
           <button type="button" class="pref-pill" data-pref-q="480">480p</button>
           <button type="button" class="pref-pill" data-pref-q="240">240p</button>
         </div>
+        <div class="pref-row-inline" style="margin-top:6px;">
+          <label style="display:flex; align-items:flex-start; gap:8px; font-size:12.8px; cursor:pointer; flex:1;">
+            <input type="checkbox" id="prefHdThumbsToggle" checked style="margin-top:2px; width:15px; height:15px; accent-color:var(--accent);" />
+            <span><strong>Crystal-Clear HD Card Thumbnails</strong> — Auto-upgrades blurry 360p grid thumbnails to sharp signed HD posters</span>
+          </label>
+        </div>
+        <div class="pref-row-inline">
+          <label style="display:flex; align-items:center; gap:8px; font-size:12.8px; cursor:pointer;">
+            <input type="checkbox" id="prefHapticsToggle" style="width:15px; height:15px; accent-color:var(--accent);" />
+            <span>Touch Haptic Vibration (when holding video for 2x speed or card menu)</span>
+          </label>
+        </div>
       </div>
 
-      <!-- 3. History & Privacy -->
+      <!-- 3. History, Stealth 2.0 & Mobile Ergonomics -->
       <div class="pref-block">
-        <div class="pref-title">History &amp; Privacy</div>
+        <div class="pref-title">History, Stealth 2.0 &amp; Privacy</div>
         <div class="pref-row-inline">
           <label style="display:flex; align-items:center; gap:8px; font-size:13px; cursor:pointer;">
             <input type="checkbox" id="prefSaveWatchHistToggle" checked style="width:15px; height:15px; accent-color:var(--accent);" />
@@ -3744,6 +4214,47 @@
             <span>Save Search History (<span id="settingsSearchCount">0</span>)</span>
           </label>
           <button type="button" class="ui-btn" id="settingsClearSearchHistBtn" style="height:28px; font-size:11.5px;">Clear Searches</button>
+        </div>
+        <div class="pref-row-inline">
+          <div style="display:flex; flex-direction:column; gap:2px;">
+            <span style="font-size:12.8px; font-weight:600;">Stealth Mode Unlock PIN (Optional)</span>
+            <span style="font-size:11px; color:var(--text-muted);">Require a PIN when exiting "Household Chores" Stealth Mode.</span>
+          </div>
+          <div style="display:flex; gap:6px; align-items:center;">
+            <input type="password" id="prefStealthPinInput" inputmode="numeric" maxlength="8" placeholder="Off (No PIN)" class="mdm-input" style="width:110px; height:29px; font-size:12px;" />
+            <button type="button" class="ui-btn" id="saveStealthPinBtn" style="height:29px; font-size:11.5px;">Save PIN</button>
+          </div>
+        </div>
+        <div class="pref-row-inline" id="androidPrivacyScreenRow" style="display:none;">
+          <label style="display:flex; align-items:center; gap:8px; font-size:12.8px; cursor:pointer;">
+            <input type="checkbox" id="prefAndroidPrivacyScreenToggle" style="width:15px; height:15px; accent-color:var(--accent);" />
+            <span>Hide App Preview in Android Recent Apps (FLAG_SECURE)</span>
+          </label>
+        </div>
+        <div class="pref-row-inline">
+          <label style="display:flex; align-items:center; gap:8px; font-size:12.8px; cursor:pointer;">
+            <input type="checkbox" id="prefMobileBottomNavToggle" checked style="width:15px; height:15px; accent-color:var(--accent);" />
+            <span>Show Thumb-Friendly Bottom Tab Bar on Mobile Phones</span>
+          </label>
+        </div>
+      </div>
+
+      <!-- 3A. Network & ISP DNS Bypass -->
+      <div class="pref-block">
+        <div class="pref-title">
+          <span>Network, DNS Bypass &amp; Fast Startup</span>
+        </div>
+        <div class="pref-row-inline">
+          <label style="display:flex; align-items:flex-start; gap:8px; font-size:12.8px; cursor:pointer; flex:1;">
+            <input type="checkbox" id="prefDohBypassToggle" style="margin-top:2px; width:15px; height:15px; accent-color:var(--accent);" />
+            <span><strong>DNS-over-HTTPS (DoH) Bypass</strong> — Resolves Pornhub via encrypted <code>1.1.1.1</code> / <code>8.8.8.8</code> to bypass ISP DNS blocks without a VPN</span>
+          </label>
+        </div>
+        <div class="pref-row-inline">
+          <label style="display:flex; align-items:center; gap:8px; font-size:12.8px; cursor:pointer;">
+            <input type="checkbox" id="prefSwrCacheToggle" checked style="width:15px; height:15px; accent-color:var(--accent);" />
+            <span>Instant Cold-Boot Feed Snapshot (Stale-While-Revalidate)</span>
+          </label>
         </div>
       </div>
 
@@ -3780,7 +4291,7 @@
         <div class="pref-title">Updates &amp; Releases</div>
         <div class="pref-row-inline">
           <div style="font-size:12.5px; color:#d4d4df;" id="settingsUpdateStatusText">
-            Running <strong>v1.7.0</strong>
+            Running <strong>v1.7.1</strong>
           </div>
           <div style="display:flex; gap:6px; align-items:center;">
             <button type="button" class="ui-btn" id="manualCheckUpdateBtn" style="height:30px; font-size:12px;">Check for Updates</button>
@@ -3819,7 +4330,45 @@
           <span id="mdmModalTitleText">Library Manager</span>
           <span class="feedback-pill" id="mdmModeBadge">MDM · Import Video</span>
         </div>
-        <button type="button" class="pbtn" id="closeMdmModalBtn" title="Close">&times;</button>
+        <div style="display:flex; align-items:center; gap:6px;">
+          <div class="pref-pills" id="mdmImportModeTabs">
+            <button type="button" class="pref-pill selected" data-mdm-tab="single" style="height:27px; padding:0 10px; font-size:11.5px;">Single Video</button>
+            <button type="button" class="pref-pill" data-mdm-tab="folder" style="height:27px; padding:0 10px; font-size:11.5px;">Batch Folder Scan</button>
+          </div>
+          <button type="button" class="pbtn" id="closeMdmModalBtn" title="Close">&times;</button>
+        </div>
+      </div>
+
+      <!-- BATCH FOLDER SCAN PANE (v1.7.1) -->
+      <div class="mdm-section" id="mdmBatchFolderSection" style="display:none;">
+        <div class="mdm-sec-head">
+          <div class="mdm-sec-title">
+            <span class="mdm-step-num">1</span>
+            <span>Batch Scan &amp; Import Video Folder</span>
+          </div>
+          <span style="font-size:11.5px; color:var(--text-muted);">Imports up to 200 local videos in one pass</span>
+        </div>
+        <div style="display:flex; gap:7px; flex-wrap:wrap; align-items:center;">
+          <button type="button" class="ui-btn ui-btn-primary" id="mdmPickFolderBtn" style="height:33px;">Browse Folder on PC...</button>
+          <input type="text" class="mdm-input" id="mdmBatchFolderInput" placeholder="Or paste folder path (e.g. D:\Videos) and click Scan..." style="flex:1; min-width:190px; height:33px;" />
+          <button type="button" class="ui-btn" id="mdmScanFolderBtn" style="height:33px;">Scan Folder</button>
+        </div>
+        <div id="mdmBatchFolderStatus" style="font-size:12px; color:var(--text-secondary); display:none;"></div>
+        <div class="mdm-folder-list" id="mdmBatchFolderList" style="display:none;"></div>
+        <div style="display:flex; gap:14px; flex-wrap:wrap; align-items:center; font-size:12px; color:#d4d4df;">
+          <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+            <input type="checkbox" id="mdmBatchGenThumbsToggle" checked style="accent-color:var(--accent);" />
+            <span>Auto-capture frame thumbnails</span>
+          </label>
+          <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+            <input type="checkbox" id="mdmBatchFetchPhToggle" checked style="accent-color:var(--accent);" />
+            <span>Auto-fetch PH metadata if viewkey found</span>
+          </label>
+          <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+            <input type="checkbox" id="mdmBatchMoveToggle" style="accent-color:var(--accent);" />
+            <span>Cut / Move files (instead of Copy)</span>
+          </label>
+        </div>
       </div>
 
       <!-- STEP 1: SELECT LOCAL VIDEO FILE -->
@@ -4079,20 +4628,52 @@
 
         <div class="support-messages-box" id="supportUserMessagesBox"></div>
 
+        <label style="display:flex; align-items:center; gap:7px; font-size:11.5px; color:var(--text-secondary); cursor:pointer; user-select:none;">
+          <input type="checkbox" id="supportAttachDiagToggle" style="accent-color:var(--accent);" />
+          <span>Attach anonymous app diagnostics (version, OS, stream engine &amp; last error)</span>
+        </label>
+
         <form class="support-compose-row" id="supportUserSendForm">
-          <textarea class="support-textarea" id="supportUserMsgInput" rows="1" maxlength="2000" placeholder="Message PH-Explorer Official... (Enter to send, Shift+Enter for new line)"></textarea>
+          <textarea class="support-textarea" id="supportUserMsgInput" rows="1" maxlength="2400" placeholder="Message PH-Explorer Official... (Enter to send, Shift+Enter for new line)"></textarea>
           <button type="submit" class="ui-btn ui-btn-primary" id="supportUserSendBtn" style="height:38px; padding:0 14px; flex-shrink:0;">Send</button>
         </form>
       </div>
 
-      <!-- OFFICIAL DEVELOPER CONSOLE PANE (ONLY UNLOCKED BY LOCAL official_admin.key) -->
+      <!-- OFFICIAL DEVELOPER CONSOLE PANE (UNLOCKED BY official_admin.key OR DELEGATED AGENT UID) -->
       <div id="supportAdminConsolePane" style="display:none; flex-direction:column; gap:9px;">
+        <div class="support-uid-bar" id="adminBroadcastBar" style="padding:7px 10px; gap:6px; flex-wrap:wrap;">
+          <span style="font-size:11.5px; font-weight:700; color:var(--accent);">Broadcast:</span>
+          <input type="text" class="mdm-input" id="adminBroadcastMsgInput" placeholder="Notice for all users (paste Ctrl+V or attach image)..." style="flex:1; min-width:155px; height:28px; font-size:11.8px;" />
+          <input type="file" id="adminBroadcastImgInput" accept="image/*" style="display:none;" />
+          <button type="button" class="ui-btn" id="adminBroadcastPickImgBtn" style="height:28px; padding:0 8px; font-size:11.3px;" title="Attach an image to this Broadcast (or paste a screenshot in the text box)">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+            <span>Image</span>
+          </button>
+          <div class="bcast-admin-img-pill" id="adminBroadcastImgPill">
+            <img id="adminBroadcastImgPreview" alt="" />
+            <span id="adminBroadcastImgLabel">Attached</span>
+            <button type="button" class="ac-clear-btn" id="adminBroadcastRemoveImgBtn" title="Remove attached image" style="color:#fca5a5; padding:0 3px; font-size:13px; line-height:1;">&times;</button>
+          </div>
+          <select class="ui-select" id="adminBroadcastLevelSelect" style="height:28px; font-size:11.5px; padding:0 7px;">
+            <option value="info">Info</option>
+            <option value="update">Update</option>
+            <option value="warn">Alert</option>
+          </select>
+          <button type="button" class="ui-btn ui-btn-primary" id="adminSaveBroadcastBtn" style="height:28px; padding:0 10px; font-size:11.5px;">Publish</button>
+          <button type="button" class="ui-btn" id="adminClearBroadcastBtn" style="height:28px; padding:0 8px; font-size:11.3px; color:#fca5a5;" title="Take down active Broadcast banner">Clear</button>
+        </div>
+
         <div class="admin-split-grid">
           <div class="admin-threads-col">
             <form style="display:flex; gap:5px;" id="adminOpenUidForm">
               <input type="text" class="mdm-input" id="adminTargetUidInput" placeholder="PHE-XXXX-XXXX" autocomplete="off" style="height:31px; font-size:12px; font-family:monospace;" />
               <button type="submit" class="ui-btn ui-btn-primary" style="height:31px; padding:0 9px; font-size:11.5px; flex-shrink:0;">Open</button>
             </form>
+            <div style="display:flex; gap:4px;" id="adminFilterTabs">
+              <button type="button" class="pref-pill selected" data-admin-filter="open" style="flex:1; height:24px; padding:0 4px; font-size:10.8px;">Open</button>
+              <button type="button" class="pref-pill" data-admin-filter="unread" style="flex:1; height:24px; padding:0 4px; font-size:10.8px;">Unread</button>
+              <button type="button" class="pref-pill" data-admin-filter="archived" style="flex:1; height:24px; padding:0 4px; font-size:10.8px;">Archived</button>
+            </div>
             <div style="display:flex; align-items:center; justify-content:space-between; font-size:11px; color:var(--text-muted); padding:0 2px;">
               <span id="adminThreadsCountLabel">Threads (0)</span>
               <button type="button" class="ac-clear-btn" id="adminRefreshThreadsBtn">Refresh</button>
@@ -4100,19 +4681,34 @@
             <div class="admin-thread-list" id="adminThreadsList"></div>
           </div>
 
-          <div style="display:flex; flex-direction:column; gap:8px; min-width:0;">
+          <div style="display:flex; flex-direction:column; gap:7px; min-width:0;">
             <div class="support-uid-bar" style="padding:7px 10px;">
               <div style="min-width:0;">
                 <div style="font-size:12.5px; font-weight:800; color:#fff;" id="adminActiveUidTitle">Select or enter a User UID</div>
                 <div style="font-size:11px; color:var(--text-muted);" id="adminActiveUidMeta">Sending as PH-Explorer Official &#10003;</div>
               </div>
-              <button type="button" class="ui-btn" id="adminDeleteThreadBtn" style="height:26px; padding:0 8px; font-size:11px; color:#fca5a5; display:none;">Delete Thread</button>
+              <div style="display:flex; gap:5px; align-items:center; flex-wrap:wrap;">
+                <button type="button" class="ui-btn" id="adminToggleAgentBtn" style="height:26px; padding:0 8px; font-size:11px; color:#38bdf8; border-color:rgba(56,189,248,0.38); display:none;" title="Grant or revoke Support Agent console permissions for this UID (Master Only)">Make Support Agent</button>
+                <button type="button" class="ui-btn" id="adminArchiveThreadBtn" style="height:26px; padding:0 8px; font-size:11px; display:none;">Archive</button>
+                <button type="button" class="ui-btn" id="adminDeleteThreadBtn" style="height:26px; padding:0 8px; font-size:11px; color:#fca5a5; display:none;">Delete</button>
+              </div>
             </div>
 
-            <div class="support-messages-box" id="adminMessagesBox" style="height:285px;"></div>
+            <div id="adminNoteRow" style="display:none; gap:5px; align-items:center;">
+              <input type="text" class="mdm-input" id="adminPrivateNoteInput" placeholder="Private dev note for this UID (only visible to Official)..." style="height:27px; font-size:11.5px;" />
+              <button type="button" class="ui-btn" id="adminSaveNoteBtn" style="height:27px; padding:0 9px; font-size:11px; flex-shrink:0;">Save Note</button>
+            </div>
+
+            <div class="support-messages-box" id="adminMessagesBox" style="height:255px;"></div>
+
+            <div style="display:flex; gap:5px; flex-wrap:wrap;" id="adminQuickRepliesBar">
+              <button type="button" class="meta-pill" data-canned="Thanks for reporting this! Fixed in the latest PH-Explorer update — click Check for Updates in Settings.">Fixed in Update</button>
+              <button type="button" class="meta-pill" data-canned="Could you enable 'Attach anonymous app diagnostics' below and send a quick message so I can inspect the stream/proxy state?">Ask Diagnostics</button>
+              <button type="button" class="meta-pill" data-canned="Try enabling DNS-over-HTTPS (DoH) Bypass in Explorer Settings -> Network, then tap Reload!">Suggest DoH</button>
+            </div>
 
             <form class="support-compose-row" id="adminSendForm">
-              <textarea class="support-textarea" id="adminMsgInput" rows="1" maxlength="2000" placeholder="Reply as PH-Explorer Official..."></textarea>
+              <textarea class="support-textarea" id="adminMsgInput" rows="1" maxlength="2400" placeholder="Reply as PH-Explorer Official..."></textarea>
               <button type="submit" class="ui-btn ui-btn-primary" id="adminSendBtn" style="height:38px; padding:0 13px; flex-shrink:0;">Send Official &#10003;</button>
             </form>
           </div>
@@ -4123,6 +4719,94 @@
     </div>
   </div>
 
+  <!-- ==================== COMMAND PALETTE MODAL (Ctrl+K) ==================== -->
+  <div class="feedback-modal-backdrop" id="cmdPaletteModal">
+    <div class="feedback-modal-card cmd-modal-card" role="dialog" aria-modal="true" aria-label="Quick Command Palette">
+      <input type="text" class="cmd-search-input" id="cmdPaletteInput" placeholder="Jump to view, saved video, offline file, search, or action... (Ctrl+K)" autocomplete="off" />
+      <div class="cmd-results-list" id="cmdPaletteList"></div>
+      <div style="display:flex; justify-content:space-between; font-size:11px; color:var(--text-muted); padding:0 4px;">
+        <span>&uarr;&darr; Navigate &middot; Enter Select</span>
+        <span>Esc Close</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== YOUTUBE-STYLE VIDEO CARD QUICK MENU MODAL ==================== -->
+  <div class="feedback-modal-backdrop" id="cardActionModal">
+    <div class="feedback-modal-card card-action-modal-card" role="dialog" aria-modal="true" aria-label="Video Quick Actions">
+      <div class="cam-video-header">
+        <img id="camVideoThumb" class="cam-video-thumb" alt="" />
+        <div style="min-width:0; flex:1;">
+          <div id="camVideoTitle" style="font-size:13px; font-weight:700; color:#fff; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; line-height:1.35;">Video</div>
+          <div id="camVideoSub" style="font-size:11.2px; color:var(--text-muted); margin-top:2px;"></div>
+        </div>
+        <button type="button" class="pbtn" id="closeCardActionModalBtn" title="Close">&times;</button>
+      </div>
+
+      <div class="cam-action-list">
+        <button type="button" class="cam-action-btn" id="camTurboDlBtn">
+          <span style="display:flex; align-items:center; gap:9px;">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+            <span id="camTurboDlLabel">Turbo Download (1080p)</span>
+          </span>
+          <span class="cmd-item-tag">Offline MP4</span>
+        </button>
+
+        <button type="button" class="cam-action-btn" id="camWatchLaterBtn">
+          <span style="display:flex; align-items:center; gap:9px;">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+            <span id="camWatchLaterLabel">Save to Watch Later</span>
+          </span>
+          <span class="cmd-item-tag" id="camWatchLaterTag">Shelf</span>
+        </button>
+
+        <button type="button" class="cam-action-btn" id="camFavoriteBtn">
+          <span style="display:flex; align-items:center; gap:9px;">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#ff4d6d" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
+            <span id="camFavoriteLabel">Add to Favorites</span>
+          </span>
+          <span class="cmd-item-tag" id="camFavoriteTag">&hearts;</span>
+        </button>
+
+        <div style="background:#14141b; border:1px solid #282836; border-radius:7px; padding:8px 10px; display:flex; flex-direction:column; gap:7px;">
+          <div style="display:flex; align-items:center; justify-content:space-between; font-size:11.3px; color:var(--text-secondary); font-weight:600;">
+            <span>Save to Collection</span>
+            <button type="button" class="ac-clear-btn" id="camToggleNewColBtn">+ New Shelf</button>
+          </div>
+          <div id="camCustomColsPills" style="display:flex; gap:5px; flex-wrap:wrap;"></div>
+          <form id="camNewColForm" style="display:none; gap:5px;">
+            <input type="text" class="mdm-input" id="camNewColInput" maxlength="48" placeholder="Collection name..." style="height:28px; font-size:12px;" />
+            <button type="submit" class="ui-btn ui-btn-primary" style="height:28px; padding:0 10px; font-size:11.5px;">Create</button>
+          </form>
+        </div>
+
+        <button type="button" class="cam-action-btn" id="camPerformerBtn">
+          <span style="display:flex; align-items:center; gap:9px;">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            <span id="camPerformerLabel">Open Uploader Profile</span>
+          </span>
+          <span class="cmd-item-tag">Profile</span>
+        </button>
+
+        <button type="button" class="cam-action-btn" id="camCopyLinkBtn">
+          <span style="display:flex; align-items:center; gap:9px;">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+            <span>Copy Pornhub Video Link</span>
+          </span>
+          <span class="cmd-item-tag">URL</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== BROADCAST IMAGE FULL-SIZE LIGHTBOX ==================== -->
+  <div class="feedback-modal-backdrop" id="broadcastImgLightbox">
+    <img id="broadcastLightboxFullImg" alt="Official Broadcast Image" />
+  </div>
+
+  <!-- ==================== GLOBAL FLOATING TOAST HOST ==================== -->
+  <div id="appToastHost" aria-live="polite"></div>
+
   <!-- ==================== VERTICAL SLIDE-OUT SIDE DRAWER ==================== -->
   <div class="side-drawer-backdrop" id="sideNavBackdrop"></div>
   <aside class="side-drawer" id="sideNavDrawer" aria-label="Main Navigation">
@@ -4132,7 +4816,7 @@
           <span class="brand-main">PH</span>
           <span class="brand-tag">Explorer</span>
         </div>
-        <span class="drawer-ver-pill" id="drawerVerPill">v1.7.0</span>
+        <span class="drawer-ver-pill" id="drawerVerPill">v1.7.1</span>
       </div>
       <button type="button" class="pbtn" id="closeSideDrawerBtn" title="Close Menu">&times;</button>
     </div>
@@ -4147,6 +4831,16 @@
           </svg>
           <span>Hottest Feed</span>
         </span>
+      </button>
+
+      <button type="button" class="drawer-item" id="drawerCollectionsBtn">
+        <span class="drawer-item-left">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>
+          </svg>
+          <span>Favorites &amp; Saved</span>
+        </span>
+        <span class="drawer-badge" id="drawerCollectionsBadge">0</span>
       </button>
 
       <button type="button" class="drawer-item" id="drawerHistoryBtn">
@@ -4212,6 +4906,16 @@
         </span>
       </button>
 
+      <button type="button" class="drawer-item" id="drawerCmdPaletteBtn">
+        <span class="drawer-item-left">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>
+          </svg>
+          <span>Quick Jump Palette</span>
+        </span>
+        <span style="font-size:10.5px; color:var(--text-muted);">Ctrl+K</span>
+      </button>
+
       <button type="button" class="drawer-item" id="drawerStealthBtn">
         <span class="drawer-item-left">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -4255,7 +4959,7 @@
     </div>
 
     <div class="drawer-foot">
-      <span id="drawerFooterVer">PH-Explorer v1.7.0</span>
+      <span id="drawerFooterVer">PH-Explorer v1.7.1</span>
       <a href="https://github.com/Ultron20U/PH-Explorer" target="_blank" rel="noopener noreferrer" style="color:var(--accent); font-weight:600;">GitHub &nearr;</a>
     </div>
   </aside>
@@ -4341,6 +5045,13 @@
           <option value="longest">Profile: Longest</option>
         </select>
 
+        <button type="button" class="ui-btn classic-only-nav" id="classicCollectionsBtn" title="Favorites, Watch Later & Collections">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>
+          </svg>
+          <span>Saved</span>
+        </button>
+
         <button type="button" class="ui-btn classic-only-nav" id="classicHistoryBtn" title="Watch History">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/>
@@ -4393,6 +5104,17 @@
     </header>
 
     <div class="page-wrap">
+      <div class="broadcast-banner" id="officialBroadcastBanner" style="align-items:flex-start;">
+        <div style="display:flex; flex-direction:column; gap:4px; min-width:0; flex:1;">
+          <div style="display:flex; align-items:center; gap:9px; min-width:0; flex-wrap:wrap;">
+            <span class="feedback-pill" id="broadcastBadgePill">Official Notice</span>
+            <span id="broadcastMsgText" style="line-height:1.45;"></span>
+          </div>
+          <img id="broadcastBannerImg" class="broadcast-banner-img" alt="Broadcast attachment" style="display:none;" title="Click to view full size" />
+        </div>
+        <button type="button" class="pbtn" id="dismissBroadcastBtn" title="Dismiss" style="flex-shrink:0;">&times;</button>
+      </div>
+
       <div class="offline-alert" id="offlineAlert">
         <div>
           <strong id="offlineAlertTitle" style="color:#fca5a5; display:block; margin-bottom:3px;">Connection to Pornhub timed out or was interrupted</strong>
@@ -4494,6 +5216,27 @@
         <div class="video-grid" id="historyGrid"></div>
       </section>
 
+      <!-- ======================= FAVORITES, WATCH LATER & COLLECTIONS VIEW ======================= -->
+      <section id="collectionsView">
+        <div class="browse-header">
+          <div class="browse-title-group">
+            <h1 id="collectionsHeading">Favorites &amp; Saved</h1>
+            <span class="browse-count" id="collectionsCountLabel">0 saved videos</span>
+          </div>
+          <div class="history-toolbar">
+            <form id="newCollectionInlineForm" style="display:inline-flex; gap:5px; align-items:center;">
+              <input type="text" class="history-filter-input" id="newCollectionNameInput" maxlength="48" placeholder="New shelf name..." style="width:145px;" />
+              <button type="submit" class="ui-btn" style="height:32px; font-size:12px;">+ New Shelf</button>
+            </form>
+            <button type="button" class="ui-btn ui-btn-primary" id="turboDlCollectionBtn" style="height:32px; font-size:12px;" title="Queue Turbo Downloads for videos in this collection">Turbo DL Shelf</button>
+            <button type="button" class="ui-btn" id="deleteActiveCollectionBtn" style="height:32px; font-size:12px; color:#fca5a5; display:none;">Delete Shelf</button>
+            <button type="button" class="ui-btn" id="collectionsBackBtn">&larr; Back to Browse</button>
+          </div>
+        </div>
+        <div class="collection-tabs-row" id="collectionsTabsRow"></div>
+        <div class="video-grid" id="collectionsGrid"></div>
+      </section>
+
       <!-- ======================= DOWNLOADS & OFFLINE LIBRARY ======================= -->
       <section id="downloadsView">
         <div class="browse-header">
@@ -4573,6 +5316,8 @@
 
               <div class="player-spinner"></div>
               <div class="player-bezel" id="playerBezel"></div>
+              <div class="seek-ripple left" id="seekRippleLeft">&minus;10s</div>
+              <div class="seek-ripple right" id="seekRippleRight">+10s</div>
               <div class="player-toast" id="playerToast"></div>
               <div class="speed-hold-pill" id="speedHoldPill">
                 <span>2x</span>
@@ -4612,6 +5357,8 @@
                   <div class="settings-options">
                     <button type="button" class="s-opt" id="menuLoopBtn">Loop: Off</button>
                     <button type="button" class="s-opt" id="menuAbBtn">A-B Repeat</button>
+                    <button type="button" class="s-opt" id="menuScreenshotBtn">Screenshot</button>
+                    <button type="button" class="s-opt" id="menuExportSrtBtn">Export .SRT</button>
                     <button type="button" class="s-opt" id="menuPipBtn">PiP Mode</button>
                     <button type="button" class="s-opt" id="menuFsBtn">Fullscreen</button>
                   </div>
@@ -4816,6 +5563,13 @@
                     </div>
                   </div>
 
+                  <button type="button" class="ui-btn" id="watchSaveBtn" title="Save to Favorites, Watch Later, or a Collection">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>
+                    </svg>
+                    <span id="watchSaveBtnLabel">Save</span>
+                  </button>
+
                   <button type="button" class="ui-btn" id="jumpCommentsBtn">
                     Comments (<span id="jumpCommentsCount">0</span>)
                   </button>
@@ -4886,6 +5640,30 @@
         </div>
       </section>
     </div>
+
+    <!-- ==================== MOBILE THUMB-FRIENDLY BOTTOM NAVIGATION BAR ==================== -->
+    <nav class="mobile-bottom-nav" id="mobileBottomNav" aria-label="Mobile Quick Tabs">
+      <button type="button" class="mbnav-btn active" data-mbnav="browse">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9.5L12 3l9 6.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1V9.5z"/></svg>
+        <span>Feed</span>
+      </button>
+      <button type="button" class="mbnav-btn" data-mbnav="collections">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
+        <span>Saved</span>
+      </button>
+      <button type="button" class="mbnav-btn" data-mbnav="downloads">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        <span>Library</span>
+      </button>
+      <button type="button" class="mbnav-btn" data-mbnav="history">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+        <span>History</span>
+      </button>
+      <button type="button" class="mbnav-btn" data-mbnav="menu">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        <span>Menu</span>
+      </button>
+    </nav>
   </div>
 
   <script>
@@ -5018,6 +5796,10 @@
       // Stealth Mode
       stealthMode: false,
       savedTitleBeforeStealth: "PH Explorer",
+      wasEmbedBeforeStealth: false,
+      resumeGuardUntil: 0,
+      scrubTimeline: null,
+      scrubSheetCache: null,
     };
 
     // Hold-for-2x variables (declared early to avoid any TDZ issues)
@@ -5514,9 +6296,9 @@
     });
 
     /* ======================================================================
-       DOUBLE-ESC "CHORES" STEALTH MODE
+       DOUBLE-ESC "CHORES" STEALTH MODE 2.0 (PERSISTENT, PIN LOCK, AUDIO/PIP SAFE)
        ====================================================================== */
-    const choresItems = [
+    const DEFAULT_CHORES_ITEMS = [
       { text: "Clean kitchen counters & load dishwasher", cat: "Kitchen", done: true },
       { text: "Take out trash and sort recycling bins", cat: "Home", done: true },
       { text: "Wash dark laundry load & hang to dry", cat: "Laundry", done: false },
@@ -5524,6 +6306,31 @@
       { text: "Vacuum living room and hallway rugs", cat: "Cleaning", done: false },
       { text: "Review monthly electricity & internet bills", cat: "Admin", done: false },
     ];
+    let choresItems = (() => {
+      try {
+        const raw = JSON.parse(localStorage.getItem("phx_chores_items") || "null");
+        if (Array.isArray(raw) && raw.length > 0) return raw;
+      } catch (_) {}
+      return DEFAULT_CHORES_ITEMS.map((c) => ({ ...c }));
+    })();
+
+    function saveChoresItems() {
+      try {
+        localStorage.setItem("phx_chores_items", JSON.stringify(choresItems.slice(0, 60)));
+      } catch (_) {}
+    }
+
+    const STEALTH_FAVICON_DATA =
+      "data:image/svg+xml," +
+      encodeURIComponent(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#2563eb"/><path d="M9 16.5l4.5 4.5L23 11.5" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+      );
+
+    function setAndroidKeepScreenOn(on) {
+      if (window.AndroidBridge && typeof window.AndroidBridge.setKeepScreenOn === "function") {
+        try { window.AndroidBridge.setKeepScreenOn(Boolean(on)); } catch (_) {}
+      }
+    }
 
     function renderChoresChecklist() {
       const listEl = document.getElementById("choresList");
@@ -5549,6 +6356,7 @@
           const idx = Number(cb.getAttribute("data-chore-idx"));
           if (choresItems[idx]) {
             choresItems[idx].done = cb.checked;
+            saveChoresItems();
             renderChoresChecklist();
           }
         });
@@ -5561,29 +6369,95 @@
       const val = inp.value.trim();
       if (!val) return;
       choresItems.unshift({ text: val, cat: "General", done: false });
+      saveChoresItems();
       inp.value = "";
       renderChoresChecklist();
     });
 
-    function toggleStealthMode() {
-      state.stealthMode = !state.stealthMode;
-      if (state.stealthMode) {
-        state.savedTitleBeforeStealth = document.title;
-        stopHold2x();
-        if (!elVideo.paused) elVideo.pause();
-        if (elPlayerStage.classList.contains("pseudo-fullscreen")) {
-          setPseudoFullscreen(false);
-        }
-        if (document.fullscreenElement) {
-          document.exitFullscreen().catch(() => {});
-        }
-        document.body.classList.add("stealth-active");
-        document.title = "Household Chores — Weekly Checklist";
-        renderChoresChecklist();
-      } else {
-        document.body.classList.remove("stealth-active");
-        document.title = state.savedTitleBeforeStealth || "PH Explorer";
+    function enterStealthMode() {
+      if (state.stealthMode) return;
+      state.stealthMode = true;
+      state.savedTitleBeforeStealth = document.title;
+      stopHold2x();
+      if (!elVideo.paused) elVideo.pause();
+      setAndroidKeepScreenOn(false);
+      // SEC5-B1: Kill active embed iframe audio, exit PiP, and scrub OS MediaSession metadata
+      state.wasEmbedBeforeStealth = Boolean(state.embedMode && state.currentWatchId);
+      if (state.wasEmbedBeforeStealth) {
+        elEmbedFrame.src = "about:blank";
       }
+      if (document.pictureInPictureElement) {
+        document.exitPictureInPicture().catch(() => {});
+      }
+      if ("mediaSession" in navigator) {
+        try {
+          navigator.mediaSession.metadata = null;
+          navigator.mediaSession.playbackState = "none";
+        } catch (_) {}
+      }
+      if (elPlayerStage.classList.contains("pseudo-fullscreen")) {
+        setPseudoFullscreen(false);
+      }
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      }
+      const favEl = document.getElementById("appFavicon");
+      if (favEl) favEl.href = STEALTH_FAVICON_DATA;
+      const pinForm = document.getElementById("stealthPinUnlockForm");
+      if (pinForm) pinForm.style.display = "none";
+      document.body.classList.add("stealth-active");
+      document.title = "Household Chores — Weekly Checklist";
+      renderChoresChecklist();
+    }
+
+    function completeExitStealthMode() {
+      state.stealthMode = false;
+      const pinForm = document.getElementById("stealthPinUnlockForm");
+      const pinInp = document.getElementById("stealthPinPromptInput");
+      if (pinForm) pinForm.style.display = "none";
+      if (pinInp) pinInp.value = "";
+      document.body.classList.remove("stealth-active");
+      document.title = state.savedTitleBeforeStealth || "PH Explorer";
+      const favEl = document.getElementById("appFavicon");
+      if (favEl) favEl.href = "/favicon.ico";
+      if (state.wasEmbedBeforeStealth && state.activeView === "watch" && state.currentWatchId && state.embedMode) {
+        elEmbedFrame.src = `https://www.pornhub.com/embed/${encodeURIComponent(state.currentWatchId)}`;
+      }
+      state.wasEmbedBeforeStealth = false;
+    }
+
+    function requestExitStealthMode() {
+      const savedPin = (localStorage.getItem("phx_stealth_pin") || "").trim();
+      if (!savedPin) {
+        completeExitStealthMode();
+        return;
+      }
+      const pinForm = document.getElementById("stealthPinUnlockForm");
+      const pinInp = document.getElementById("stealthPinPromptInput");
+      if (pinForm && pinInp) {
+        pinForm.style.display = "flex";
+        pinInp.value = "";
+        pinInp.focus();
+      }
+    }
+
+    document.getElementById("stealthPinUnlockForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const savedPin = (localStorage.getItem("phx_stealth_pin") || "").trim();
+      const entered = (document.getElementById("stealthPinPromptInput").value || "").trim();
+      if (!savedPin || entered === savedPin) {
+        completeExitStealthMode();
+      } else {
+        const pinInp = document.getElementById("stealthPinPromptInput");
+        pinInp.value = "";
+        pinInp.placeholder = "Incorrect PIN";
+        setTimeout(() => { pinInp.placeholder = "Enter workspace PIN..."; }, 1400);
+      }
+    });
+
+    function toggleStealthMode() {
+      if (!state.stealthMode) enterStealthMode();
+      else requestExitStealthMode();
     }
 
     const elStealthIntroModal = document.getElementById("stealthIntroModal");
@@ -5673,15 +6547,45 @@
     );
 
     /* ======================================================================
-       v1.4.0: PREFERENCES, SIDE DRAWER, SETTINGS, HISTORY & UPDATE CHECKER
+       v1.7.1: PREFERENCES, SIDE DRAWER, SETTINGS, HISTORY, COLLECTIONS & UPDATES
        ====================================================================== */
-    let APP_VERSION = "1.7.0";
+    let APP_VERSION = "1.7.1";
     const GITHUB_RELEASES_URL = "https://github.com/Ultron20U/PH-Explorer/releases/latest";
     const WATCH_HISTORY_KEY = "phx_watch_history";
     const SEARCH_HISTORY_KEY = "phx_search_history";
     let lastApiErrorMsg = "";
     let latestUpdateInfo = null;
     let lastHistProgressSaveTs = 0;
+    let lastLocalProgressSaveTs = 0;
+
+    function showAppToast(msg, opts = {}) {
+      const host = document.getElementById("appToastHost");
+      if (!host || !msg) return;
+      while (host.children.length >= 3) {
+        host.removeChild(host.firstElementChild);
+      }
+      const item = document.createElement("div");
+      item.className = "app-toast-item";
+      const span = document.createElement("span");
+      span.textContent = String(msg);
+      item.appendChild(span);
+      if (opts && opts.actionText && typeof opts.onAction === "function") {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "app-toast-action";
+        btn.textContent = opts.actionText;
+        btn.addEventListener("click", () => {
+          try { opts.onAction(); } catch (_) {}
+          if (item.parentNode) item.parentNode.removeChild(item);
+        });
+        item.appendChild(btn);
+      }
+      host.appendChild(item);
+      const dur = Number(opts && opts.duration) || (opts && opts.actionText ? 4800 : 2500);
+      setTimeout(() => {
+        if (item.parentNode) item.parentNode.removeChild(item);
+      }, dur);
+    }
 
     async function probeServerCapabilities() {
       try {
@@ -5691,6 +6595,16 @@
         if (h.version) syncVersionBadges(h.version);
         state.serverAiAvailable = Boolean(h.ai_available && !h.is_android && !window.AndroidBridge);
         state.serverAiModes = Array.isArray(h.ai_modes) ? h.ai_modes : [];
+        if (typeof h.doh_enabled === "boolean") {
+          userPrefs.dohEnabled = h.doh_enabled;
+          const dohToggle = document.getElementById("prefDohBypassToggle");
+          if (dohToggle) dohToggle.checked = h.doh_enabled;
+        }
+        if (typeof h.swr_enabled === "boolean") {
+          userPrefs.swrCache = h.swr_enabled;
+          const swrToggle = document.getElementById("prefSwrCacheToggle");
+          if (swrToggle) swrToggle.checked = h.swr_enabled;
+        }
         if (state.activeView === "watch") renderSubOptions();
         return true;
       } catch (_) {
@@ -5707,8 +6621,9 @@
       const serverAlive = httpStatus >= 400 || (await probeServerCapabilities());
       if (serverAlive) {
         titleEl.textContent = "Connection to Pornhub timed out or was interrupted";
-        bodyEl.textContent =
-          "Pornhub took too long to respond (slow mobile/Wi-Fi signal, ISP throttling, or VPN needed). Tap Retry to reload.";
+        bodyEl.textContent = userPrefs.dohEnabled
+          ? "Pornhub took too long to respond (slow signal or ISP IP block — try a VPN if DoH alone isn't enough). Tap Retry to reload."
+          : "Pornhub took too long to respond. Tip: Try enabling DNS-over-HTTPS (DoH) Bypass in Settings -> Network, or tap Retry.";
       } else if (window.AndroidBridge) {
         titleEl.textContent = "Embedded local proxy is starting up";
         bodyEl.textContent = "Wait a moment and tap Retry to reconnect.";
@@ -5725,7 +6640,14 @@
       preferredQuality: Number(localStorage.getItem("phx_pref_quality") || "1080") || 1080,
       saveWatchHistory: localStorage.getItem("phx_save_watch_hist") !== "0",
       saveSearchHistory: localStorage.getItem("phx_save_search_hist") !== "0",
+      hdThumbs: localStorage.getItem("phx_hd_thumbs") !== "0",
+      hapticsEnabled: localStorage.getItem("phx_haptics") === "1",
+      mobileBottomNav: localStorage.getItem("phx_mobile_bnav") !== "0",
+      swrCache: localStorage.getItem("phx_swr_cache") !== "0",
+      dohEnabled: false,
     };
+
+    const elCollectionsView = document.getElementById("collectionsView");
 
     const elHistoryView = document.getElementById("historyView");
     const elHistoryGrid = document.getElementById("historyGrid");
@@ -5832,9 +6754,17 @@
     function syncDrawerActiveStates() {
       const v = state.activeView;
       elDrawerHomeBtn.classList.toggle("active", v === "browse" && state.feedType === "hottest");
+      const elDrawerColBtn = document.getElementById("drawerCollectionsBtn");
+      if (elDrawerColBtn) elDrawerColBtn.classList.toggle("active", v === "collections");
       elDrawerHistoryBtn.classList.toggle("active", v === "history");
       elDrawerDownloadsBtn.classList.toggle("active", v === "downloads");
       elClassicHistoryBtn.classList.toggle("active-tab", v === "history");
+      const elClassicColBtn = document.getElementById("classicCollectionsBtn");
+      if (elClassicColBtn) elClassicColBtn.classList.toggle("active-tab", v === "collections");
+      document.querySelectorAll("#mobileBottomNav [data-mbnav]").forEach((btn) => {
+        const navTarget = btn.getAttribute("data-mbnav");
+        btn.classList.toggle("active", navTarget === v);
+      });
     }
 
     function loadWatchHistoryList() {
@@ -5911,9 +6841,23 @@
     }
 
     function maybeSaveWatchProgress(curSec, durSec) {
-      if (!userPrefs.saveWatchHistory || state.isLocalWatch || !state.currentWatchId) return;
       if (!isFinite(curSec) || curSec < 2) return;
+      if (Date.now() < (state.resumeGuardUntil || 0)) return;
       const now = Date.now();
+      if (state.isLocalWatch) {
+        if (!state.currentLocalItem || !state.currentLocalItem.filename) return;
+        if (now - lastLocalProgressSaveTs < 6000) return;
+        lastLocalProgressSaveTs = now;
+        const secInt = Math.floor(curSec);
+        state.currentLocalItem.progress_sec = secInt;
+        fetch(apiUrl("/api/downloads/progress"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ filename: state.currentLocalItem.filename, progress_sec: secInt }),
+        }).catch(() => {});
+        return;
+      }
+      if (!userPrefs.saveWatchHistory || !state.currentWatchId) return;
       if (now - lastHistProgressSaveTs < 5000) return;
       lastHistProgressSaveTs = now;
       const list = loadWatchHistoryList();
@@ -6255,6 +7199,24 @@
       if (!elVideo.paused && state.activeView === "watch") elVideo.pause();
       elPrefSaveWatchHistToggle.checked = userPrefs.saveWatchHistory;
       elPrefSaveSearchHistToggle.checked = userPrefs.saveSearchHistory;
+      const hdT = document.getElementById("prefHdThumbsToggle");
+      if (hdT) hdT.checked = userPrefs.hdThumbs;
+      const hapT = document.getElementById("prefHapticsToggle");
+      if (hapT) hapT.checked = userPrefs.hapticsEnabled;
+      const mbT = document.getElementById("prefMobileBottomNavToggle");
+      if (mbT) mbT.checked = userPrefs.mobileBottomNav;
+      const dohT = document.getElementById("prefDohBypassToggle");
+      if (dohT) dohT.checked = userPrefs.dohEnabled;
+      const swrT = document.getElementById("prefSwrCacheToggle");
+      if (swrT) swrT.checked = userPrefs.swrCache;
+      const pinInp = document.getElementById("prefStealthPinInput");
+      if (pinInp) pinInp.value = localStorage.getItem("phx_stealth_pin") || "";
+      const privRow = document.getElementById("androidPrivacyScreenRow");
+      const privToggle = document.getElementById("prefAndroidPrivacyScreenToggle");
+      if (privRow && privToggle && window.AndroidBridge && typeof window.AndroidBridge.isPrivacyScreenEnabled === "function") {
+        privRow.style.display = "flex";
+        try { privToggle.checked = Boolean(window.AndroidBridge.isPrivacyScreenEnabled()); } catch (_) {}
+      }
       syncHistoryBadges();
       applyPreferredQuality(userPrefs.preferredQuality);
       if (elSettingsDebugDetails.open) renderDebugDiagnostics();
@@ -6415,11 +7377,13 @@
       }
       state.activeView = targetView;
       elBrowseView.style.display = targetView === "browse" ? "block" : "none";
+      if (elCollectionsView) elCollectionsView.style.display = targetView === "collections" ? "block" : "none";
       elHistoryView.style.display = targetView === "history" ? "block" : "none";
       elDownloadsView.style.display = targetView === "downloads" ? "block" : "none";
       elWatchView.style.display = targetView === "watch" ? "block" : "none";
       elDownloadsNavBtn.classList.toggle("active-tab", targetView === "downloads");
       if (targetView === "history") renderHistoryView();
+      if (targetView === "collections") renderCollectionsView();
       syncDrawerActiveStates();
       syncTopbarControls();
     }
@@ -6460,7 +7424,7 @@
         .join("");
     }
 
-    async function fetchHottestFeed(page = 1) {
+    async function fetchHottestFeed(page = 1, allowSwr = false) {
       state.feedType = "hottest";
       state.currentPerformer = null;
       state.page = page;
@@ -6476,6 +7440,7 @@
       try {
         const qs = new URLSearchParams({ page: String(page) });
         if (state.selectedCc) qs.set("cc", state.selectedCc);
+        if (allowSwr && page === 1 && userPrefs.swrCache) qs.set("swr", "1");
         const resp = await fetch(apiUrl(`/api/hottest?${qs.toString()}`));
         httpSt = resp.status;
         const data = await resp.json();
@@ -6497,6 +7462,25 @@
           ? state.selectedCc.toUpperCase()
           : state.countryCode || "Auto";
         renderBrowseView();
+
+        // If served instantaneously from SWR disk snapshot, silently revalidate fresh ranks in background
+        if (data.swr_stale && page === 1) {
+          setTimeout(async () => {
+            if (state.feedType !== "hottest" || state.page !== 1) return;
+            try {
+              const liveQs = new URLSearchParams({ page: "1", live: "1" });
+              if (state.selectedCc) liveQs.set("cc", state.selectedCc);
+              const lResp = await fetch(apiUrl(`/api/hottest?${liveQs.toString()}`));
+              const lData = await lResp.json();
+              if (lResp.ok && lData.videos && lData.videos.length && state.feedType === "hottest" && state.page === 1) {
+                state.country = lData.country || state.country;
+                state.countryCode = lData.country_code || state.countryCode;
+                state.rawVideos = lData.videos;
+                if (state.activeView === "browse") renderBrowseView();
+              }
+            } catch (_) {}
+          }, 650);
+        }
       } catch (err) {
         console.error(err);
         showFeedErrorBanner(err, httpSt);
@@ -6658,9 +7642,382 @@
       return list;
     }
 
+    /* ======================================================================
+       v1.7.1: FAVORITES, COLLECTIONS, CARD QUICK MENU & HD THUMBNAILS ENGINE
+       ====================================================================== */
+    const cardVideoMap = new Map(); // vid -> video object
+    const _clientHdThumbMap = new Map(); // vid -> signed HD url
+    const _hdThumbFailedSet = new Set();
+    let _hdPendingSet = new Set();
+    let _hdBatchTimer = null;
+    let _hdObserver = null;
+
+    const collectionsState = {
+      collections: [
+        { id: "favorites", name: "Favorites", system: true, items: [] },
+        { id: "watch_later", name: "Watch Later", system: true, items: [] },
+      ],
+      activeId: "favorites",
+      favIds: new Set(),
+      wlIds: new Set(),
+      allSavedIds: new Set(),
+      actionModalVid: "",
+    };
+
+    function rebuildCollectionsSets(cols) {
+      collectionsState.collections = Array.isArray(cols) && cols.length ? cols : collectionsState.collections;
+      collectionsState.favIds = new Set();
+      collectionsState.wlIds = new Set();
+      collectionsState.allSavedIds = new Set();
+      for (const c of collectionsState.collections) {
+        for (const it of c.items || []) {
+          if (!it || !it.id) continue;
+          const id = String(it.id);
+          collectionsState.allSavedIds.add(id);
+          if (c.id === "favorites") collectionsState.favIds.add(id);
+          if (c.id === "watch_later") collectionsState.wlIds.add(id);
+          if (!cardVideoMap.has(id)) cardVideoMap.set(id, it);
+        }
+      }
+      if (!collectionsState.collections.some((c) => c.id === collectionsState.activeId)) {
+        collectionsState.activeId = "favorites";
+      }
+      const badge = document.getElementById("drawerCollectionsBadge");
+      if (badge) badge.textContent = String(collectionsState.allSavedIds.size);
+      // Sync rendered heart buttons & watch page Save button
+      document.querySelectorAll("[data-fav-vid]").forEach((btn) => {
+        const vid = btn.getAttribute("data-fav-vid") || "";
+        btn.classList.toggle("saved", collectionsState.favIds.has(vid));
+      });
+      syncWatchSaveButtonUI();
+    }
+
+    async function refreshCollectionsState() {
+      try {
+        const resp = await fetch(apiUrl("/api/collections"));
+        const data = await resp.json();
+        if (resp.ok && Array.isArray(data.collections)) {
+          rebuildCollectionsSets(data.collections);
+          if (state.activeView === "collections") renderCollectionsView();
+        }
+      } catch (_) {}
+    }
+
+    function serializeVideoForCollection(v) {
+      if (!v || !v.id) return null;
+      const vid = String(v.id);
+      return {
+        id: vid,
+        title: v.title || "Untitled",
+        thumbnail: _clientHdThumbMap.get(vid) || v.thumbnail || v.poster || "",
+        preview_video: v.preview_video || "",
+        duration: v.duration || "",
+        duration_seconds: Number(v.duration_seconds || 0),
+        uploader: v.uploader || "",
+        uploader_path: v.uploader_path || "",
+        uploader_verified: Boolean(v.uploader_verified),
+        stars: Array.isArray(v.stars) ? v.stars.slice(0, 5) : [],
+        tags: Array.isArray(v.tags) ? v.tags.slice(0, 8) : [],
+        views: Number(v.views || 0),
+        views_text: v.views_text || "",
+        likes: Number(v.likes || 0),
+        rating_percent: Number(v.rating_percent || 0),
+      };
+    }
+
+    async function toggleVideoInCollection(colId, rawVideo) {
+      const videoPayload = serializeVideoForCollection(rawVideo);
+      if (!videoPayload) return false;
+      try {
+        const resp = await fetch(apiUrl("/api/collections/toggle"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ collection_id: colId, video: videoPayload }),
+        });
+        const data = await resp.json();
+        if (!resp.ok || data.error) throw new Error(data.error || "Save failed");
+        rebuildCollectionsSets(data.collections || []);
+        const colObj = collectionsState.collections.find((c) => c.id === colId);
+        const colName = (colObj && colObj.name) || colId;
+        showAppToast(data.added ? `Saved to ${colName}` : `Removed from ${colName}`);
+        if (state.activeView === "collections") renderCollectionsView();
+        if (document.getElementById("cardActionModal").classList.contains("open")) {
+          syncCardActionModalButtons();
+        }
+        return Boolean(data.added);
+      } catch (err) {
+        showAppToast(`Save error: ${err.message}`);
+        return false;
+      }
+    }
+
+    async function createCustomCollection(name) {
+      const clean = String(name || "").trim();
+      if (!clean) return null;
+      try {
+        const resp = await fetch(apiUrl("/api/collections/create"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: clean }),
+        });
+        const data = await resp.json();
+        if (!resp.ok || data.error) throw new Error(data.error || "Could not create shelf");
+        await refreshCollectionsState();
+        showAppToast(`Created shelf "${clean}"`);
+        return data.collection || null;
+      } catch (err) {
+        showAppToast(err.message || "Error creating shelf");
+        return null;
+      }
+    }
+
+    function renderCollectionsView() {
+      const tabsRow = document.getElementById("collectionsTabsRow");
+      const gridEl = document.getElementById("collectionsGrid");
+      const countLbl = document.getElementById("collectionsCountLabel");
+      const headEl = document.getElementById("collectionsHeading");
+      const delShelfBtn = document.getElementById("deleteActiveCollectionBtn");
+      if (!tabsRow || !gridEl) return;
+
+      const activeCol =
+        collectionsState.collections.find((c) => c.id === collectionsState.activeId) ||
+        collectionsState.collections[0];
+      const items = (activeCol && activeCol.items) || [];
+      if (headEl) headEl.textContent = activeCol ? activeCol.name : "Favorites & Saved";
+      if (countLbl) countLbl.textContent = `${items.length} saved video${items.length === 1 ? "" : "s"}`;
+      if (delShelfBtn) delShelfBtn.style.display = activeCol && !activeCol.system ? "inline-flex" : "none";
+
+      tabsRow.innerHTML = collectionsState.collections
+        .map(
+          (c) =>
+            `<button type="button" class="pref-pill ${c.id === activeCol.id ? "selected" : ""}" data-col-tab="${esc(c.id)}">${esc(c.name)} (${(c.items || []).length})</button>`
+        )
+        .join("");
+
+      tabsRow.querySelectorAll("[data-col-tab]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          collectionsState.activeId = btn.getAttribute("data-col-tab") || "favorites";
+          renderCollectionsView();
+        });
+      });
+
+      if (!items.length) {
+        gridEl.innerHTML = `
+          <div class="empty-box">
+            <h3>${esc(activeCol ? activeCol.name : "Shelf")} is empty</h3>
+            <p>Tap the <strong>&vellip;</strong> menu or <strong>&hearts;</strong> heart on any video card (or long-press on mobile) to save videos without opening them!</p>
+          </div>`;
+        return;
+      }
+
+      gridEl.innerHTML = items
+        .map((v) => {
+          let card = createVideoCardHtml(v, true);
+          const remBtn = `<button type="button" class="vcard-remove-hist" data-rem-col-vid="${esc(v.id)}" title="Remove from ${esc(activeCol.name)}">&times;</button>`;
+          return card.replace("</a>", `${remBtn}</a>`);
+        })
+        .join("");
+
+      wireGridEvents(gridEl);
+      gridEl.querySelectorAll("[data-rem-col-vid]").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const vid = btn.getAttribute("data-rem-col-vid") || "";
+          const vObj = cardVideoMap.get(vid) || items.find((x) => x.id === vid);
+          if (vObj) toggleVideoInCollection(activeCol.id, vObj);
+        });
+      });
+    }
+
+    function syncWatchSaveButtonUI() {
+      const btn = document.getElementById("watchSaveBtn");
+      const lbl = document.getElementById("watchSaveBtnLabel");
+      if (!btn || !lbl) return;
+      if (state.isLocalWatch) {
+        btn.style.display = "none";
+        return;
+      }
+      btn.style.display = "inline-flex";
+      const vid = state.currentWatchId || "";
+      const isSaved = vid && collectionsState.allSavedIds.has(vid);
+      btn.classList.toggle("active-tab", Boolean(isSaved));
+      lbl.textContent = isSaved ? "Saved ♥" : "Save";
+    }
+
+    function getVideoForQuickMenu(vid) {
+      if (!vid) return null;
+      if (state.watchData && state.watchData.video && state.watchData.video.id === vid) {
+        return state.watchData.video;
+      }
+      return (
+        cardVideoMap.get(vid) ||
+        findCachedVideo(vid) ||
+        loadWatchHistoryList().find((x) => x.id === vid) ||
+        null
+      );
+    }
+
+    function syncCardActionModalButtons() {
+      const vid = collectionsState.actionModalVid;
+      if (!vid) return;
+      const inWl = collectionsState.wlIds.has(vid);
+      const inFav = collectionsState.favIds.has(vid);
+      const wlBtn = document.getElementById("camWatchLaterBtn");
+      const wlLbl = document.getElementById("camWatchLaterLabel");
+      const wlTag = document.getElementById("camWatchLaterTag");
+      if (wlBtn && wlLbl && wlTag) {
+        wlBtn.classList.toggle("active-saved", inWl);
+        wlLbl.textContent = inWl ? "Saved in Watch Later ✓" : "Save to Watch Later";
+        wlTag.textContent = inWl ? "Saved" : "Shelf";
+      }
+      const favBtn = document.getElementById("camFavoriteBtn");
+      const favLbl = document.getElementById("camFavoriteLabel");
+      const favTag = document.getElementById("camFavoriteTag");
+      if (favBtn && favLbl && favTag) {
+        favBtn.classList.toggle("active-saved", inFav);
+        favLbl.textContent = inFav ? "In Favorites ✓" : "Add to Favorites";
+        favTag.textContent = inFav ? "♥ Saved" : "♥";
+      }
+      const dlLbl = document.getElementById("camTurboDlLabel");
+      if (dlLbl) {
+        const alreadyLocal = cachedOfflineFiles.some((f) => f.id === vid);
+        dlLbl.textContent = alreadyLocal
+          ? "Saved in Offline Library ✓"
+          : `Turbo Download (${userPrefs.preferredQuality}p)`;
+      }
+      const customBox = document.getElementById("camCustomColsPills");
+      if (customBox) {
+        const customs = collectionsState.collections.filter((c) => !c.system);
+        if (!customs.length) {
+          customBox.innerHTML = `<span style="font-size:11px; color:var(--text-muted);">No custom shelves yet — click + New Shelf above.</span>`;
+        } else {
+          customBox.innerHTML = customs
+            .map((c) => {
+              const has = (c.items || []).some((it) => it.id === vid);
+              return `<button type="button" class="pref-pill ${has ? "selected" : ""}" data-cam-col="${esc(c.id)}" style="height:26px; padding:0 10px; font-size:11.3px;">${has ? "✓ " : "+ "}${esc(c.name)}</button>`;
+            })
+            .join("");
+          customBox.querySelectorAll("[data-cam-col]").forEach((b) => {
+            b.addEventListener("click", () => {
+              const cid = b.getAttribute("data-cam-col");
+              const vObj = getVideoForQuickMenu(vid);
+              if (cid && vObj) toggleVideoInCollection(cid, vObj);
+            });
+          });
+        }
+      }
+    }
+
+    function openCardActionModal(vid) {
+      const vObj = getVideoForQuickMenu(vid);
+      if (!vObj) return;
+      collectionsState.actionModalVid = String(vid);
+      const thumbEl = document.getElementById("camVideoThumb");
+      const titleEl = document.getElementById("camVideoTitle");
+      const subEl = document.getElementById("camVideoSub");
+      const perfBtn = document.getElementById("camPerformerBtn");
+      const perfLbl = document.getElementById("camPerformerLabel");
+
+      const bestThumb = _clientHdThumbMap.get(vid) || vObj.thumbnail || vObj.poster || "";
+      thumbEl.src = bestThumb ? thumbUrl(bestThumb) : "";
+      titleEl.textContent = vObj.title || "Video";
+      const creator = (vObj.stars && vObj.stars[0]) || vObj.uploader || "Pornhub";
+      subEl.textContent = [creator, vObj.duration || ""].filter(Boolean).join(" · ");
+
+      if (creator && creator !== "Pornhub") {
+        perfBtn.style.display = "flex";
+        perfLbl.textContent = `View ${creator}`;
+      } else {
+        perfBtn.style.display = "none";
+      }
+      document.getElementById("camNewColForm").style.display = "none";
+      syncCardActionModalButtons();
+      document.getElementById("cardActionModal").classList.add("open");
+    }
+
+    function closeCardActionModal() {
+      document.getElementById("cardActionModal").classList.remove("open");
+    }
+
+    // HD Card Thumbnails Batch Observer (upgrades blurry 320x180 listing thumbs to signed 640x360+ HD posters)
+    function flushPendingHdThumbs() {
+      _hdBatchTimer = null;
+      if (!userPrefs.hdThumbs || !_hdPendingSet.size) return;
+      const batch = Array.from(_hdPendingSet).slice(0, 12);
+      batch.forEach((id) => _hdPendingSet.delete(id));
+      if (_hdPendingSet.size > 0) {
+        _hdBatchTimer = setTimeout(flushPendingHdThumbs, 220);
+      }
+      fetch(apiUrl(`/api/hd_thumbs?ids=${encodeURIComponent(batch.join(","))}`))
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          const map = (data && data.thumbs) || {};
+          for (const vid of batch) {
+            const hdUrl = map[vid];
+            if (!hdUrl) {
+              _hdThumbFailedSet.add(vid);
+              continue;
+            }
+            _clientHdThumbMap.set(vid, hdUrl);
+            const targetSrc = thumbUrl(hdUrl);
+            const targetProxy = proxyThumbUrl(hdUrl);
+            const pre = new Image();
+            pre.onload = () => {
+              document.querySelectorAll(`.vcard[data-vid="${CSS.escape(vid)}"] .vcard-thumb img`).forEach((img) => {
+                img.src = targetSrc;
+                img.setAttribute("data-proxy", targetProxy);
+              });
+            };
+            pre.onerror = () => {
+              // Retry via local proxy if direct CDN image blocked
+              const prePx = new Image();
+              prePx.onload = () => {
+                document.querySelectorAll(`.vcard[data-vid="${CSS.escape(vid)}"] .vcard-thumb img`).forEach((img) => {
+                  img.src = targetProxy;
+                });
+              };
+              prePx.src = targetProxy;
+            };
+            pre.src = targetSrc;
+          }
+        })
+        .catch(() => {});
+    }
+
+    function observeGridHdThumbs(containerEl) {
+      if (!userPrefs.hdThumbs || !("IntersectionObserver" in window)) return;
+      if (!_hdObserver) {
+        _hdObserver = new IntersectionObserver(
+          (entries) => {
+            let added = false;
+            for (const ent of entries) {
+              if (!ent.isIntersecting) continue;
+              _hdObserver.unobserve(ent.target);
+              const vid = ent.target.getAttribute("data-vid") || "";
+              if (!vid || vid.startsWith("local-") || _clientHdThumbMap.has(vid) || _hdThumbFailedSet.has(vid)) continue;
+              _hdPendingSet.add(vid);
+              added = true;
+            }
+            if (added && !_hdBatchTimer) {
+              _hdBatchTimer = setTimeout(flushPendingHdThumbs, 160);
+            }
+          },
+          { rootMargin: "220px 0px" }
+        );
+      }
+      containerEl.querySelectorAll(".vcard[data-vid]").forEach((card) => {
+        const vid = card.getAttribute("data-vid") || "";
+        if (vid && !_clientHdThumbMap.has(vid)) _hdObserver.observe(card);
+      });
+    }
+
     function createVideoCardHtml(v, compactTags = false) {
-      const tSrc = thumbUrl(v.thumbnail);
-      const pSrc = proxyThumbUrl(v.thumbnail);
+      if (v && v.id) cardVideoMap.set(String(v.id), v);
+      const rawThumb = (v && v.id && _clientHdThumbMap.get(String(v.id))) || v.thumbnail;
+      const tSrc = thumbUrl(rawThumb);
+      const pSrc = proxyThumbUrl(rawThumb);
+      const isFav = v && v.id && collectionsState.favIds.has(String(v.id));
       const stars = v.stars || [];
       const tags = v.tags || [];
       const creatorLabel = stars.length > 0 ? stars[0] : v.uploader || "Pornhub";
@@ -6722,19 +8079,26 @@
             data-preview="${esc(proxiedPreview)}"
           >
             ${v.rank ? `<span class="vcard-rank">#${v.rank}</span>` : ""}
+            <button type="button" class="vcard-fav-btn ${isFav ? "saved" : ""}" data-fav-vid="${esc(v.id)}" title="Save to Favorites">&hearts;</button>
             <img src="${esc(tSrc)}" data-proxy="${esc(pSrc)}" alt="${esc(v.title)}" loading="lazy" />
             <span class="vcard-duration">${esc(v.duration || "0:00")}</span>
+            <div class="vcard-swipe-bar"></div>
           </a>
 
           <div class="vcard-info">
-            <a
-              class="vcard-title"
-              href="#watch=${encodeURIComponent(v.id)}"
-              data-open-vid="${esc(v.id)}"
-              title="${esc(v.title)}"
-            >
-              ${esc(v.title)}
-            </a>
+            <div class="vcard-title-row">
+              <a
+                class="vcard-title"
+                href="#watch=${encodeURIComponent(v.id)}"
+                data-open-vid="${esc(v.id)}"
+                title="${esc(v.title)}"
+              >
+                ${esc(v.title)}
+              </a>
+              <button type="button" class="vcard-menu-btn" data-card-menu="${esc(v.id)}" title="Video options (Download, Watch Later, Save)" aria-label="Video options">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>
+              </button>
+            </div>
 
             <div class="vcard-subrow">
               <button
@@ -6780,6 +8144,25 @@
         });
       });
 
+      containerEl.querySelectorAll("[data-fav-vid]").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const vid = btn.getAttribute("data-fav-vid") || "";
+          const vObj = getVideoForQuickMenu(vid);
+          if (vObj) toggleVideoInCollection("favorites", vObj);
+        });
+      });
+
+      containerEl.querySelectorAll("[data-card-menu]").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const vid = btn.getAttribute("data-card-menu") || "";
+          if (vid) openCardActionModal(vid);
+        });
+      });
+
       containerEl.querySelectorAll("[data-open-vid]").forEach((el) => {
         let hoverPfTimer = null;
         const vid = el.getAttribute("data-open-vid");
@@ -6792,6 +8175,15 @@
           el.addEventListener("pointerdown", () => prefetchWatchVideo(vid), { passive: true });
         }
         el.addEventListener("click", (e) => {
+          if (e.target.closest("[data-fav-vid], [data-card-menu], [data-del-hist], [data-rem-col-vid]")) {
+            e.preventDefault();
+            return;
+          }
+          const card = el.closest(".vcard");
+          if (card && Number(card.dataset.suppressClickUntil || 0) > Date.now()) {
+            e.preventDefault();
+            return;
+          }
           if (e.metaKey || e.ctrlKey || e.shiftKey || e.button === 1) return;
           e.preventDefault();
           clearTimeout(hoverPfTimer);
@@ -6799,29 +8191,135 @@
         });
       });
 
-      containerEl.querySelectorAll(".vcard-thumb[data-preview]").forEach((wrap) => {
-        const purl = wrap.getAttribute("data-preview");
-        if (!purl) return;
+      containerEl.querySelectorAll(".vcard-thumb").forEach((wrap) => {
+        const purl = wrap.getAttribute("data-preview") || "";
+        const vid = wrap.getAttribute("data-open-vid") || "";
+        const card = wrap.closest(".vcard");
+        const swipeBar = wrap.querySelector(".vcard-swipe-bar");
         let pv = null;
         let pvTimer = null;
-        wrap.addEventListener("mouseenter", () => {
-          clearTimeout(pvTimer);
-          pvTimer = setTimeout(() => {
-            if (!pv) {
-              pv = document.createElement("video");
-              pv.src = purl;
-              pv.muted = true;
-              pv.loop = true;
-              pv.playsInline = true;
-              wrap.appendChild(pv);
+
+        const ensurePreviewVideo = () => {
+          if (!pv && purl) {
+            pv = document.createElement("video");
+            pv.src = purl;
+            pv.muted = true;
+            pv.loop = true;
+            pv.playsInline = true;
+            wrap.appendChild(pv);
+          }
+          return pv;
+        };
+
+        if (purl) {
+          wrap.addEventListener("mouseenter", () => {
+            clearTimeout(pvTimer);
+            pvTimer = setTimeout(() => {
+              const vEl = ensurePreviewVideo();
+              if (vEl) vEl.play().then(() => wrap.classList.add("playing")).catch(() => {});
+            }, 110);
+          });
+          wrap.addEventListener("mouseleave", () => {
+            clearTimeout(pvTimer);
+            wrap.classList.remove("playing");
+            if (pv) pv.pause();
+          });
+        }
+
+        // Mobile Touch: Stationary Long-Press -> Quick Menu; Horizontal Swipe -> Live Scrubbing Preview!
+        let lpTimer = null;
+        let sx = 0;
+        let sy = 0;
+        let isSwipingPreview = false;
+        let didLongPress = false;
+        let swipeBaseRatio = 0.15;
+
+        wrap.addEventListener(
+          "touchstart",
+          (e) => {
+            if (e.touches.length !== 1 || e.target.closest("button")) return;
+            const t = e.touches[0];
+            sx = t.clientX;
+            sy = t.clientY;
+            isSwipingPreview = false;
+            didLongPress = false;
+            clearTimeout(lpTimer);
+            if (vid) {
+              lpTimer = setTimeout(() => {
+                lpTimer = null;
+                didLongPress = true;
+                if (card) card.dataset.suppressClickUntil = String(Date.now() + 650);
+                if (userPrefs.hapticsEnabled && navigator.vibrate) {
+                  try { navigator.vibrate(15); } catch (_) {}
+                }
+                openCardActionModal(vid);
+              }, 470);
             }
-            pv.play().then(() => wrap.classList.add("playing")).catch(() => {});
-          }, 110);
-        });
-        wrap.addEventListener("mouseleave", () => {
-          clearTimeout(pvTimer);
-          wrap.classList.remove("playing");
-          if (pv) pv.pause();
+          },
+          { passive: true }
+        );
+
+        wrap.addEventListener(
+          "touchmove",
+          (e) => {
+            if (!e.touches.length) return;
+            const t = e.touches[0];
+            const dx = t.clientX - sx;
+            const dy = t.clientY - sy;
+
+            if (!isSwipingPreview) {
+              if (Math.abs(dy) > 12 && Math.abs(dy) >= Math.abs(dx)) {
+                clearTimeout(lpTimer);
+                lpTimer = null;
+                return;
+              }
+              if (purl && Math.abs(dx) > 16 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+                clearTimeout(lpTimer);
+                lpTimer = null;
+                isSwipingPreview = true;
+                const rect = wrap.getBoundingClientRect();
+                swipeBaseRatio = rect.width > 0 ? Math.max(0, Math.min(1, (sx - rect.left) / rect.width)) : 0.2;
+                const vEl = ensurePreviewVideo();
+                if (vEl) {
+                  wrap.classList.add("playing", "swiping");
+                  vEl.play().catch(() => {});
+                }
+              }
+            }
+
+            if (isSwipingPreview) {
+              if (e.cancelable) e.preventDefault();
+              const rect = wrap.getBoundingClientRect();
+              const ratio = rect.width > 0
+                ? Math.max(0, Math.min(1, swipeBaseRatio + dx / Math.max(120, rect.width * 0.85)))
+                : 0.5;
+              if (swipeBar) swipeBar.style.width = `${(ratio * 100).toFixed(1)}%`;
+              if (pv && isFinite(pv.duration) && pv.duration > 0) {
+                pv.currentTime = ratio * pv.duration;
+              }
+            }
+          },
+          { passive: false }
+        );
+
+        const finishCardTouch = () => {
+          clearTimeout(lpTimer);
+          lpTimer = null;
+          if (isSwipingPreview) {
+            if (card) card.dataset.suppressClickUntil = String(Date.now() + 420);
+            isSwipingPreview = false;
+            wrap.classList.remove("playing", "swiping");
+            if (swipeBar) swipeBar.style.width = "0%";
+            if (pv) pv.pause();
+          } else if (didLongPress) {
+            if (card) card.dataset.suppressClickUntil = String(Date.now() + 500);
+          }
+        };
+
+        wrap.addEventListener("touchend", finishCardTouch, { passive: true });
+        wrap.addEventListener("touchcancel", finishCardTouch, { passive: true });
+        wrap.addEventListener("contextmenu", (e) => {
+          if (didLongPress || isSwipingPreview) e.preventDefault();
         });
       });
 
@@ -6856,6 +8354,8 @@
           handleTagClick(q);
         });
       });
+
+      observeGridHdThumbs(containerEl);
     }
 
     function handleTagClick(query) {
@@ -6966,7 +8466,7 @@
           }
         }
 
-        const activeJobs = jobs.filter((j) => j.status === "starting" || j.status === "downloading");
+        const activeJobs = jobs.filter((j) => j.status === "starting" || j.status === "downloading" || j.status === "queued");
         if (activeJobs.length > 0) {
           const avgPct = Math.round(
             activeJobs.reduce((acc, j) => acc + (j.percent || 0), 0) / activeJobs.length
@@ -7028,6 +8528,8 @@
                 ? `Error: ${j.error}`
                 : j.status === "cancelled"
                 ? "Cancelled"
+                : j.status === "queued"
+                ? "Queued"
                 : `${j.percent || 0}%`;
             return `
               <div class="dl-job-card">
@@ -7038,7 +8540,7 @@
                     <span>${sizeStr}</span>
                     <span>${esc(statusText)}</span>
                     ${
-                      j.status === "downloading" || j.status === "starting"
+                      j.status === "downloading" || j.status === "starting" || j.status === "queued"
                         ? `<button type="button" class="ui-btn" data-cancel-job="${esc(j.job_id)}" style="height:24px; padding:0 8px; font-size:11px;">Cancel</button>`
                         : ""
                     }
@@ -7139,14 +8641,34 @@
       });
 
       elDlFilesGrid.querySelectorAll("[data-del-local]").forEach((btn) => {
+        let confirmTimer = null;
         btn.addEventListener("click", async (e) => {
           e.stopPropagation();
+          // SEC2-B3: 2-tap confirmation to prevent accidental permanent MP4 deletion
+          if (btn.getAttribute("data-confirming") !== "1") {
+            btn.setAttribute("data-confirming", "1");
+            btn.textContent = "Confirm Delete?";
+            btn.style.background = "rgba(239,68,68,0.22)";
+            btn.style.borderColor = "rgba(239,68,68,0.6)";
+            clearTimeout(confirmTimer);
+            confirmTimer = setTimeout(() => {
+              btn.removeAttribute("data-confirming");
+              btn.textContent = "Delete";
+              btn.style.background = "";
+              btn.style.borderColor = "";
+            }, 3500);
+            return;
+          }
+          clearTimeout(confirmTimer);
           const fname = btn.getAttribute("data-del-local");
+          btn.disabled = true;
+          btn.textContent = "Deleting...";
           await fetch(apiUrl("/api/downloads/delete"), {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ filename: fname }),
           });
+          showAppToast("Deleted offline file");
           refreshDownloadsState();
         });
       });
@@ -7155,7 +8677,7 @@
     async function triggerTurboDownload(vid, quality) {
       if (!vid) return;
       try {
-        showPlayerToast(`Starting 12-thread Turbo Download (${quality}p)...`);
+        showAppToast(`Starting Turbo Download (${quality || userPrefs.preferredQuality}p)...`);
         const resp = await fetch(apiUrl("/api/downloads/start"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -7163,10 +8685,16 @@
         });
         const data = await resp.json();
         if (!resp.ok || data.error) throw new Error(data.error || "Failed");
-        showPlayerToast(`Downloading ${data.job.quality}p in background`);
+        if (data.already_exists) {
+          showAppToast(`Already saved in Offline Library (${data.job.quality}p)`);
+        } else if (data.job.status === "queued") {
+          showAppToast(`Queued ${data.job.quality}p in Download Queue`);
+        } else {
+          showAppToast(`Downloading ${data.job.quality}p in background`);
+        }
         refreshDownloadsState();
       } catch (err) {
-        showPlayerToast(`Download error: ${err.message}`);
+        showAppToast(`Download error: ${err.message}`);
       }
     }
 
@@ -7198,7 +8726,10 @@
       elVideo.load();
       elEmbedFrame.src = "about:blank";
       elScrubVideo.removeAttribute("src");
+      setAndroidKeepScreenOn(false);
       state.scrubReady = false;
+      state.scrubTimeline = null;
+      state.scrubSheetCache = null;
       state.abStart = null;
       state.abEnd = null;
       state.activeMarkers = [];
@@ -7294,13 +8825,28 @@
       elVideo.poster = fileItem.thumbnail ? thumbUrl(fileItem.thumbnail) : "";
 
       renderLocalWatchMetadata(fileItem);
+      syncWatchSaveButtonUI();
 
       const localUrl = apiUrl(fileItem.local_stream_url);
       state.streamEngine = "mp4";
       state.selectedQuality = fileItem.quality || 1080;
       elActiveQualityBadge.textContent = fileItem.quality ? `${fileItem.quality}p` : "LOCAL";
-      setupScrubPreviewSource(fileItem.local_stream_url);
-      loadStreamUrl(localUrl, "mp4", 0, true);
+      setupScrubPreviewSource(fileItem.local_stream_url, null);
+      let startSec = 0;
+      const savedLocalSec = Number(fileItem.progress_sec || 0);
+      const localDur = Number(fileItem.duration_seconds || 0);
+      if (savedLocalSec > 5 && (!localDur || savedLocalSec < localDur - 12)) {
+        startSec = savedLocalSec;
+        state.resumeGuardUntil = Date.now() + 4500;
+        showAppToast(`Resumed at ${fmtClock(startSec)}`, {
+          actionText: "Start Over",
+          onAction: () => {
+            state.resumeGuardUntil = 0;
+            elVideo.currentTime = 0;
+          },
+        });
+      }
+      loadStreamUrl(localUrl, "mp4", startSec, true);
       renderLocalSettingsMenu();
       subsOnVideoReady();
     }
@@ -7397,6 +8943,8 @@
 
       if (state.returnView === "history") {
         elBackToBrowseLabel.textContent = "Back to Watch History";
+      } else if (state.returnView === "collections") {
+        elBackToBrowseLabel.textContent = "Back to Saved Collection";
       } else if (state.feedType === "performer" && state.currentPerformer) {
         elBackToBrowseLabel.textContent = `Back to ${state.currentPerformer.name}`;
       } else if (state.feedType === "search") {
@@ -7443,12 +8991,14 @@
 
         elTopWatchPhBtn.href = v.url || phOriginalUrl;
         elMainWatchPhBtn.href = v.url || phOriginalUrl;
+        if (v.poster || v.thumbnail) _clientHdThumbMap.set(String(v.id), v.poster || v.thumbnail);
         elVideo.poster = thumbUrl(v.poster || v.thumbnail);
+        syncWatchSaveButtonUI();
 
         populateUnderPlayerInfo(v);
         renderHeatmap(data.hotspots || []);
         setupSceneMarkers(data.chapters || [], data.peak_moments || [], v.duration_seconds || 0);
-        setupScrubPreviewSource(data.streams.scrub_preview_mp4);
+        setupScrubPreviewSource(data.streams.scrub_preview_mp4, data.streams.thumbs_timeline || null);
         initStreamsAndPlay(data.streams, v.title, v.id);
         subsOnVideoReady();
         renderRelatedAndSidebar(data.related_videos || [], data.recommended_videos || []);
@@ -7729,15 +9279,21 @@
 
       setupDownloadPicker(dlList, titleStr, vid);
 
+      // SEC2-B2: Universal Smart Resume across Feed, Search, Collections & Watch History
       let startSec = 0;
-      if (state.returnView === "history") {
-        const histItem = loadWatchHistoryList().find((h) => h.id === vid);
-        if (histItem && Number(histItem.progress_sec) > 5) {
-          const d = Number(histItem.duration_seconds) || 0;
-          if (!d || histItem.progress_sec < d - 12) {
-            startSec = Number(histItem.progress_sec);
-            showPlayerToast(`Resumed at ${fmtClock(startSec)}`);
-          }
+      const histItem = loadWatchHistoryList().find((h) => h.id === vid);
+      if (histItem && Number(histItem.progress_sec) > 5) {
+        const d = Number(histItem.duration_seconds) || 0;
+        if (!d || histItem.progress_sec < d - 12) {
+          startSec = Number(histItem.progress_sec);
+          state.resumeGuardUntil = Date.now() + 4500;
+          showAppToast(`Resumed at ${fmtClock(startSec)}`, {
+            actionText: "Start Over",
+            onAction: () => {
+              state.resumeGuardUntil = 0;
+              elVideo.currentTime = 0;
+            },
+          });
         }
       }
 
@@ -7990,11 +9546,19 @@
       elHeatmapSvg.innerHTML = `<path d="M 0,100 L ${pts.join(" L ")} L 1000,100 Z" fill="rgba(255, 255, 255, 0.36)" stroke="rgba(255, 144, 0, 0.85)" stroke-width="2"/>`;
     }
 
-    function setupScrubPreviewSource(scrubMp4Path) {
+    function setupScrubPreviewSource(scrubMp4Path, thumbsTimeline = null) {
       state.scrubReady = false;
       state.scrubLoading = false;
+      state.scrubTimeline = thumbsTimeline && thumbsTimeline.url_pattern ? thumbsTimeline : null;
+      state.scrubSheetCache = state.scrubTimeline ? new Map() : null;
       state.pendingScrubSrc = scrubMp4Path ? apiUrl(scrubMp4Path) : "";
       elScrubCanvas.style.display = "none";
+
+      // Preload first sprite sheet for 0ms instant timeline hover
+      if (state.scrubTimeline) {
+        getOrLoadScrubSpriteSheet(0);
+        return;
+      }
       if (!scrubMp4Path) return;
       elScrubVideo.preload = "metadata";
       elScrubVideo.onloadedmetadata = () => {
@@ -8020,7 +9584,53 @@
       };
     }
 
+    function getOrLoadScrubSpriteSheet(sheetIdx) {
+      if (!state.scrubTimeline || !state.scrubSheetCache) return null;
+      if (state.scrubSheetCache.has(sheetIdx)) return state.scrubSheetCache.get(sheetIdx);
+      const rawUrl = String(state.scrubTimeline.url_pattern).replace(/\{0\}/g, String(sheetIdx));
+      const rec = { img: new Image(), loaded: false, failed: false };
+      state.scrubSheetCache.set(sheetIdx, rec);
+      rec.img.onload = () => {
+        rec.loaded = true;
+        if (state.scrubPendingTime !== null) {
+          const t = state.scrubPendingTime;
+          state.scrubPendingTime = null;
+          requestScrubFrame(t);
+        }
+      };
+      rec.img.onerror = () => {
+        rec.failed = true;
+      };
+      rec.img.src = proxyThumbUrl(rawUrl);
+      return rec;
+    }
+
     function requestScrubFrame(sec) {
+      if (state.scrubTimeline && state.scrubSheetCache) {
+        const sampling = Math.max(1, Number(state.scrubTimeline.sampling) || 2);
+        const cols = Math.max(1, Number(state.scrubTimeline.cols) || 5);
+        const rows = Math.max(1, Number(state.scrubTimeline.rows) || 5);
+        const perSheet = cols * rows;
+        const frameIdx = Math.max(0, Math.floor(sec / sampling));
+        const sheetIdx = Math.floor(frameIdx / perSheet);
+        const tileIdx = frameIdx % perSheet;
+        const row = Math.floor(tileIdx / cols);
+        const col = tileIdx % cols;
+        const rec = getOrLoadScrubSpriteSheet(sheetIdx);
+        if (rec && rec.loaded && rec.img.naturalWidth > 0) {
+          const tw = rec.img.naturalWidth / cols;
+          const th = rec.img.naturalHeight / rows;
+          try {
+            scrubCtx.drawImage(rec.img, col * tw, row * th, tw, th, 0, 0, 160, 90);
+            elScrubCanvas.style.display = "block";
+            return;
+          } catch (_) {}
+        } else if (rec && !rec.failed) {
+          state.scrubPendingTime = sec;
+          return;
+        }
+      }
+
       if (!state.scrubReady) {
         if (state.pendingScrubSrc && !state.scrubLoading) {
           state.scrubLoading = true;
@@ -8227,11 +9837,37 @@
        PLAYER CONTROLS, HOLD-2X & KEYBOARD SHORTCUTS
        ====================================================================== */
     let toastTimer = null;
-    function showPlayerToast(msg) {
+    let rippleLeftTimer = null;
+    let rippleRightTimer = null;
+
+    function showPlayerToast(msg, opts = null) {
+      // SEC4-B1: Route to global floating toast host whenever outside Watch view, modal open, or interactive action needed
+      if (
+        (opts && opts.actionText) ||
+        state.activeView !== "watch" ||
+        document.querySelector(".feedback-modal-backdrop.open")
+      ) {
+        showAppToast(msg, opts || {});
+        return;
+      }
       elPlayerToast.textContent = msg;
       elPlayerToast.classList.add("visible");
       clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => elPlayerToast.classList.remove("visible"), 1500);
+      toastTimer = setTimeout(() => elPlayerToast.classList.remove("visible"), 1550);
+    }
+
+    function flashSeekRipple(delta) {
+      const el = document.getElementById(delta < 0 ? "seekRippleLeft" : "seekRippleRight");
+      if (!el) return;
+      el.textContent = `${delta > 0 ? "+" : ""}${delta}s`;
+      el.classList.add("show");
+      if (delta < 0) {
+        clearTimeout(rippleLeftTimer);
+        rippleLeftTimer = setTimeout(() => el.classList.remove("show"), 420);
+      } else {
+        clearTimeout(rippleRightTimer);
+        rippleRightTimer = setTimeout(() => el.classList.remove("show"), 420);
+      }
     }
 
     function flashBezel(svgMarkup) {
@@ -8350,6 +9986,7 @@
       elPlayerStage.classList.remove("paused");
       elIconPlay.style.display = "none";
       elIconPause.style.display = "block";
+      setAndroidKeepScreenOn(true);
     });
 
     elVideo.addEventListener("pause", () => {
@@ -8357,10 +9994,30 @@
       elIconPlay.style.display = "block";
       elIconPause.style.display = "none";
       elPlayerStage.classList.remove("hide-cursor");
+      setAndroidKeepScreenOn(false);
     });
 
     elVideo.addEventListener("waiting", () => elPlayerStage.classList.add("buffering"));
-    elVideo.addEventListener("playing", () => elPlayerStage.classList.remove("buffering"));
+    elVideo.addEventListener("playing", () => {
+      elPlayerStage.classList.remove("buffering");
+      // SEC2-B6: Reset one-shot stream auto-heal guard once playback recovers cleanly
+      state.autoHealedVid = "";
+      setAndroidKeepScreenOn(true);
+      if (!state.stealthMode && "mediaSession" in navigator && typeof MediaMetadata !== "undefined") {
+        try {
+          const title = elWatchTitle.textContent || "PH-Explorer";
+          const artist =
+            (state.watchData && state.watchData.video && state.watchData.video.uploader) ||
+            (state.currentLocalItem && state.currentLocalItem.uploader) ||
+            "PH-Explorer";
+          navigator.mediaSession.metadata = new MediaMetadata({ title, artist });
+          navigator.mediaSession.setActionHandler("play", () => elVideo.play().catch(() => {}));
+          navigator.mediaSession.setActionHandler("pause", () => elVideo.pause());
+          navigator.mediaSession.setActionHandler("seekbackward", () => seekRelative(-10));
+          navigator.mediaSession.setActionHandler("seekforward", () => seekRelative(10));
+        } catch (_) {}
+      }
+    });
     elVideo.addEventListener("canplay", () => elPlayerStage.classList.remove("buffering"));
     elVideo.addEventListener("timeupdate", updateTimeAndProgress);
     elVideo.addEventListener("progress", updateTimeAndProgress);
@@ -8386,6 +10043,7 @@
     });
 
     elVideo.addEventListener("ended", () => {
+      setAndroidKeepScreenOn(false);
       if (!state.isLocalWatch && elAutoplayToggle.checked && state.watchData) {
         const nextCandidate =
           (state.watchData.recommended_videos || [])[0] ||
@@ -8430,9 +10088,13 @@
         clickTimer = null;
         const rect = elVideo.getBoundingClientRect();
         const relX = (e.clientX - rect.left) / rect.width;
-        if (relX < 0.3) seekRelative(-10);
-        else if (relX > 0.7) seekRelative(10);
-        else toggleFullscreen();
+        if (relX < 0.3) {
+          seekRelative(-10);
+          flashSeekRipple(-10);
+        } else if (relX > 0.7) {
+          seekRelative(10);
+          flashSeekRipple(10);
+        } else toggleFullscreen();
       } else {
         clickTimer = setTimeout(() => {
           clickTimer = null;
@@ -8602,6 +10264,46 @@
       elAbLoopBtn.click();
       syncMenuToolsState();
     });
+    document.getElementById("menuScreenshotBtn").addEventListener("click", () => {
+      elSettingsMenu.classList.remove("open");
+      elPlayerStage.classList.remove("menu-open");
+      elScreenshotBtn.click();
+    });
+    document.getElementById("menuExportSrtBtn").addEventListener("click", () => {
+      elSettingsMenu.classList.remove("open");
+      elPlayerStage.classList.remove("menu-open");
+      // If cues are already loaded in memory, export instant .srt Blob; otherwise request /api/subs/export_srt
+      if (subs.cues && subs.cues.length > 0) {
+        const fmtSrtTs = (sec) => {
+          const ms = Math.max(0, Math.round((Number(sec) || 0) * 1000));
+          const h = Math.floor(ms / 3600000);
+          const m = Math.floor((ms % 3600000) / 60000);
+          const s = Math.floor((ms % 60000) / 1000);
+          const r = ms % 1000;
+          return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")},${String(r).padStart(3, "0")}`;
+        };
+        const srtText = subs.cues
+          .map((c, idx) => `${idx + 1}\n${fmtSrtTs(c.start)} --> ${fmtSrtTs(Math.max(c.end, c.start + 0.4))}\n${String(c.text || "").trim()}\n`)
+          .join("\n");
+        const blob = new Blob([srtText], { type: "application/x-subrip;charset=utf-8" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `${state.currentWatchId || "subtitles"}.srt`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+        showAppToast(`Exported ${subs.cues.length} subtitle cues (.SRT)`);
+        return;
+      }
+      const ctx = subsContext();
+      if (!ctx.vkey && !ctx.file) return showAppToast("No video loaded for subtitle export");
+      const qs = new URLSearchParams({
+        source: subs.source === "ai" ? "ai" : "ph",
+        model: subs.model || "base",
+      });
+      if (ctx.file) qs.set("file", ctx.file);
+      if (ctx.vkey) qs.set("vkey", ctx.vkey);
+      window.open(apiUrl(`/api/subs/export_srt?${qs.toString()}`), "_blank");
+    });
     document.getElementById("menuPipBtn").addEventListener("click", () => {
       elSettingsMenu.classList.remove("open");
       elPlayerStage.classList.remove("menu-open");
@@ -8649,7 +10351,7 @@
         touchHoldTimer = setTimeout(() => {
           touchHoldTimer = null;
           suppressNextVideoClick = true;
-          if (navigator.vibrate) {
+          if (userPrefs.hapticsEnabled && navigator.vibrate) {
             try { navigator.vibrate(15); } catch (_) {}
           }
           startHold2x("touch");
@@ -8705,9 +10407,13 @@
         clearTimeout(singleTapTimer);
         singleTapTimer = null;
         lastTouchTapTime = 0;
-        if (relX < 0.35) seekRelative(-10);
-        else if (relX > 0.65) seekRelative(10);
-        else togglePlay();
+        if (relX < 0.35) {
+          seekRelative(-10);
+          flashSeekRipple(-10);
+        } else if (relX > 0.65) {
+          seekRelative(10);
+          flashSeekRipple(10);
+        } else togglePlay();
         showTouchControlsTemporarily();
       } else {
         lastTouchTapTime = now;
@@ -8824,55 +10530,92 @@
       }
     });
 
+    // Unified Watch View exit (SEC4-B5: consistent across UI Back, Android Hardware Back, and Browser History)
+    function leaveWatchView(pushHash = true) {
+      if (!state.stealthMode) document.title = "PH Explorer";
+      if (state.isLocalWatch) {
+        switchMainView("downloads", pushHash);
+        refreshDownloadsState();
+      } else if (state.returnView === "collections") {
+        switchMainView("collections", pushHash);
+      } else if (state.returnView === "history") {
+        switchMainView("history", pushHash);
+      } else {
+        switchMainView("browse", pushHash);
+        window.scrollTo({ top: state.savedScrollY, behavior: "instant" });
+      }
+    }
+
+    // LIFO Topmost Overlay / Modal Closer (SEC4-B3)
+    function closeTopmostOverlay() {
+      const bcastLb = document.getElementById("broadcastImgLightbox");
+      if (bcastLb && bcastLb.classList.contains("open")) {
+        bcastLb.classList.remove("open");
+        return true;
+      }
+      if (document.getElementById("cardActionModal").classList.contains("open")) {
+        closeCardActionModal();
+        return true;
+      }
+      if (document.getElementById("cmdPaletteModal").classList.contains("open")) {
+        closeCmdPalette();
+        return true;
+      }
+      if (document.getElementById("supportChatModal").classList.contains("open")) {
+        closeSupportChatModal();
+        return true;
+      }
+      if (document.getElementById("mdmModal").classList.contains("open")) {
+        closeMdmModal(false);
+        return true;
+      }
+      if (document.getElementById("libraryRepairModal").classList.contains("open")) {
+        closeLibraryRepairModal();
+        return true;
+      }
+      if (elAppSettingsModal.classList.contains("open")) {
+        closeAppSettings();
+        return true;
+      }
+      if (elUpdatePromptModal.classList.contains("open")) {
+        dismissUpdatePrompt();
+        return true;
+      }
+      if (elStealthIntroModal.classList.contains("open")) {
+        closeStealthIntro();
+        return true;
+      }
+      if (elFeedbackModal.classList.contains("open")) {
+        closeFeedbackModal();
+        return true;
+      }
+      if (elSideNavDrawer.classList.contains("open")) {
+        closeSideDrawer();
+        return true;
+      }
+      if (elShortcutsModal.classList.contains("open")) {
+        elShortcutsModal.classList.remove("open");
+        return true;
+      }
+      if (elDlQualityMenu.classList.contains("open")) {
+        elDlQualityMenu.classList.remove("open");
+        return true;
+      }
+      if (elSettingsMenu.classList.contains("open")) {
+        elSettingsMenu.classList.remove("open");
+        elPlayerStage.classList.remove("menu-open");
+        return true;
+      }
+      return false;
+    }
+
     // Android hardware Back-button navigation handler
     window.__handleAndroidBack = function () {
       if (state.stealthMode) {
         flashChoresReturnHint();
         return "handled";
       }
-      if (elSideNavDrawer.classList.contains("open")) {
-        closeSideDrawer();
-        return "handled";
-      }
-      if (document.getElementById("mdmModal").classList.contains("open")) {
-        closeMdmModal();
-        return "handled";
-      }
-      if (document.getElementById("libraryRepairModal").classList.contains("open")) {
-        closeLibraryRepairModal();
-        return "handled";
-      }
-      if (document.getElementById("supportChatModal").classList.contains("open")) {
-        closeSupportChatModal();
-        return "handled";
-      }
-      if (elAppSettingsModal.classList.contains("open")) {
-        closeAppSettings();
-        return "handled";
-      }
-      if (elUpdatePromptModal.classList.contains("open")) {
-        dismissUpdatePrompt();
-        return "handled";
-      }
-      if (elStealthIntroModal.classList.contains("open")) {
-        closeStealthIntro();
-        return "handled";
-      }
-      if (elFeedbackModal.classList.contains("open")) {
-        closeFeedbackModal();
-        return "handled";
-      }
-      if (elShortcutsModal.classList.contains("open")) {
-        elShortcutsModal.classList.remove("open");
-        return "handled";
-      }
-      if (elDlQualityMenu.classList.contains("open")) {
-        elDlQualityMenu.classList.remove("open");
-        return "handled";
-      }
-      if (elSettingsMenu.classList.contains("open")) {
-        elSettingsMenu.classList.remove("open");
-        elPlayerStage.classList.remove("menu-open");
+      if (closeTopmostOverlay()) {
         return "handled";
       }
       if (elPlayerStage.classList.contains("pseudo-fullscreen")) {
@@ -8884,15 +10627,10 @@
         return "handled";
       }
       if (state.activeView === "watch") {
-        destroyActiveMedia();
-        if (state.returnView === "history") {
-          switchMainView("history", true);
-        } else {
-          switchMainView("browse", true);
-        }
+        leaveWatchView(true);
         return "handled";
       }
-      if (state.activeView === "downloads" || state.activeView === "history") {
+      if (state.activeView === "downloads" || state.activeView === "history" || state.activeView === "collections") {
         switchMainView("browse", true);
         return "handled";
       }
@@ -9250,9 +10988,18 @@
       }
     });
 
+    document.getElementById("classicCollectionsBtn").addEventListener("click", () => {
+      if (state.activeView === "collections") {
+        switchMainView("browse", true);
+      } else {
+        switchMainView("collections", true);
+        refreshCollectionsState();
+      }
+    });
+
     elClassicSettingsBtn.addEventListener("click", openAppSettings);
 
-    // Side Drawer Wiring
+    // Side Drawer & Mobile Bottom Nav Wiring
     elNavDrawerToggleBtn.addEventListener("click", openSideDrawer);
     elCloseSideDrawerBtn.addEventListener("click", closeSideDrawer);
     elSideNavBackdrop.addEventListener("click", closeSideDrawer);
@@ -9263,6 +11010,35 @@
     elDrawerHomeBtn.addEventListener("click", () => {
       closeSideDrawer();
       resetToHottest();
+    });
+    document.getElementById("drawerCollectionsBtn").addEventListener("click", () => {
+      closeSideDrawer();
+      switchMainView("collections", true);
+      refreshCollectionsState();
+    });
+    document.getElementById("drawerCmdPaletteBtn").addEventListener("click", () => {
+      closeSideDrawer();
+      openCmdPalette();
+    });
+    document.querySelectorAll("#mobileBottomNav [data-mbnav]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const target = btn.getAttribute("data-mbnav");
+        if (target === "menu") {
+          openSideDrawer();
+          return;
+        }
+        closeSideDrawer();
+        if (target === "browse") resetToHottest();
+        else if (target === "collections") {
+          switchMainView("collections", true);
+          refreshCollectionsState();
+        } else if (target === "downloads") {
+          switchMainView("downloads", true);
+          refreshDownloadsState();
+        } else if (target === "history") {
+          switchMainView("history", true);
+        }
+      });
     });
     elDrawerHistoryBtn.addEventListener("click", () => {
       closeSideDrawer();
@@ -9354,6 +11130,187 @@
       localStorage.setItem("phx_save_search_hist", userPrefs.saveSearchHistory ? "1" : "0");
     });
 
+    document.getElementById("prefHdThumbsToggle").addEventListener("change", (e) => {
+      userPrefs.hdThumbs = Boolean(e.target.checked);
+      localStorage.setItem("phx_hd_thumbs", userPrefs.hdThumbs ? "1" : "0");
+      if (userPrefs.hdThumbs && state.activeView === "browse") observeGridHdThumbs(elBrowseGrid);
+    });
+
+    document.getElementById("prefHapticsToggle").addEventListener("change", (e) => {
+      userPrefs.hapticsEnabled = Boolean(e.target.checked);
+      localStorage.setItem("phx_haptics", userPrefs.hapticsEnabled ? "1" : "0");
+      showAppToast(userPrefs.hapticsEnabled ? "Touch haptic vibration enabled" : "Touch haptic vibration disabled");
+    });
+
+    document.getElementById("prefMobileBottomNavToggle").addEventListener("change", (e) => {
+      userPrefs.mobileBottomNav = Boolean(e.target.checked);
+      localStorage.setItem("phx_mobile_bnav", userPrefs.mobileBottomNav ? "1" : "0");
+      document.body.classList.toggle("mobile-bnav-on", userPrefs.mobileBottomNav);
+    });
+
+    document.getElementById("saveStealthPinBtn").addEventListener("click", () => {
+      const val = (document.getElementById("prefStealthPinInput").value || "").trim();
+      if (val) {
+        localStorage.setItem("phx_stealth_pin", val);
+        showAppToast("Stealth Mode Unlock PIN saved!");
+      } else {
+        localStorage.removeItem("phx_stealth_pin");
+        showAppToast("Stealth Mode PIN cleared (Off)");
+      }
+    });
+
+    document.getElementById("prefAndroidPrivacyScreenToggle").addEventListener("change", (e) => {
+      if (window.AndroidBridge && typeof window.AndroidBridge.setPrivacyScreen === "function") {
+        try {
+          window.AndroidBridge.setPrivacyScreen(Boolean(e.target.checked));
+          showAppToast(e.target.checked ? "Android Recents Privacy Screen enabled" : "Android Recents Privacy Screen disabled");
+        } catch (_) {}
+      }
+    });
+
+    document.getElementById("prefDohBypassToggle").addEventListener("change", async (e) => {
+      const want = Boolean(e.target.checked);
+      try {
+        const resp = await fetch(apiUrl("/api/net_config"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ doh_enabled: want }),
+        });
+        const data = await resp.json();
+        if (resp.ok) {
+          userPrefs.dohEnabled = Boolean(data.doh_enabled);
+          showAppToast(userPrefs.dohEnabled ? "DNS-over-HTTPS (DoH) Bypass enabled!" : "DNS-over-HTTPS Bypass disabled");
+        }
+      } catch (_) {}
+    });
+
+    document.getElementById("prefSwrCacheToggle").addEventListener("change", async (e) => {
+      const want = Boolean(e.target.checked);
+      userPrefs.swrCache = want;
+      localStorage.setItem("phx_swr_cache", want ? "1" : "0");
+      try {
+        await fetch(apiUrl("/api/net_config"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ swr_enabled: want }),
+        });
+      } catch (_) {}
+    });
+
+    // Collections View & Card Quick-Action Modal Wiring
+    document.getElementById("collectionsBackBtn").addEventListener("click", () => switchMainView("browse", true));
+    document.getElementById("newCollectionInlineForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const inp = document.getElementById("newCollectionNameInput");
+      const name = inp.value.trim();
+      if (!name) return;
+      const created = await createCustomCollection(name);
+      if (created && created.id) {
+        inp.value = "";
+        collectionsState.activeId = created.id;
+        renderCollectionsView();
+      }
+    });
+    document.getElementById("deleteActiveCollectionBtn").addEventListener("click", async () => {
+      const cid = collectionsState.activeId;
+      const col = collectionsState.collections.find((c) => c.id === cid);
+      if (!col || col.system) return;
+      try {
+        const resp = await fetch(apiUrl("/api/collections/delete"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: cid }),
+        });
+        if (resp.ok) {
+          collectionsState.activeId = "favorites";
+          await refreshCollectionsState();
+          showAppToast(`Deleted shelf "${col.name}"`);
+        }
+      } catch (_) {}
+    });
+    document.getElementById("turboDlCollectionBtn").addEventListener("click", async () => {
+      const col = collectionsState.collections.find((c) => c.id === collectionsState.activeId);
+      const items = (col && col.items) || [];
+      if (!items.length) return showAppToast("No videos in this shelf to download");
+      const pending = items.filter((v) => v.id && !cachedOfflineFiles.some((f) => f.id === v.id)).slice(0, 8);
+      if (!pending.length) return showAppToast("All videos in this shelf are already in Offline Library!");
+      showAppToast(`Queueing ${pending.length} video(s) for Turbo Download...`);
+      for (const v of pending) {
+        await triggerTurboDownload(v.id, userPrefs.preferredQuality);
+      }
+    });
+
+    document.getElementById("watchSaveBtn").addEventListener("click", () => {
+      if (state.currentWatchId && !state.isLocalWatch) {
+        openCardActionModal(state.currentWatchId);
+      }
+    });
+
+    document.getElementById("closeCardActionModalBtn").addEventListener("click", closeCardActionModal);
+    document.getElementById("cardActionModal").addEventListener("click", (e) => {
+      if (e.target === document.getElementById("cardActionModal")) closeCardActionModal();
+    });
+    document.getElementById("camTurboDlBtn").addEventListener("click", () => {
+      const vid = collectionsState.actionModalVid;
+      closeCardActionModal();
+      if (vid) triggerTurboDownload(vid, userPrefs.preferredQuality);
+    });
+    document.getElementById("camWatchLaterBtn").addEventListener("click", () => {
+      const vid = collectionsState.actionModalVid;
+      const vObj = getVideoForQuickMenu(vid);
+      if (vObj) toggleVideoInCollection("watch_later", vObj);
+    });
+    document.getElementById("camFavoriteBtn").addEventListener("click", () => {
+      const vid = collectionsState.actionModalVid;
+      const vObj = getVideoForQuickMenu(vid);
+      if (vObj) toggleVideoInCollection("favorites", vObj);
+    });
+    document.getElementById("camToggleNewColBtn").addEventListener("click", () => {
+      const form = document.getElementById("camNewColForm");
+      const show = form.style.display === "none";
+      form.style.display = show ? "flex" : "none";
+      if (show) document.getElementById("camNewColInput").focus();
+    });
+    document.getElementById("camNewColForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const inp = document.getElementById("camNewColInput");
+      const name = inp.value.trim();
+      if (!name) return;
+      const created = await createCustomCollection(name);
+      if (created && created.id) {
+        inp.value = "";
+        document.getElementById("camNewColForm").style.display = "none";
+        const vObj = getVideoForQuickMenu(collectionsState.actionModalVid);
+        if (vObj) await toggleVideoInCollection(created.id, vObj);
+      }
+    });
+    document.getElementById("camPerformerBtn").addEventListener("click", () => {
+      const vid = collectionsState.actionModalVid;
+      const vObj = getVideoForQuickMenu(vid);
+      closeCardActionModal();
+      if (!vObj) return;
+      const star = vObj.stars && vObj.stars[0];
+      if (star) openPerformerFeed({ path: "", name: star }, 1);
+      else if (vObj.uploader) openPerformerFeed({ path: vObj.uploader_path || "", name: vObj.uploader }, 1);
+    });
+    document.getElementById("camCopyLinkBtn").addEventListener("click", async () => {
+      const vid = collectionsState.actionModalVid;
+      closeCardActionModal();
+      if (!vid) return;
+      const url = `https://www.pornhub.com/view_video.php?viewkey=${encodeURIComponent(vid)}`;
+      try {
+        await navigator.clipboard.writeText(url);
+      } catch (_) {
+        const ta = document.createElement("textarea");
+        ta.value = url;
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand("copy"); } catch (__) {}
+        document.body.removeChild(ta);
+      }
+      showAppToast("Pornhub video link copied!");
+    });
+
     document.getElementById("settingsClearWatchHistBtn").addEventListener("click", () => {
       saveWatchHistoryList([]);
       if (state.activeView === "history") renderHistoryView();
@@ -9403,16 +11360,208 @@
       if (e.target === elUpdatePromptModal) dismissUpdatePrompt();
     });
 
-    // Global Escape to close drawer / modals cleanly
+    // 1-Click In-App Self-Updater (Desktop ZIP hot-update & Android native APK installer)
+    window.__onApkUpdateProgress = function (pct, statusText) {
+      const box = document.getElementById("inAppUpdateStatusBox");
+      const btn = document.getElementById("inAppSelfUpdateBtn");
+      if (!box) return;
+      box.style.display = "block";
+      box.textContent = statusText || `Downloading update... ${pct}%`;
+      if (btn && pct >= 100) {
+        btn.disabled = false;
+        btn.textContent = "Install Prompt Opened";
+      }
+    };
+
+    document.getElementById("inAppSelfUpdateBtn").addEventListener("click", async () => {
+      const btn = document.getElementById("inAppSelfUpdateBtn");
+      const box = document.getElementById("inAppUpdateStatusBox");
+      box.style.display = "block";
+      if (window.AndroidBridge && typeof window.AndroidBridge.downloadAndInstallApk === "function") {
+        let apkUrl = latestUpdateInfo && latestUpdateInfo.apk_download_url;
+        if (!apkUrl) {
+          box.textContent = "Locating Android APK release asset...";
+          try {
+            const r = await fetch(apiUrl("/api/update_check?force=1"));
+            const d = await r.json();
+            apkUrl = d.apk_download_url || "";
+          } catch (_) {}
+        }
+        if (!apkUrl) {
+          box.textContent = "APK asset not ready yet — opening GitHub Releases...";
+          window.open(GITHUB_RELEASES_URL, "_blank");
+          return;
+        }
+        btn.disabled = true;
+        btn.textContent = "Downloading APK...";
+        box.textContent = "Starting Android APK download...";
+        try {
+          window.AndroidBridge.downloadAndInstallApk(apkUrl);
+        } catch (err) {
+          btn.disabled = false;
+          btn.textContent = "Update Now (1-Click)";
+          box.textContent = `APK updater error: ${err.message || err}`;
+        }
+        return;
+      }
+
+      btn.disabled = true;
+      btn.textContent = "Updating...";
+      box.textContent = "Downloading & verifying latest PH-Explorer Desktop release from GitHub...";
+      try {
+        const resp = await fetch(apiUrl("/api/self_update"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        });
+        const data = await resp.json();
+        if (!resp.ok || data.error) throw new Error(data.error || "Self-update failed");
+        box.style.color = "#86efac";
+        box.textContent = data.already_up_to_date
+          ? `Already on latest version (${data.latest_tag || "v" + APP_VERSION})!`
+          : `Updated ${data.updated_files} files to ${data.latest_tag}! Reloading UI...`;
+        if (!data.already_up_to_date) {
+          setTimeout(() => window.location.reload(), 1100);
+        } else {
+          btn.disabled = false;
+          btn.textContent = "Up to Date";
+        }
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = "Update Now (1-Click)";
+        box.style.color = "#fecaca";
+        box.textContent = `Update failed: ${err.message || err}`;
+      }
+    });
+
+    /* ======================================================================
+       v1.7.1: COMMAND PALETTE (Ctrl+K / Cmd+K) & LIFO ESCAPE STACK
+       ====================================================================== */
+    const elCmdPaletteModal = document.getElementById("cmdPaletteModal");
+    const elCmdPaletteInput = document.getElementById("cmdPaletteInput");
+    const elCmdPaletteList = document.getElementById("cmdPaletteList");
+    let cmdFocusIdx = 0;
+    let cmdCurrentItems = [];
+
+    function buildCmdPaletteItems(qRaw) {
+      const q = (qRaw || "").trim().toLowerCase();
+      const base = [
+        { label: "Go to Hottest Feed", tag: "View", run: () => resetToHottest() },
+        { label: `Open Favorites & Saved (${collectionsState.allSavedIds.size})`, tag: "Shelf", run: () => { switchMainView("collections", true); refreshCollectionsState(); } },
+        { label: `Open Offline Library & Downloads (${cachedOfflineFiles.length})`, tag: "Library", run: () => { switchMainView("downloads", true); refreshDownloadsState(); } },
+        { label: "Open Watch History", tag: "History", run: () => switchMainView("history", true) },
+        { label: "Import Local Video / Batch Scan Folder", tag: "MDM", run: () => openMdmModal(null) },
+        { label: "Open Official Support Chat (UID)", tag: "Support", run: () => openSupportChatModal() },
+        { label: "Open Explorer Settings", tag: "Settings", run: () => openAppSettings() },
+        { label: 'Activate Boss-Key "Household Chores" Hide', tag: "Esc×2", run: () => toggleStealthMode() },
+      ];
+      for (const f of cachedOfflineFiles.slice(0, 40)) {
+        base.push({
+          label: f.title || f.filename,
+          tag: `Offline ${f.quality ? f.quality + "p" : "MP4"}`,
+          run: () => openLocalWatchPlayer(f),
+        });
+      }
+      for (const c of collectionsState.collections) {
+        for (const v of (c.items || []).slice(0, 30)) {
+          base.push({
+            label: v.title || v.id,
+            tag: c.name,
+            run: () => openWatchPlayer(v.id),
+          });
+        }
+      }
+      const filtered = q
+        ? base.filter((it) => `${it.label} ${it.tag}`.toLowerCase().includes(q))
+        : base.slice(0, 10);
+      if (q.length >= 2) {
+        filtered.unshift({
+          label: `Search Pornhub for "${qRaw.trim()}"`,
+          tag: "Search PH",
+          run: () => {
+            elSearchModeSelect.value = "global";
+            syncTopbarControls();
+            elSearchInput.value = qRaw.trim();
+            elSearchClearBtn.classList.add("visible");
+            fetchGlobalSearch(qRaw.trim(), 1);
+          },
+        });
+      }
+      return filtered.slice(0, 18);
+    }
+
+    function renderCmdPaletteResults() {
+      cmdCurrentItems = buildCmdPaletteItems(elCmdPaletteInput.value);
+      cmdFocusIdx = Math.min(Math.max(0, cmdFocusIdx), Math.max(0, cmdCurrentItems.length - 1));
+      elCmdPaletteList.innerHTML = cmdCurrentItems
+        .map(
+          (it, idx) => `
+          <button type="button" class="cmd-item-btn ${idx === cmdFocusIdx ? "focused" : ""}" data-cmd-idx="${idx}">
+            <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(it.label)}</span>
+            <span class="cmd-item-tag">${esc(it.tag)}</span>
+          </button>`
+        )
+        .join("");
+      elCmdPaletteList.querySelectorAll("[data-cmd-idx]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const idx = Number(btn.getAttribute("data-cmd-idx"));
+          const chosen = cmdCurrentItems[idx];
+          closeCmdPalette();
+          if (chosen && chosen.run) chosen.run();
+        });
+      });
+    }
+
+    function openCmdPalette() {
+      if (state.stealthMode) return;
+      elCmdPaletteInput.value = "";
+      cmdFocusIdx = 0;
+      renderCmdPaletteResults();
+      elCmdPaletteModal.classList.add("open");
+      setTimeout(() => elCmdPaletteInput.focus(), 20);
+    }
+
+    function closeCmdPalette() {
+      elCmdPaletteModal.classList.remove("open");
+    }
+
+    elCmdPaletteModal.addEventListener("click", (e) => {
+      if (e.target === elCmdPaletteModal) closeCmdPalette();
+    });
+    elCmdPaletteInput.addEventListener("input", () => {
+      cmdFocusIdx = 0;
+      renderCmdPaletteResults();
+    });
+    elCmdPaletteInput.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        cmdFocusIdx = (cmdFocusIdx + 1) % Math.max(1, cmdCurrentItems.length);
+        renderCmdPaletteResults();
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        cmdFocusIdx = (cmdFocusIdx - 1 + Math.max(1, cmdCurrentItems.length)) % Math.max(1, cmdCurrentItems.length);
+        renderCmdPaletteResults();
+      } else if (e.key === "Enter" && cmdCurrentItems[cmdFocusIdx]) {
+        e.preventDefault();
+        const chosen = cmdCurrentItems[cmdFocusIdx];
+        closeCmdPalette();
+        chosen.run();
+      }
+    });
+
+    // Global Ctrl+K & LIFO Escape to close topmost overlay cleanly (SEC4-B3)
     document.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        if (state.stealthMode) return;
+        e.preventDefault();
+        if (elCmdPaletteModal.classList.contains("open")) closeCmdPalette();
+        else openCmdPalette();
+        return;
+      }
       if (e.key === "Escape" && !state.stealthMode) {
-        if (elSideNavDrawer.classList.contains("open")) closeSideDrawer();
-        if (elAppSettingsModal.classList.contains("open")) closeAppSettings();
-        if (elUpdatePromptModal.classList.contains("open")) dismissUpdatePrompt();
-        if (document.getElementById("mdmModal").classList.contains("open")) closeMdmModal();
-        if (document.getElementById("libraryRepairModal").classList.contains("open")) closeLibraryRepairModal();
-        if (document.getElementById("supportChatModal").classList.contains("open")) closeSupportChatModal();
-        if (elDlQualityMenu.classList.contains("open")) elDlQualityMenu.classList.remove("open");
+        if (closeTopmostOverlay()) {
+          e.stopPropagation();
+        }
       }
     });
 
@@ -9451,6 +11600,8 @@
     const elMdmSubmitBtn = document.getElementById("mdmSubmitBtn");
 
     const mdmState = {
+      importTab: "single", // 'single' | 'folder'
+      batchScannedFiles: [],
       editingExistingFilename: "",
       sourcePath: "",
       isStagedUpload: false,
@@ -9460,6 +11611,29 @@
       selectedPhId: "",
       busy: false,
     };
+
+    function applyMdmImportTabUI(tab) {
+      mdmState.importTab = tab === "folder" ? "folder" : "single";
+      document.querySelectorAll("#mdmImportModeTabs [data-mdm-tab]").forEach((b) => {
+        b.classList.toggle("selected", b.getAttribute("data-mdm-tab") === mdmState.importTab);
+      });
+      const isFolder = mdmState.importTab === "folder" && !mdmState.editingExistingFilename;
+      document.getElementById("mdmBatchFolderSection").style.display = isFolder ? "flex" : "none";
+      document.querySelectorAll("#mdmModal .mdm-section:not(#mdmBatchFolderSection)").forEach((sec) => {
+        sec.style.display = isFolder ? "none" : "flex";
+      });
+      if (isFolder) {
+        elMdmSubmitBtn.textContent = "Batch Import Selected Videos";
+      } else {
+        elMdmSubmitBtn.textContent = mdmState.editingExistingFilename
+          ? "Save Metadata Changes"
+          : "Import to Offline Library";
+      }
+    }
+
+    document.querySelectorAll("#mdmImportModeTabs [data-mdm-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => applyMdmImportTabUI(btn.getAttribute("data-mdm-tab")));
+    });
 
     function extractViewkeyFromInputJs(val) {
       const s = String(val || "").trim();
@@ -9527,6 +11701,8 @@
       mdmState.selectedPhId = "";
 
       const isAndroidEnv = Boolean(window.AndroidBridge);
+      document.getElementById("mdmImportModeTabs").style.display =
+        existingItem || isAndroidEnv ? "none" : "inline-flex";
       elMdmBrowsePcBtn.style.display = isAndroidEnv ? "none" : "inline-flex";
       document.getElementById("mdmPastePathRow").style.display = isAndroidEnv ? "none" : "flex";
       elMdmUploadFallbackBtn.classList.toggle("ui-btn-primary", isAndroidEnv);
@@ -9601,13 +11777,101 @@
         elMdmSubmitBtn.textContent = "Import to Offline Library";
       }
 
+      applyMdmImportTabUI(existingItem ? "single" : mdmState.importTab);
       syncMdmThumbPreview();
       elMdmModal.classList.add("open");
     }
 
-    function closeMdmModal() {
+    function closeMdmModal(imported = false) {
       elMdmModal.classList.remove("open");
+      // SEC2-B5: Clean up orphaned temp browser upload if user cancels MDM without importing
+      if (!imported && mdmState.isStagedUpload && mdmState.sourcePath) {
+        const orphanPath = mdmState.sourcePath;
+        mdmState.isStagedUpload = false;
+        mdmState.sourcePath = "";
+        fetch(apiUrl("/api/library/cleanup_staging"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path: orphanPath }),
+        }).catch(() => {});
+      }
     }
+
+    // MDM Batch Folder Picker & Scanner (v1.7.1)
+    async function runMdmFolderScan(folderPath) {
+      const p = String(folderPath || "").trim();
+      if (!p) return;
+      const stEl = document.getElementById("mdmBatchFolderStatus");
+      const listEl = document.getElementById("mdmBatchFolderList");
+      setMdmError("");
+      stEl.style.display = "block";
+      stEl.textContent = `Scanning "${p}" for video files...`;
+      listEl.style.display = "none";
+      try {
+        const resp = await fetch(apiUrl("/api/library/scan_folder"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ folder: p }),
+        });
+        const data = await resp.json();
+        if (!resp.ok || data.error) throw new Error(data.error || "Folder scan failed");
+        mdmState.batchScannedFiles = data.files || [];
+        if (!mdmState.batchScannedFiles.length) {
+          stEl.textContent = "No unindexed video files (.mp4, .mkv, .webm, .mov) found in that folder.";
+          return;
+        }
+        stEl.textContent = `Found ${mdmState.batchScannedFiles.length} video file(s) ready to import:`;
+        listEl.style.display = "flex";
+        listEl.innerHTML = mdmState.batchScannedFiles
+          .map(
+            (f, i) => `
+            <label class="mdm-folder-row">
+              <span style="display:flex; align-items:center; gap:8px; min-width:0;">
+                <input type="checkbox" data-batch-file-idx="${i}" checked style="accent-color:var(--accent);" />
+                <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(f.suggested_title || f.filename)}</span>
+              </span>
+              <span style="font-size:11px; color:var(--text-muted); flex-shrink:0;">${f.guessed_viewkey ? `<strong style="color:var(--accent);">PH ID</strong> · ` : ""}${formatBytes(f.size_bytes)}</span>
+            </label>`
+          )
+          .join("");
+      } catch (err) {
+        stEl.style.display = "none";
+        setMdmError(err.message || String(err));
+      }
+    }
+
+    document.getElementById("mdmPickFolderBtn").addEventListener("click", async () => {
+      if (mdmState.busy) return;
+      mdmState.busy = true;
+      const btn = document.getElementById("mdmPickFolderBtn");
+      const orig = btn.textContent;
+      btn.textContent = "Opening Picker...";
+      btn.disabled = true;
+      try {
+        const resp = await fetch(apiUrl("/api/library/pick_folder"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        });
+        const data = await resp.json();
+        if (resp.ok && !data.cancelled && data.folder) {
+          document.getElementById("mdmBatchFolderInput").value = data.folder;
+          await runMdmFolderScan(data.folder);
+        } else if (data.error) {
+          setMdmError(data.error);
+        }
+      } catch (err) {
+        setMdmError(err.message || String(err));
+      } finally {
+        mdmState.busy = false;
+        btn.textContent = orig;
+        btn.disabled = false;
+      }
+    });
+
+    document.getElementById("mdmScanFolderBtn").addEventListener("click", () => {
+      runMdmFolderScan(document.getElementById("mdmBatchFolderInput").value);
+    });
 
     function applyProbedFileToMdm(data) {
       setMdmError("");
@@ -9877,6 +12141,48 @@
 
     elMdmSubmitBtn.addEventListener("click", async () => {
       if (mdmState.busy) return;
+      if (mdmState.importTab === "folder" && !mdmState.editingExistingFilename) {
+        const selectedPaths = [];
+        document.querySelectorAll("#mdmBatchFolderList [data-batch-file-idx]:checked").forEach((cb) => {
+          const idx = Number(cb.getAttribute("data-batch-file-idx"));
+          if (mdmState.batchScannedFiles[idx]) selectedPaths.push(mdmState.batchScannedFiles[idx].path);
+        });
+        if (!selectedPaths.length) {
+          setMdmError("Scan a folder and check at least one video file to batch import.");
+          return;
+        }
+        mdmState.busy = true;
+        const origText = elMdmSubmitBtn.textContent;
+        elMdmSubmitBtn.textContent = `Importing ${selectedPaths.length} Video(s)...`;
+        elMdmSubmitBtn.disabled = true;
+        setMdmError("");
+        try {
+          const resp = await fetch(apiUrl("/api/library/batch_import"), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              paths: selectedPaths,
+              transfer_mode: document.getElementById("mdmBatchMoveToggle").checked ? "move" : "copy",
+              generate_thumbs: document.getElementById("mdmBatchGenThumbsToggle").checked,
+              fetch_ph_meta: document.getElementById("mdmBatchFetchPhToggle").checked,
+            }),
+          });
+          const data = await resp.json();
+          if (!resp.ok || data.error) throw new Error(data.error || "Batch import failed");
+          closeMdmModal(true);
+          await refreshDownloadsState();
+          switchMainView("downloads", true);
+          showAppToast(`Batch imported ${data.imported} video(s) into Offline Library!`);
+        } catch (err) {
+          setMdmError(err.message || String(err));
+        } finally {
+          mdmState.busy = false;
+          elMdmSubmitBtn.textContent = origText;
+          elMdmSubmitBtn.disabled = false;
+        }
+        return;
+      }
+
       if (!mdmState.editingExistingFilename && !mdmState.sourcePath) {
         setMdmError("Please select a local video file in Step 1 first.");
         return;
@@ -9916,7 +12222,7 @@
         const data = await resp.json();
         if (!resp.ok || data.error) throw new Error(data.error || "Import failed");
 
-        closeMdmModal();
+        closeMdmModal(true);
         await refreshDownloadsState();
 
         if (
@@ -9948,10 +12254,10 @@
     });
 
     document.getElementById("openMdmModalBtn").addEventListener("click", () => openMdmModal(null));
-    document.getElementById("closeMdmModalBtn").addEventListener("click", closeMdmModal);
-    document.getElementById("cancelMdmBtn").addEventListener("click", closeMdmModal);
+    document.getElementById("closeMdmModalBtn").addEventListener("click", () => closeMdmModal(false));
+    document.getElementById("cancelMdmBtn").addEventListener("click", () => closeMdmModal(false));
     elMdmModal.addEventListener("click", (e) => {
-      if (e.target === elMdmModal) closeMdmModal();
+      if (e.target === elMdmModal) closeMdmModal(false);
     });
     document.getElementById("editLocalWatchMetaBtn").addEventListener("click", () => {
       if (state.isLocalWatch && state.currentLocalItem) {
@@ -10104,6 +12410,8 @@
       const perfTarget = state.currentPerformer || state.lastPerformerReq;
       if (state.activeView === "history") {
         renderHistoryView();
+      } else if (state.activeView === "collections") {
+        refreshCollectionsState();
       } else if (state.activeView === "downloads") {
         refreshDownloadsState();
       } else if (state.activeView === "watch" && state.currentWatchId && !state.isLocalWatch) {
@@ -10137,18 +12445,7 @@
     elEscalateSearchBtn.addEventListener("click", runGlobalSearchFromFilter);
     elBrandHome.addEventListener("click", resetToHottest);
 
-    elBackToBrowseBtn.addEventListener("click", () => {
-      if (!state.stealthMode) document.title = "PH Explorer";
-      if (state.isLocalWatch) {
-        switchMainView("downloads", true);
-        refreshDownloadsState();
-      } else if (state.returnView === "history") {
-        switchMainView("history", true);
-      } else {
-        switchMainView("browse", true);
-        window.scrollTo({ top: state.savedScrollY, behavior: "instant" });
-      }
-    });
+    elBackToBrowseBtn.addEventListener("click", () => leaveWatchView(true));
 
     elPrevPageBtn.addEventListener("click", () => {
       if (state.page <= 1) return;
@@ -10186,14 +12483,12 @@
       if (m) {
         openWatchPlayer(decodeURIComponent(m[1]), false);
       } else if (state.activeView === "watch") {
-        if (!state.stealthMode) document.title = "PH Explorer";
-        switchMainView("browse", false);
+        leaveWatchView(false);
       }
     });
 
-    // Boot
     /* ======================================================================
-       v1.7.0: ANONYMOUS UID SUPPORT CHAT & OFFICIAL DEV CONSOLE CONTROLLER
+       v1.7.1: ANONYMOUS UID SUPPORT CHAT, COPY MESSAGE, BROADCAST & AGENT CONSOLE
        ====================================================================== */
     const elSupportChatModal = document.getElementById("supportChatModal");
     const elSupportModalCard = document.getElementById("supportModalCard");
@@ -10207,12 +12502,22 @@
     const supportState = {
       enabled: false,
       uid: "",
+      isMasterAdmin: false,
+      isSupportAgent: false,
       isOfficialAdmin: false,
       relayConfigured: false,
       unreadUser: 0,
       unreadAdmin: 0,
+      broadcast: null,
       activeTab: "user", // 'user' | 'admin'
+      adminFilter: "open", // 'open' | 'unread' | 'archived'
       adminSelectedUid: "",
+      adminSelectedIsAgent: false,
+      adminSelectedArchived: false,
+      userMessages: [],
+      userLastMsgId: 0,
+      adminThreadMessages: [],
+      adminLastMsgId: 0,
       bgTimer: null,
       liveTimer: null,
       busy: false,
@@ -10239,13 +12544,14 @@
       });
     }
 
-    async function copyUidText(uidStr, triggerBtn = null) {
-      if (!uidStr) return;
+    async function copyRawTextToClipboard(str, triggerBtn = null, toastMsg = "") {
+      if (str == null) return;
+      const text = String(str);
       try {
-        await navigator.clipboard.writeText(uidStr);
+        await navigator.clipboard.writeText(text);
       } catch (_) {
         const ta = document.createElement("textarea");
-        ta.value = uidStr;
+        ta.value = text;
         document.body.appendChild(ta);
         ta.select();
         try { document.execCommand("copy"); } catch (__) {}
@@ -10254,10 +12560,164 @@
       if (triggerBtn) {
         const orig = triggerBtn.textContent;
         triggerBtn.textContent = "Copied!";
-        setTimeout(() => { triggerBtn.textContent = orig; }, 1400);
+        setTimeout(() => { triggerBtn.textContent = orig; }, 1350);
       }
-      showPlayerToast(`Copied ${uidStr}`);
+      if (toastMsg) showAppToast(toastMsg);
     }
+
+    async function copyUidText(uidStr, triggerBtn = null) {
+      if (!uidStr) return;
+      await copyRawTextToClipboard(uidStr, triggerBtn, `Copied ${uidStr}`);
+    }
+
+    const adminBroadcastImgState = {
+      mode: "none", // 'none' | 'keep' | 'new'
+      dataUrl: "",
+      syncedUpdatedAt: 0,
+    };
+
+    function syncAdminBroadcastImgPillUI() {
+      const pill = document.getElementById("adminBroadcastImgPill");
+      const prev = document.getElementById("adminBroadcastImgPreview");
+      const lbl = document.getElementById("adminBroadcastImgLabel");
+      if (!pill || !prev || !lbl) return;
+      if (adminBroadcastImgState.mode === "new" && adminBroadcastImgState.dataUrl) {
+        prev.src = adminBroadcastImgState.dataUrl;
+        lbl.textContent = "Image ready";
+        pill.style.display = "inline-flex";
+      } else if (adminBroadcastImgState.mode === "keep" && supportState.broadcast && supportState.broadcast.has_image) {
+        const b = supportState.broadcast;
+        prev.src = b.ext_image_url || apiUrl(`/api/support/broadcast_image?t=${encodeURIComponent(b.updated_at || 1)}`);
+        lbl.textContent = "Live image";
+        pill.style.display = "inline-flex";
+      } else {
+        prev.removeAttribute("src");
+        pill.style.display = "none";
+      }
+    }
+
+    function compressBroadcastImageFile(fileObj) {
+      return new Promise((resolve, reject) => {
+        if (!fileObj || !String(fileObj.type || "").startsWith("image/")) {
+          return reject(new Error("Please choose a valid image file"));
+        }
+        // Keep small animated GIFs intact without rasterizing
+        if (fileObj.type === "image/gif" && fileObj.size <= 680 * 1024) {
+          const r = new FileReader();
+          r.onload = () => resolve(String(r.result || ""));
+          r.onerror = () => reject(new Error("Could not read GIF"));
+          r.readAsDataURL(fileObj);
+          return;
+        }
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("Could not read image"));
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = () => reject(new Error("Invalid image data"));
+          img.onload = () => {
+            const maxW = 1280;
+            const maxH = 920;
+            let w = img.naturalWidth || img.width || 1;
+            let h = img.naturalHeight || img.height || 1;
+            const scale = Math.min(1, maxW / w, maxH / h);
+            w = Math.max(1, Math.round(w * scale));
+            h = Math.max(1, Math.round(h * scale));
+            const canvas = document.createElement("canvas");
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext("2d");
+            ctx.drawImage(img, 0, 0, w, h);
+            let out = canvas.toDataURL("image/webp", 0.84);
+            if (!out.startsWith("data:image/webp") || out.length > 900000) {
+              out = canvas.toDataURL("image/jpeg", 0.82);
+            }
+            if (out.length > 940000) {
+              out = canvas.toDataURL("image/jpeg", 0.68);
+            }
+            resolve(out);
+          };
+          img.src = String(reader.result || "");
+        };
+        reader.readAsDataURL(fileObj);
+      });
+    }
+
+    function getBroadcastImgSrc(b) {
+      if (!b || !b.has_image) return "";
+      if (b.ext_image_url) return b.ext_image_url;
+      return apiUrl(`/api/support/broadcast_image?t=${encodeURIComponent(b.updated_at || 1)}`);
+    }
+
+    function syncBroadcastBannerUI() {
+      const banner = document.getElementById("officialBroadcastBanner");
+      const pill = document.getElementById("broadcastBadgePill");
+      const txt = document.getElementById("broadcastMsgText");
+      const imgEl = document.getElementById("broadcastBannerImg");
+      if (!banner || !txt || !pill) return;
+      const b = supportState.broadcast;
+      const hasContent = Boolean(b && b.active !== false && (b.message || b.has_image));
+      if (!hasContent) {
+        banner.classList.remove("visible", "lvl-warn", "lvl-update");
+        if (imgEl) {
+          imgEl.style.display = "none";
+          imgEl.removeAttribute("src");
+        }
+        return;
+      }
+      const dismissedTs = localStorage.getItem("phx_dismissed_bcast_ts") || "";
+      if (dismissedTs && dismissedTs === String(b.updated_at || "")) {
+        banner.classList.remove("visible");
+        return;
+      }
+      banner.classList.remove("lvl-warn", "lvl-update");
+      if (b.level === "warn") {
+        banner.classList.add("lvl-warn");
+        pill.textContent = "Official Alert";
+      } else if (b.level === "update") {
+        banner.classList.add("lvl-update");
+        pill.textContent = "Official Update";
+      } else {
+        pill.textContent = "Official Notice";
+      }
+      txt.textContent = b.message || "";
+      txt.style.display = b.message ? "inline" : "none";
+      if (imgEl) {
+        const imgSrc = getBroadcastImgSrc(b);
+        if (imgSrc) {
+          if (imgEl.getAttribute("data-bcast-src") !== imgSrc) {
+            imgEl.setAttribute("data-bcast-src", imgSrc);
+            imgEl.src = imgSrc;
+          }
+          imgEl.style.display = "block";
+        } else {
+          imgEl.style.display = "none";
+          imgEl.removeAttribute("src");
+          imgEl.removeAttribute("data-bcast-src");
+        }
+      }
+      banner.classList.add("visible");
+    }
+
+    document.getElementById("broadcastBannerImg").addEventListener("click", () => {
+      const imgEl = document.getElementById("broadcastBannerImg");
+      const lb = document.getElementById("broadcastImgLightbox");
+      const lbImg = document.getElementById("broadcastLightboxFullImg");
+      if (imgEl && imgEl.src && lb && lbImg) {
+        lbImg.src = imgEl.src;
+        lb.classList.add("open");
+      }
+    });
+    document.getElementById("broadcastImgLightbox").addEventListener("click", () => {
+      document.getElementById("broadcastImgLightbox").classList.remove("open");
+    });
+
+    document.getElementById("dismissBroadcastBtn").addEventListener("click", () => {
+      const b = supportState.broadcast;
+      if (b && b.updated_at) {
+        localStorage.setItem("phx_dismissed_bcast_ts", String(b.updated_at));
+      }
+      document.getElementById("officialBroadcastBanner").classList.remove("visible");
+    });
 
     function syncSupportUiEverywhere() {
       const enabled = supportState.enabled && Boolean(supportState.uid);
@@ -10275,14 +12735,39 @@
         elClassicBadge.textContent = String(totalUnread);
         elClassicBadge.classList.add("visible");
         elNavDrawerDot.classList.add("visible");
-      } else if (supportState.isOfficialAdmin) {
-        elDrawerBadge.textContent = "DEV";
-        elDrawerBadge.classList.remove("accent");
-        elDrawerBadge.style.display = "inline-block";
-        elClassicBadge.classList.remove("visible");
       } else {
-        elDrawerBadge.style.display = "none";
+        if (supportState.isOfficialAdmin) {
+          elDrawerBadge.textContent = supportState.isMasterAdmin ? "DEV" : "AGENT";
+          elDrawerBadge.classList.remove("accent");
+          elDrawerBadge.style.display = "inline-block";
+        } else {
+          elDrawerBadge.style.display = "none";
+        }
         elClassicBadge.classList.remove("visible");
+        // SEC3-B4: Clear hamburger orange dot once all messages are read and no update is pending
+        if (!(latestUpdateInfo && latestUpdateInfo.update_available)) {
+          elNavDrawerDot.classList.remove("visible");
+        }
+      }
+
+      // Role Tab & Master-only Console Controls
+      const adminTabBtn = elSupportRoleTabs.querySelector('[data-sup-tab="admin"]');
+      if (adminTabBtn) {
+        adminTabBtn.innerHTML = supportState.isMasterAdmin
+          ? "Official Console &#10003;"
+          : "Agent Console &#10003;";
+      }
+      const bcastBar = document.getElementById("adminBroadcastBar");
+      if (bcastBar) {
+        bcastBar.style.display = supportState.isMasterAdmin ? "flex" : "none";
+      }
+      const sendBtn = document.getElementById("adminSendBtn");
+      const msgInp = document.getElementById("adminMsgInput");
+      if (sendBtn && msgInp) {
+        sendBtn.innerHTML = supportState.isMasterAdmin ? "Send Official &#10003;" : "Send Support &#10003;";
+        msgInp.placeholder = supportState.isMasterAdmin
+          ? "Reply as PH-Explorer Official..."
+          : `Reply as PH-Explorer Support (${supportState.uid || "Agent"})...`;
       }
 
       // Settings Modal Controls
@@ -10292,7 +12777,11 @@
       const elValPill = document.getElementById("settingsUidValuePill");
       if (elToggle) elToggle.checked = enabled;
       if (elStateLbl) {
-        elStateLbl.textContent = enabled ? "Active" : "Disabled (Default)";
+        elStateLbl.textContent = enabled
+          ? supportState.isSupportAgent
+            ? "Active (Support Agent)"
+            : "Active"
+          : "Disabled (Default)";
         elStateLbl.style.color = enabled ? "#86efac" : "var(--text-muted)";
       }
       if (elActiveRow) elActiveRow.style.display = enabled ? "flex" : "none";
@@ -10311,10 +12800,14 @@
         }
       }
 
-      // Background poll lifecycle: ONLY poll if UID is enabled OR Official Admin key is present
+      syncBroadcastBannerUI();
+
+      // Background poll lifecycle: pause automatically when tab is hidden or Stealth Mode active
       if ((enabled || supportState.isOfficialAdmin) && supportState.relayConfigured) {
         if (!supportState.bgTimer) {
-          supportState.bgTimer = setInterval(() => refreshSupportStatus(true), 45000);
+          supportState.bgTimer = setInterval(() => {
+            if (!document.hidden && !state.stealthMode) refreshSupportStatus(true);
+          }, 45000);
         }
       } else if (supportState.bgTimer) {
         clearInterval(supportState.bgTimer);
@@ -10330,12 +12823,41 @@
         const wasAdmin = supportState.isOfficialAdmin;
         supportState.enabled = Boolean(data.enabled);
         supportState.uid = data.uid || "";
-        supportState.isOfficialAdmin = Boolean(data.is_official_admin);
+        supportState.isMasterAdmin = Boolean(data.is_master_admin);
+        supportState.isSupportAgent = Boolean(data.is_support_agent);
+        supportState.isOfficialAdmin = Boolean(data.is_official_admin || data.is_master_admin || data.is_support_agent);
         supportState.relayConfigured = Boolean(data.relay_configured);
         supportState.unreadUser = Number(data.unread_user || 0);
         supportState.unreadAdmin = Number(data.unread_admin || 0);
+        if (data.broadcast !== undefined) {
+          supportState.broadcast = data.broadcast;
+          if (supportState.isMasterAdmin) {
+            const bInp = document.getElementById("adminBroadcastMsgInput");
+            const bLvl = document.getElementById("adminBroadcastLevelSelect");
+            const b = data.broadcast;
+            if (b && b.active !== false && (b.message || b.has_image)) {
+              if (bInp && document.activeElement !== bInp && adminBroadcastImgState.syncedUpdatedAt !== b.updated_at) {
+                bInp.value = b.message || "";
+                if (bLvl && b.level) bLvl.value = b.level;
+              }
+              if (adminBroadcastImgState.syncedUpdatedAt !== b.updated_at && adminBroadcastImgState.mode !== "new") {
+                adminBroadcastImgState.syncedUpdatedAt = Number(b.updated_at || 0);
+                adminBroadcastImgState.mode = b.has_image ? "keep" : "none";
+                adminBroadcastImgState.dataUrl = "";
+                syncAdminBroadcastImgPillUI();
+              }
+            } else if (!b && adminBroadcastImgState.mode === "keep") {
+              adminBroadcastImgState.mode = "none";
+              adminBroadcastImgState.dataUrl = "";
+              adminBroadcastImgState.syncedUpdatedAt = 0;
+              syncAdminBroadcastImgPillUI();
+            }
+          }
+        }
         if (supportState.isOfficialAdmin && !wasAdmin) {
           supportState.activeTab = "admin";
+        } else if (!supportState.isOfficialAdmin && supportState.activeTab === "admin") {
+          supportState.activeTab = "user";
         }
         syncSupportUiEverywhere();
       } catch (_) {}
@@ -10344,39 +12866,71 @@
     function renderChatBubblesHtml(messages, viewerIsAdmin) {
       if (!messages || messages.length === 0) {
         return viewerIsAdmin
-          ? `<div style="margin:auto; text-align:center; color:var(--text-muted); font-size:12.5px; padding:24px;">No messages in this UID thread yet.<br/>Send a message below — it will appear as <strong style="color:var(--accent);">PH-Explorer Official &#10003;</strong> when this user comes online.</div>`
+          ? `<div style="margin:auto; text-align:center; color:var(--text-muted); font-size:12.5px; padding:24px;">No messages in this UID thread yet.<br/>Send a message below — it will deliver when this user comes online.</div>`
           : `<div style="margin:auto; text-align:center; color:var(--text-muted); font-size:12.5px; padding:24px;">Your anonymous inbox (<strong style="color:var(--accent);">${esc(supportState.uid)}</strong>) is ready.<br/>Send a bug report or question below, or paste your UID in the Feedback Form to receive replies here!</div>`;
       }
 
       return messages
-        .map((m) => {
+        .map((m, idx) => {
           const isOfficial = m.sender_role === "official";
           const isMine = viewerIsAdmin ? isOfficial : !isOfficial;
+          const officialName = m.sender_label || "PH-Explorer Official";
+          const isDelegatedAgent = isOfficial && officialName.includes("Support (");
           const senderTitle = isOfficial
-            ? `<span>PH-Explorer Official</span>${verifiedBadgeHtml(true, "Official Developer", 13)}`
+            ? `<span>${esc(officialName)}</span>${verifiedBadgeHtml(true, isDelegatedAgent ? "Verified Support Agent" : "Official Developer", 13)}`
             : `<span>${esc(m.sender_label || m.uid || "User")}</span>`;
           return `
             <div class="smsg-row ${isMine ? "mine" : "theirs"} ${isOfficial ? "official-bubble" : ""}">
               <span class="smsg-sender ${isOfficial ? "official" : ""}">${senderTitle}</span>
               <div class="smsg-bubble">${esc(m.body)}</div>
-              <span class="smsg-time">${esc(fmtSupportTime(m.created_at))}</span>
+              <div class="smsg-meta-row">
+                <span class="smsg-time">${esc(fmtSupportTime(m.created_at))}</span>
+                <button type="button" class="smsg-copy-btn" data-copy-smsg-idx="${idx}" title="Copy message text">Copy</button>
+              </div>
             </div>`;
         })
         .join("");
     }
 
-    async function loadUserSupportConversation(markRead = true) {
+    function wireSupportCopyButtons(boxEl, messagesArr) {
+      boxEl.querySelectorAll("[data-copy-smsg-idx]").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const idx = Number(btn.getAttribute("data-copy-smsg-idx"));
+          const msgObj = messagesArr && messagesArr[idx];
+          if (msgObj && msgObj.body != null) {
+            copyRawTextToClipboard(msgObj.body, btn, "Message copied to clipboard");
+          }
+        });
+      });
+    }
+
+    async function loadUserSupportConversation(markRead = true, incremental = false) {
       if (!supportState.enabled || !supportState.uid) return;
       const box = document.getElementById("supportUserMessagesBox");
+      const afterParam = incremental && supportState.userLastMsgId > 0 ? `&after_id=${supportState.userLastMsgId}` : "";
       try {
-        const resp = await fetch(apiUrl(`/api/support/messages?mark_read=${markRead ? "1" : "0"}`));
+        const resp = await fetch(apiUrl(`/api/support/messages?mark_read=${markRead ? "1" : "0"}${afterParam}`));
         const data = await resp.json();
         if (!resp.ok || data.error) throw new Error(data.error || "Failed to load inbox");
-        const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 90;
-        const prevCount = box.querySelectorAll(".smsg-row").length;
-        const msgs = data.messages || [];
-        box.innerHTML = renderChatBubblesHtml(msgs, false);
-        if (nearBottom || msgs.length !== prevCount) {
+        const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 95;
+        const incoming = data.messages || [];
+        if (afterParam) {
+          if (incoming.length > 0) {
+            const seen = new Set(supportState.userMessages.map((x) => x.id));
+            for (const m of incoming) {
+              if (!seen.has(m.id)) supportState.userMessages.push(m);
+            }
+            supportState.userLastMsgId = supportState.userMessages[supportState.userMessages.length - 1].id || 0;
+            box.innerHTML = renderChatBubblesHtml(supportState.userMessages, false);
+            wireSupportCopyButtons(box, supportState.userMessages);
+            if (nearBottom) box.scrollTop = box.scrollHeight;
+          }
+        } else {
+          supportState.userMessages = incoming;
+          supportState.userLastMsgId = incoming.length ? incoming[incoming.length - 1].id || 0 : 0;
+          box.innerHTML = renderChatBubblesHtml(supportState.userMessages, false);
+          wireSupportCopyButtons(box, supportState.userMessages);
           box.scrollTop = box.scrollHeight;
         }
         if (markRead) {
@@ -10384,7 +12938,7 @@
           syncSupportUiEverywhere();
         }
       } catch (err) {
-        setSupportError(err.message || String(err));
+        if (!incremental) setSupportError(err.message || String(err));
       }
     }
 
@@ -10393,16 +12947,18 @@
       const listEl = document.getElementById("adminThreadsList");
       const countLbl = document.getElementById("adminThreadsCountLabel");
       try {
-        const resp = await fetch(apiUrl("/api/support/admin/threads"));
+        const resp = await fetch(
+          apiUrl(`/api/support/admin/threads?filter=${encodeURIComponent(supportState.adminFilter)}`)
+        );
         const data = await resp.json();
         if (!resp.ok || data.error) throw new Error(data.error || "Could not load threads");
         const threads = data.threads || [];
         supportState.unreadAdmin = Number(data.total_unread || 0);
         syncSupportUiEverywhere();
-        countLbl.textContent = `Threads (${threads.length})`;
+        countLbl.textContent = `${supportState.adminFilter.charAt(0).toUpperCase() + supportState.adminFilter.slice(1)} (${threads.length})`;
 
         if (!threads.length) {
-          listEl.innerHTML = `<div style="font-size:11.5px; color:var(--text-muted); padding:14px 6px; text-align:center;">No user UIDs yet.<br/>Enter any <code>PHE-XXXX-XXXX</code> above to message a responder first!</div>`;
+          listEl.innerHTML = `<div style="font-size:11.5px; color:var(--text-muted); padding:14px 6px; text-align:center;">No ${esc(supportState.adminFilter)} threads.<br/>Enter any <code>PHE-XXXX-XXXX</code> above to message a user!</div>`;
           return;
         }
 
@@ -10410,64 +12966,158 @@
           .map((t) => {
             const active = supportState.adminSelectedUid === t.uid;
             const unread = Number(t.unread_count || 0);
-            const metaLine = [t.platform, t.app_version ? `v${t.app_version}` : "", !t.mailbox_active ? "Burned" : ""].filter(Boolean).join(" · ");
+            const metaLine = [
+              t.platform,
+              t.app_version ? `v${t.app_version}` : "",
+              !t.mailbox_active ? "Burned" : "",
+              t.note ? `📝 ${t.note.slice(0, 22)}` : "",
+            ]
+              .filter(Boolean)
+              .join(" · ");
             return `
               <button type="button" class="admin-thread-btn ${active ? "active" : ""}" data-admin-uid="${esc(t.uid)}">
                 <div class="admin-thread-top">
-                  <span style="color:${active ? "var(--accent)" : "#fff"};">${esc(t.uid)}</span>
+                  <span style="display:inline-flex; align-items:center; gap:5px; color:${active ? "var(--accent)" : "#fff"};">
+                    <span>${esc(t.uid)}</span>
+                    ${t.is_agent ? `<span class="agent-role-badge">AGENT</span>` : ""}
+                  </span>
                   ${unread > 0 ? `<span class="drawer-badge accent" style="font-size:10px; padding:0 6px;">${unread}</span>` : ""}
                 </div>
-                ${metaLine ? `<div style="font-size:10.2px; color:var(--text-muted);">${esc(metaLine)}</div>` : ""}
-                <div class="admin-thread-snip">${t.last_body ? `${t.last_sender === "official" ? "You: " : ""}${esc(t.last_body)}` : "<em>No messages yet</em>"}</div>
+                ${metaLine ? `<div style="font-size:10.2px; color:var(--text-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(metaLine)}</div>` : ""}
+                <div class="admin-thread-snip">${t.last_body ? `${t.last_sender === "official" ? "Staff: " : ""}${esc(t.last_body)}` : "<em>No messages yet</em>"}</div>
               </button>`;
           })
           .join("");
 
         listEl.querySelectorAll("[data-admin-uid]").forEach((btn) => {
           btn.addEventListener("click", () => {
-            openAdminUidThread(btn.getAttribute("data-admin-uid"));
+            openAdminUidThread(btn.getAttribute("data-admin-uid"), false);
           });
         });
 
         if (!supportState.adminSelectedUid && threads[0]) {
-          openAdminUidThread(threads[0].uid);
+          openAdminUidThread(threads[0].uid, false);
         }
       } catch (err) {
         setSupportError(err.message || String(err));
       }
     }
 
-    async function openAdminUidThread(rawUid) {
+    function syncAdminSelectedThreadHeaderUI() {
+      const uid = supportState.adminSelectedUid;
+      const archBtn = document.getElementById("adminArchiveThreadBtn");
+      const delBtn = document.getElementById("adminDeleteThreadBtn");
+      const agentBtn = document.getElementById("adminToggleAgentBtn");
+      const noteRow = document.getElementById("adminNoteRow");
+
+      if (!uid) {
+        if (archBtn) archBtn.style.display = "none";
+        if (delBtn) delBtn.style.display = "none";
+        if (agentBtn) agentBtn.style.display = "none";
+        if (noteRow) noteRow.style.display = "none";
+        return;
+      }
+
+      if (archBtn) {
+        archBtn.style.display = "inline-flex";
+        archBtn.textContent = supportState.adminSelectedArchived ? "Unarchive" : "Archive";
+      }
+      if (noteRow) noteRow.style.display = "flex";
+
+      // Strictly Master-Only buttons (invisible on delegated Support Agent machines!)
+      if (delBtn) {
+        delBtn.style.display = supportState.isMasterAdmin ? "inline-flex" : "none";
+        delBtn.removeAttribute("data-confirming");
+        delBtn.textContent = "Delete";
+      }
+      if (agentBtn) {
+        if (supportState.isMasterAdmin) {
+          agentBtn.style.display = "inline-flex";
+          if (supportState.adminSelectedIsAgent) {
+            agentBtn.textContent = "Demote Agent ✓";
+            agentBtn.style.color = "#fbbf24";
+            agentBtn.style.borderColor = "rgba(251,191,36,0.45)";
+          } else {
+            agentBtn.textContent = "Make Support Agent";
+            agentBtn.style.color = "#38bdf8";
+            agentBtn.style.borderColor = "rgba(56,189,248,0.38)";
+          }
+        } else {
+          agentBtn.style.display = "none";
+        }
+      }
+    }
+
+    async function openAdminUidThread(rawUid, incremental = false) {
       const uid = String(rawUid || "").trim().toUpperCase();
       if (!/^PHE-[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(uid)) {
         setSupportError("Enter a valid UID in format PHE-XXXX-XXXX");
         return;
       }
+      const switchedUid = supportState.adminSelectedUid !== uid;
+      if (switchedUid) {
+        incremental = false;
+        supportState.adminLastMsgId = 0;
+        supportState.adminThreadMessages = [];
+      }
       setSupportError("");
       supportState.adminSelectedUid = uid;
       document.getElementById("adminTargetUidInput").value = uid;
       document.getElementById("adminActiveUidTitle").textContent = uid;
-      document.getElementById("adminDeleteThreadBtn").style.display = "inline-flex";
 
       document.querySelectorAll("#adminThreadsList [data-admin-uid]").forEach((b) => {
         b.classList.toggle("active", b.getAttribute("data-admin-uid") === uid);
       });
 
       const box = document.getElementById("adminMessagesBox");
+      const afterParam = incremental && supportState.adminLastMsgId > 0 ? `&after_id=${supportState.adminLastMsgId}` : "";
       try {
-        const resp = await fetch(apiUrl(`/api/support/admin/thread?uid=${encodeURIComponent(uid)}&mark_read=1`));
+        const resp = await fetch(
+          apiUrl(`/api/support/admin/thread?uid=${encodeURIComponent(uid)}&mark_read=1${afterParam}`)
+        );
         const data = await resp.json();
         if (!resp.ok || data.error) throw new Error(data.error || "Could not load thread");
         const mb = data.mailbox;
+        supportState.adminSelectedIsAgent = Boolean(data.is_agent);
+        const meta = data.meta || {};
+        supportState.adminSelectedArchived = Boolean(meta.archived);
+        const noteInp = document.getElementById("adminPrivateNoteInput");
+        if (noteInp && (!incremental || document.activeElement !== noteInp)) {
+          noteInp.value = meta.note || "";
+        }
+        syncAdminSelectedThreadHeaderUI();
+
+        const roleTag = data.is_agent ? " · Support Agent ✓" : "";
         document.getElementById("adminActiveUidMeta").textContent = mb
-          ? `${mb.platform || "App"} ${mb.app_version ? `v${mb.app_version}` : ""} · Last seen ${fmtSupportTime(mb.last_seen_at)}`
-          : "UID not online yet (or rotated) — message will wait in queue";
-        const msgs = data.messages || [];
-        box.innerHTML = renderChatBubblesHtml(msgs, true);
-        box.scrollTop = box.scrollHeight;
-        loadAdminThreadsList();
+          ? `${mb.platform || "App"} ${mb.app_version ? `v${mb.app_version}` : ""} · Last seen ${fmtSupportTime(mb.last_seen_at)}${roleTag}`
+          : `UID not online yet (or rotated) — message will wait in queue${roleTag}`;
+
+        // SEC3-B1: Preserve scroll position and active text selection during background refreshes!
+        const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 95;
+        const incoming = data.messages || [];
+        if (afterParam) {
+          if (incoming.length > 0) {
+            const seen = new Set(supportState.adminThreadMessages.map((x) => x.id));
+            for (const m of incoming) {
+              if (!seen.has(m.id)) supportState.adminThreadMessages.push(m);
+            }
+            supportState.adminLastMsgId =
+              supportState.adminThreadMessages[supportState.adminThreadMessages.length - 1].id || 0;
+            box.innerHTML = renderChatBubblesHtml(supportState.adminThreadMessages, true);
+            wireSupportCopyButtons(box, supportState.adminThreadMessages);
+            if (nearBottom) box.scrollTop = box.scrollHeight;
+            loadAdminThreadsList();
+          }
+        } else {
+          supportState.adminThreadMessages = incoming;
+          supportState.adminLastMsgId = incoming.length ? incoming[incoming.length - 1].id || 0 : 0;
+          box.innerHTML = renderChatBubblesHtml(supportState.adminThreadMessages, true);
+          wireSupportCopyButtons(box, supportState.adminThreadMessages);
+          box.scrollTop = box.scrollHeight;
+          loadAdminThreadsList();
+        }
       } catch (err) {
-        setSupportError(err.message || String(err));
+        if (!incremental) setSupportError(err.message || String(err));
       }
     }
 
@@ -10482,12 +13132,15 @@
       elSupportModalCard.classList.toggle("admin-wide", showAdmin);
 
       if (showAdmin) {
-        elSupportHeaderPill.textContent = "PH-Explorer Official ✓";
+        elSupportHeaderPill.textContent = supportState.isMasterAdmin
+          ? "PH-Explorer Official ✓"
+          : `Support Agent (${supportState.uid}) ✓`;
         elSupportOptInPane.style.display = "none";
         elSupportUserChatPane.style.display = "none";
         elSupportAdminConsolePane.style.display = "flex";
+        syncAdminSelectedThreadHeaderUI();
         loadAdminThreadsList();
-        if (supportState.adminSelectedUid) openAdminUidThread(supportState.adminSelectedUid);
+        if (supportState.adminSelectedUid) openAdminUidThread(supportState.adminSelectedUid, false);
       } else {
         elSupportAdminConsolePane.style.display = "none";
         if (supportState.enabled && supportState.uid) {
@@ -10495,7 +13148,7 @@
           elSupportOptInPane.style.display = "none";
           elSupportUserChatPane.style.display = "flex";
           document.getElementById("supportActiveUidBadge").textContent = supportState.uid;
-          loadUserSupportConversation(true);
+          loadUserSupportConversation(true, false);
         } else {
           elSupportHeaderPill.textContent = "Off by Default";
           elSupportUserChatPane.style.display = "none";
@@ -10517,12 +13170,12 @@
 
       clearInterval(supportState.liveTimer);
       supportState.liveTimer = setInterval(() => {
-        if (!elSupportChatModal.classList.contains("open")) return;
+        if (!elSupportChatModal.classList.contains("open") || document.hidden || state.stealthMode) return;
         if (supportState.isOfficialAdmin && supportState.activeTab === "admin") {
-          if (supportState.adminSelectedUid) openAdminUidThread(supportState.adminSelectedUid);
+          if (supportState.adminSelectedUid) openAdminUidThread(supportState.adminSelectedUid, true);
           else loadAdminThreadsList();
         } else if (supportState.enabled && supportState.uid) {
-          loadUserSupportConversation(true);
+          loadUserSupportConversation(true, true);
         }
       }, 8000);
     }
@@ -10549,14 +13202,20 @@
         if (!resp.ok || data.error) throw new Error(data.error || "Failed to update UID setting");
         supportState.enabled = Boolean(data.enabled);
         supportState.uid = data.uid || "";
-        if (!supportState.enabled) supportState.unreadUser = 0;
-        syncSupportUiEverywhere();
+        supportState.userMessages = [];
+        supportState.userLastMsgId = 0;
+        if (!supportState.enabled) {
+          supportState.unreadUser = 0;
+          supportState.isSupportAgent = false;
+          supportState.isOfficialAdmin = supportState.isMasterAdmin;
+        }
+        await refreshSupportStatus(true);
         if (elSupportChatModal.classList.contains("open")) syncSupportModalView();
-        showPlayerToast(supportState.enabled ? `Support UID active: ${supportState.uid}` : "UID Messaging disabled & cleared");
+        showAppToast(supportState.enabled ? `Support UID active: ${supportState.uid}` : "UID Messaging disabled & cleared");
         return true;
       } catch (err) {
         setSupportError(err.message || String(err));
-        showPlayerToast(`UID error: ${err.message}`);
+        showAppToast(`UID error: ${err.message}`);
         syncSupportUiEverywhere();
         return false;
       } finally {
@@ -10579,12 +13238,14 @@
         supportState.enabled = true;
         supportState.uid = data.uid || "";
         supportState.unreadUser = 0;
-        syncSupportUiEverywhere();
+        supportState.userMessages = [];
+        supportState.userLastMsgId = 0;
+        await refreshSupportStatus(true);
         if (elSupportChatModal.classList.contains("open")) syncSupportModalView();
-        showPlayerToast(`Old UID dumped! New UID: ${supportState.uid}`);
+        showAppToast(`Old UID dumped! New UID: ${supportState.uid}`);
       } catch (err) {
         setSupportError(err.message || String(err));
-        showPlayerToast(`UID error: ${err.message}`);
+        showAppToast(`UID error: ${err.message}`);
       } finally {
         supportState.busy = false;
       }
@@ -10640,7 +13301,7 @@
       openSupportChatModal();
     });
 
-    // User Message Send
+    // User Message Send (with optional 1-click anonymous diagnostics header)
     const elUserMsgInput = document.getElementById("supportUserMsgInput");
     elUserMsgInput.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey) {
@@ -10650,13 +13311,28 @@
     });
     document.getElementById("supportUserSendForm").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const txt = elUserMsgInput.value.trim();
+      let txt = elUserMsgInput.value.trim();
       if (!txt || supportState.busy) return;
       supportState.busy = true;
       const btn = document.getElementById("supportUserSendBtn");
+      const diagToggle = document.getElementById("supportAttachDiagToggle");
       btn.disabled = true;
       setSupportError("");
       try {
+        if (diagToggle && diagToggle.checked) {
+          let diagLine = `[Diag: v${APP_VERSION} | ${window.AndroidBridge ? "Android" : "Desktop"} | engine=${state.streamEngine} | DoH=${userPrefs.dohEnabled ? "on" : "off"}`;
+          try {
+            const dr = await fetch(apiUrl("/api/diagnostics"));
+            if (dr.ok) {
+              const dj = await dr.json();
+              const lastErr = (dj.recent_errors && dj.recent_errors[dj.recent_errors.length - 1]) || null;
+              if (lastErr) diagLine += ` | srvErr=${lastErr.where}:${lastErr.error}`;
+            }
+          } catch (_) {}
+          if (lastApiErrorMsg) diagLine += ` | uiErr=${lastApiErrorMsg.slice(0, 90)}`;
+          diagLine += "]";
+          txt = `${txt}\n\n${diagLine}`.slice(0, 2390);
+        }
         const resp = await fetch(apiUrl("/api/support/send"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -10665,7 +13341,8 @@
         const data = await resp.json();
         if (!resp.ok || data.error) throw new Error(data.error || "Send failed");
         elUserMsgInput.value = "";
-        await loadUserSupportConversation(true);
+        if (diagToggle) diagToggle.checked = false;
+        await loadUserSupportConversation(true, true);
       } catch (err) {
         setSupportError(err.message || String(err));
       } finally {
@@ -10674,12 +13351,198 @@
       }
     });
 
-    // Official Admin Console Actions
+    // Official & Delegated Agent Console Actions
     document.getElementById("adminOpenUidForm").addEventListener("submit", (e) => {
       e.preventDefault();
-      openAdminUidThread(document.getElementById("adminTargetUidInput").value);
+      openAdminUidThread(document.getElementById("adminTargetUidInput").value, false);
     });
     document.getElementById("adminRefreshThreadsBtn").addEventListener("click", loadAdminThreadsList);
+
+    document.querySelectorAll("#adminFilterTabs [data-admin-filter]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        supportState.adminFilter = btn.getAttribute("data-admin-filter") || "open";
+        document.querySelectorAll("#adminFilterTabs [data-admin-filter]").forEach((b) => {
+          b.classList.toggle("selected", b.getAttribute("data-admin-filter") === supportState.adminFilter);
+        });
+        loadAdminThreadsList();
+      });
+    });
+
+    document.querySelectorAll("#adminQuickRepliesBar [data-canned]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const text = btn.getAttribute("data-canned") || "";
+        const inp = document.getElementById("adminMsgInput");
+        inp.value = inp.value.trim() ? `${inp.value.trim()} ${text}` : text;
+        inp.focus();
+      });
+    });
+
+    async function attachBroadcastFileObj(fileObj) {
+      if (!fileObj) return;
+      setSupportError("");
+      try {
+        const compressedDataUrl = await compressBroadcastImageFile(fileObj);
+        adminBroadcastImgState.mode = "new";
+        adminBroadcastImgState.dataUrl = compressedDataUrl;
+        syncAdminBroadcastImgPillUI();
+        showAppToast("Image attached to Broadcast — click Publish to go live!");
+      } catch (err) {
+        setSupportError(err.message || String(err));
+      }
+    }
+
+    document.getElementById("adminBroadcastPickImgBtn").addEventListener("click", () => {
+      document.getElementById("adminBroadcastImgInput").click();
+    });
+    document.getElementById("adminBroadcastImgInput").addEventListener("change", (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (f) attachBroadcastFileObj(f);
+      e.target.value = "";
+    });
+    document.getElementById("adminBroadcastMsgInput").addEventListener("paste", (e) => {
+      const items = (e.clipboardData && e.clipboardData.items) || [];
+      for (const it of items) {
+        if (it.kind === "file" && String(it.type || "").startsWith("image/")) {
+          const f = it.getAsFile();
+          if (f) {
+            e.preventDefault();
+            attachBroadcastFileObj(f);
+            break;
+          }
+        }
+      }
+    });
+    document.getElementById("adminBroadcastRemoveImgBtn").addEventListener("click", () => {
+      adminBroadcastImgState.mode = "none";
+      adminBroadcastImgState.dataUrl = "";
+      syncAdminBroadcastImgPillUI();
+    });
+
+    async function submitAdminBroadcast({ forceClear = false } = {}) {
+      if (!supportState.isMasterAdmin) return;
+      const btn = document.getElementById("adminSaveBroadcastBtn");
+      const msg = forceClear ? "" : document.getElementById("adminBroadcastMsgInput").value.trim();
+      const level = document.getElementById("adminBroadcastLevelSelect").value || "info";
+      const imagePayload = forceClear
+        ? ""
+        : adminBroadcastImgState.mode === "new"
+        ? adminBroadcastImgState.dataUrl
+        : adminBroadcastImgState.mode === "keep"
+        ? "__keep__"
+        : "";
+
+      btn.disabled = true;
+      setSupportError("");
+      try {
+        const resp = await fetch(apiUrl("/api/support/admin/broadcast"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message: msg, level, image_data: imagePayload }),
+        });
+        const data = await resp.json();
+        if (!resp.ok || data.error) throw new Error(data.error || "Broadcast failed");
+        supportState.broadcast = data.broadcast || null;
+        if (forceClear || !data.broadcast) {
+          document.getElementById("adminBroadcastMsgInput").value = "";
+          adminBroadcastImgState.mode = "none";
+          adminBroadcastImgState.dataUrl = "";
+          adminBroadcastImgState.syncedUpdatedAt = 0;
+        } else {
+          adminBroadcastImgState.syncedUpdatedAt = Number(data.broadcast.updated_at || 0);
+          adminBroadcastImgState.mode = data.broadcast.has_image ? "keep" : "none";
+          adminBroadcastImgState.dataUrl = "";
+        }
+        syncAdminBroadcastImgPillUI();
+        localStorage.removeItem("phx_dismissed_bcast_ts");
+        syncBroadcastBannerUI();
+        showAppToast(
+          data.broadcast
+            ? data.broadcast.has_image
+              ? "Published live Broadcast with image!"
+              : "Published live Broadcast Banner!"
+            : "Cleared Broadcast Banner"
+        );
+      } catch (err) {
+        setSupportError(err.message || String(err));
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    document.getElementById("adminSaveBroadcastBtn").addEventListener("click", () => {
+      submitAdminBroadcast({ forceClear: false });
+    });
+    document.getElementById("adminClearBroadcastBtn").addEventListener("click", () => {
+      submitAdminBroadcast({ forceClear: true });
+    });
+
+    document.getElementById("adminArchiveThreadBtn").addEventListener("click", async () => {
+      const uid = supportState.adminSelectedUid;
+      if (!uid) return;
+      const nextArch = !supportState.adminSelectedArchived;
+      try {
+        const resp = await fetch(apiUrl("/api/support/admin/thread_meta"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ uid, archived: nextArch }),
+        });
+        if (resp.ok) {
+          supportState.adminSelectedArchived = nextArch;
+          syncAdminSelectedThreadHeaderUI();
+          showAppToast(nextArch ? `Archived ${uid}` : `Re-opened ${uid}`);
+          loadAdminThreadsList();
+        }
+      } catch (_) {}
+    });
+
+    document.getElementById("adminSaveNoteBtn").addEventListener("click", async () => {
+      const uid = supportState.adminSelectedUid;
+      if (!uid) return;
+      const note = document.getElementById("adminPrivateNoteInput").value.trim();
+      try {
+        const resp = await fetch(apiUrl("/api/support/admin/thread_meta"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ uid, note }),
+        });
+        if (resp.ok) {
+          showAppToast("Saved private thread note");
+          loadAdminThreadsList();
+        }
+      } catch (_) {}
+    });
+
+    // Master-Only: Make Support Agent / Demote Agent
+    document.getElementById("adminToggleAgentBtn").addEventListener("click", async () => {
+      if (!supportState.isMasterAdmin) return;
+      const uid = supportState.adminSelectedUid;
+      if (!uid) return;
+      const makeAgent = !supportState.adminSelectedIsAgent;
+      const btn = document.getElementById("adminToggleAgentBtn");
+      btn.disabled = true;
+      setSupportError("");
+      try {
+        const resp = await fetch(apiUrl("/api/support/admin/set_agent"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ uid, is_agent: makeAgent }),
+        });
+        const data = await resp.json();
+        if (!resp.ok || data.error) throw new Error(data.error || "Failed to update agent role");
+        supportState.adminSelectedIsAgent = Boolean(data.is_agent);
+        syncAdminSelectedThreadHeaderUI();
+        showAppToast(
+          supportState.adminSelectedIsAgent
+            ? `Granted Support Agent console powers to ${uid}!`
+            : `Revoked Support Agent powers from ${uid}`
+        );
+        await openAdminUidThread(uid, false);
+      } catch (err) {
+        setSupportError(err.message || String(err));
+      } finally {
+        btn.disabled = false;
+      }
+    });
 
     const elAdminMsgInput = document.getElementById("adminMsgInput");
     elAdminMsgInput.addEventListener("keydown", (e) => {
@@ -10706,7 +13569,7 @@
         const data = await resp.json();
         if (!resp.ok || data.error) throw new Error(data.error || "Send failed");
         elAdminMsgInput.value = "";
-        await openAdminUidThread(toUid);
+        await openAdminUidThread(toUid, true);
       } catch (err) {
         setSupportError(err.message || String(err));
       } finally {
@@ -10715,9 +13578,24 @@
       }
     });
 
+    // Master-Only 2-Tap Thread Delete
+    let adminDelConfirmTimer = null;
     document.getElementById("adminDeleteThreadBtn").addEventListener("click", async () => {
+      if (!supportState.isMasterAdmin) return;
       const uid = supportState.adminSelectedUid;
       if (!uid) return;
+      const btn = document.getElementById("adminDeleteThreadBtn");
+      if (btn.getAttribute("data-confirming") !== "1") {
+        btn.setAttribute("data-confirming", "1");
+        btn.textContent = "Confirm Delete?";
+        clearTimeout(adminDelConfirmTimer);
+        adminDelConfirmTimer = setTimeout(() => {
+          btn.removeAttribute("data-confirming");
+          btn.textContent = "Delete";
+        }, 3500);
+        return;
+      }
+      clearTimeout(adminDelConfirmTimer);
       try {
         await fetch(apiUrl("/api/support/admin/delete_thread"), {
           method: "POST",
@@ -10725,28 +13603,33 @@
           body: JSON.stringify({ uid }),
         });
         supportState.adminSelectedUid = "";
+        supportState.adminThreadMessages = [];
+        supportState.adminLastMsgId = 0;
         document.getElementById("adminActiveUidTitle").textContent = "Select or enter a User UID";
         document.getElementById("adminMessagesBox").innerHTML = "";
-        document.getElementById("adminDeleteThreadBtn").style.display = "none";
+        syncAdminSelectedThreadHeaderUI();
+        showAppToast(`Deleted thread ${uid}`);
         loadAdminThreadsList();
       } catch (_) {}
     });
 
     (function init() {
+      document.body.classList.toggle("mobile-bnav-on", userPrefs.mobileBottomNav);
       applyUiLayout(userPrefs.uiLayout);
       applyPreferredQuality(userPrefs.preferredQuality);
       syncHistoryBadges();
       renderCountryMenu();
       probeServerCapabilities();
+      refreshCollectionsState();
       refreshDownloadsState();
       refreshSupportStatus(true);
       checkForAppUpdates({ manual: false });
       const m = window.location.hash.match(/^#watch=(.+)$/);
       if (m) {
-        fetchHottestFeed(1);
+        fetchHottestFeed(1, true);
         openWatchPlayer(decodeURIComponent(m[1]), false);
       } else {
-        fetchHottestFeed(1);
+        fetchHottestFeed(1, true);
       }
     })();
   </script>

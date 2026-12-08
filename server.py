@@ -43,12 +43,14 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import webbrowser
+import zipfile
 import zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(os.environ.get("PORT", "8765"))
-APP_VERSION = "1.7.0"
+APP_VERSION = "1.7.1"
 GITHUB_REPO = "Ultron20U/PH-Explorer"
 GITHUB_LATEST_RELEASE_URL = f"https://github.com/{GITHUB_REPO}/releases/latest"
 SUPPORT_RELAY_URL = (
@@ -74,30 +76,96 @@ USER_AGENT = (
     "Chrome/124.0.0.0 Safari/537.36"
 )
 
+_CACHE_LOCK = threading.RLock()
 _CACHE = {}
 CACHE_TTL_SECONDS = 300
 _WATCH_SESSIONS = {}
+_WATCH_SESSIONS_MAX = 64
 _AUTOCOMPLETE_SESSION = {"ts": 0, "opener": None, "token": ""}
 
-_DOWNLOAD_LOCK = threading.Lock()
+_DOWNLOAD_LOCK = threading.RLock()
 _DOWNLOAD_JOBS = {}  # job_id -> dict
+MAX_ACTIVE_DOWNLOADS = 2
+
+_RECENT_ERRORS_LOCK = threading.Lock()
+_RECENT_SERVER_ERRORS = []  # last 30 sanitized error dicts
+
+
+def _sanitize_diag_text(msg):
+    s = str(msg or "")
+    s = re.sub(r"[A-Za-z]:\\Users\\[^\\/\s\"']+", r"C:\\Users\\<user>", s)
+    s = re.sub(r"/(?:home|Users)/[^/\s\"']+", "/home/<user>", s)
+    return s[:420]
+
+
+def record_server_error(endpoint, exc, status=500):
+    if isinstance(exc, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)):
+        return
+    entry = {
+        "ts": int(time.time()),
+        "endpoint": str(endpoint or "")[:80],
+        "status": int(status or 500),
+        "type": exc.__class__.__name__,
+        "message": _sanitize_diag_text(exc),
+    }
+    with _RECENT_ERRORS_LOCK:
+        _RECENT_SERVER_ERRORS.append(entry)
+        if len(_RECENT_SERVER_ERRORS) > 30:
+            del _RECENT_SERVER_ERRORS[:-30]
+
+
+def get_recent_server_errors():
+    with _RECENT_ERRORS_LOCK:
+        return list(_RECENT_SERVER_ERRORS)
+
+
+def _safe_int(val, default=1, min_v=None, max_v=None):
+    try:
+        n = int(str(val).strip())
+    except Exception:
+        n = default
+    if min_v is not None and n < min_v:
+        n = min_v
+    if max_v is not None and n > max_v:
+        n = max_v
+    return n
 
 
 def cache_get(key, ttl=CACHE_TTL_SECONDS):
-    entry = _CACHE.get(key)
-    if not entry:
-        return None
-    ts, val = entry
-    if time.time() - ts > ttl:
-        _CACHE.pop(key, None)
-        return None
-    return val
+    with _CACHE_LOCK:
+        entry = _CACHE.get(key)
+        if not entry:
+            return None
+        ts, val = entry
+        if time.time() - ts > ttl:
+            _CACHE.pop(key, None)
+            return None
+        return val
 
 
 def cache_set(key, val):
-    if len(_CACHE) > 600:
-        _CACHE.clear()
-    _CACHE[key] = (time.time(), val)
+    with _CACHE_LOCK:
+        if len(_CACHE) > 600:
+            # Evict oldest third rather than wiping entire cache at once
+            oldest = sorted(_CACHE.items(), key=lambda kv: kv[1][0])[:200]
+            for k, _ in oldest:
+                _CACHE.pop(k, None)
+        _CACHE[key] = (time.time(), val)
+
+
+def _set_watch_session(vkey, sess_dict):
+    with _CACHE_LOCK:
+        if vkey in _WATCH_SESSIONS:
+            _WATCH_SESSIONS.pop(vkey, None)
+        _WATCH_SESSIONS[vkey] = sess_dict
+        while len(_WATCH_SESSIONS) > _WATCH_SESSIONS_MAX:
+            oldest_k = next(iter(_WATCH_SESSIONS))
+            _WATCH_SESSIONS.pop(oldest_k, None)
+
+
+def _get_watch_session(vkey):
+    with _CACHE_LOCK:
+        return _WATCH_SESSIONS.get(vkey)
 
 
 def _parse_version_tuple(v_str):
@@ -181,15 +249,18 @@ def check_github_latest_release(force=False):
         }
 
     latest_ver = tag_name.lstrip("vV").strip() or APP_VERSION
+    final_tag = tag_name if tag_name.lower().startswith("v") else f"v{latest_ver}"
     is_newer = _parse_version_tuple(latest_ver) > _parse_version_tuple(APP_VERSION)
     result = {
         "ok": True,
         "current_version": APP_VERSION,
         "latest_version": latest_ver,
-        "latest_tag": tag_name if tag_name.lower().startswith("v") else f"v{latest_ver}",
+        "latest_tag": final_tag,
         "release_name": rel_name or tag_name,
         "release_url": GITHUB_LATEST_RELEASE_URL,
         "tag_url": tag_url or GITHUB_LATEST_RELEASE_URL,
+        "apk_download_url": f"https://github.com/{GITHUB_REPO}/releases/download/{final_tag}/PH-Explorer-Android.apk",
+        "zip_download_url": f"https://github.com/{GITHUB_REPO}/releases/download/{final_tag}/PH-Explorer-Desktop.zip",
         "published_at": published_at,
         "update_available": bool(is_newer),
     }
@@ -208,18 +279,160 @@ def is_allowed_media_host(url):
 
 
 _KA_POOL_LOCK = threading.Lock()
-_KA_POOL = {}  # (scheme, host, port) -> list[(ts, conn)]
+_KA_POOL = {}  # (scheme, host, port, doh_flag) -> list[(ts, conn)]
 _KA_IDLE_TTL = 45.0
-_SYS_PROXY_CACHE = {"ts": 0.0, "active": False, "opener": None}
+_SYS_PROXY_CACHE = {"ts": 0.0, "active": False, "opener": None, "noredir_opener": None}
+_NET_CFG_LOCK = threading.Lock()
+_NET_CFG_MEM = None
+_DOH_DNS_CACHE = {}  # host -> (ts, ip_str)
+_DOH_LOCK = threading.Lock()
 
 
-def _get_system_proxy_opener():
+def _net_config_path():
+    os.makedirs(DOWNLOADS_DIR, exist_ok=True)
+    return os.path.join(DOWNLOADS_DIR, "net_config.json")
+
+
+def get_net_config():
+    global _NET_CFG_MEM
+    with _NET_CFG_LOCK:
+        if _NET_CFG_MEM is not None:
+            return dict(_NET_CFG_MEM)
+        p = _net_config_path()
+        cfg = {"doh_enabled": False, "doh_provider": "cloudflare", "swr_feed_cache": True}
+        if os.path.isfile(p):
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    d = json.load(f)
+                if isinstance(d, dict):
+                    cfg["doh_enabled"] = bool(d.get("doh_enabled", False))
+                    prov = str(d.get("doh_provider") or "cloudflare").lower()
+                    cfg["doh_provider"] = prov if prov in ("cloudflare", "google") else "cloudflare"
+                    cfg["swr_feed_cache"] = bool(d.get("swr_feed_cache", True))
+            except Exception:
+                pass
+        _NET_CFG_MEM = cfg
+        return dict(cfg)
+
+
+def set_net_config(updates):
+    global _NET_CFG_MEM
+    cur = get_net_config()
+    if "doh_enabled" in updates:
+        cur["doh_enabled"] = bool(updates["doh_enabled"])
+    if "doh_provider" in updates:
+        prov = str(updates["doh_provider"] or "cloudflare").lower()
+        cur["doh_provider"] = prov if prov in ("cloudflare", "google") else "cloudflare"
+    if "swr_feed_cache" in updates:
+        cur["swr_feed_cache"] = bool(updates["swr_feed_cache"])
+    if "swr_enabled" in updates:
+        cur["swr_feed_cache"] = bool(updates["swr_enabled"])
+    with _NET_CFG_LOCK:
+        _NET_CFG_MEM = dict(cur)
+        p = _net_config_path()
+        tmp = p + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(cur, f, indent=2)
+        os.replace(tmp, p)
+    with _DOH_LOCK:
+        _DOH_DNS_CACHE.clear()
+    return dict(cur)
+
+
+def _resolve_host_via_doh(host, timeout=5.0):
+    """Resolve A-record via encrypted HTTPS to 1.1.1.1 or 8.8.8.8 (bypasses ISP DNS poisoning without a VPN)."""
+    host = (host or "").strip().lower()
+    if not host or re.match(r"^\d+\.\d+\.\d+\.\d+$", host):
+        return host
+    now = time.time()
+    with _DOH_LOCK:
+        hit = _DOH_DNS_CACHE.get(host)
+        if hit and now - hit[0] < 600:
+            return hit[1]
+
+    cfg = get_net_config()
+    providers = (
+        [("1.1.1.1", "cloudflare-dns.com", f"/dns-query?name={urllib.parse.quote(host)}&type=A"),
+         ("8.8.8.8", "dns.google", f"/resolve?name={urllib.parse.quote(host)}&type=A")]
+        if cfg.get("doh_provider") != "google"
+        else [("8.8.8.8", "dns.google", f"/resolve?name={urllib.parse.quote(host)}&type=A"),
+              ("1.1.1.1", "cloudflare-dns.com", f"/dns-query?name={urllib.parse.quote(host)}&type=A")]
+    )
+    for ip_addr, sni_host, path_q in providers:
+        raw_sock = None
+        tls_sock = None
+        try:
+            raw_sock = socket.create_connection((ip_addr, 443), timeout=timeout)
+            tls_sock = _SSL_CTX.wrap_socket(raw_sock, server_hostname=sni_host)
+            req_bytes = (
+                f"GET {path_q} HTTP/1.1\r\n"
+                f"Host: {sni_host}\r\n"
+                f"Accept: application/dns-json\r\n"
+                f"Connection: close\r\n\r\n"
+            ).encode("ascii")
+            tls_sock.sendall(req_bytes)
+            chunks = []
+            while True:
+                b = tls_sock.recv(16384)
+                if not b:
+                    break
+                chunks.append(b)
+            raw_resp = b"".join(chunks)
+            body_bytes = raw_resp.split(b"\r\n\r\n", 1)[-1]
+            # Handle simple chunked transfer if present
+            if b"transfer-encoding: chunked" in raw_resp.split(b"\r\n\r\n", 1)[0].lower():
+                m_json = re.search(rb"(\{.*\})", body_bytes, re.S)
+                if m_json:
+                    body_bytes = m_json.group(1)
+            data = json.loads(body_bytes.decode("utf-8", "ignore"))
+            for ans in data.get("Answer") or []:
+                if ans.get("type") == 1 and re.match(r"^\d+\.\d+\.\d+\.\d+$", str(ans.get("data") or "")):
+                    resolved_ip = str(ans["data"])
+                    with _DOH_LOCK:
+                        _DOH_DNS_CACHE[host] = (now, resolved_ip)
+                    return resolved_ip
+        except Exception:
+            pass
+        finally:
+            for s in (tls_sock, raw_sock):
+                if s is not None:
+                    try:
+                        s.close()
+                    except Exception:
+                        pass
+    return host
+
+
+class _DohHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPSConnection that connects TCP to a DoH-resolved IP while preserving TLS SNI & hostname verification."""
+    def __init__(self, host, port=443, resolved_ip="", timeout=12, context=None):
+        super().__init__(host, port or 443, timeout=timeout, context=context)
+        self._resolved_ip = resolved_ip or host
+
+    def connect(self):
+        raw_sock = socket.create_connection((self._resolved_ip, self.port), self.timeout)
+        try:
+            raw_sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except Exception:
+            pass
+        if self._tunnel_host:
+            self.sock = raw_sock
+            self._tunnel()
+            server_hostname = self._tunnel_host
+        else:
+            server_hostname = self.host
+        self.sock = self._context.wrap_socket(raw_sock, server_hostname=server_hostname)
+
+
+def _get_system_proxy_opener(follow_redirects=True):
     """If the user has an OS HTTP/HTTPS proxy (e.g. Clash/v2ray/VPN proxy), route consistently through it so pornhub.com and phncdn.com share the same egress IP."""
     if IS_ANDROID:
         return None
     now = time.time()
     if now - _SYS_PROXY_CACHE["ts"] < 30.0:
-        return _SYS_PROXY_CACHE["opener"] if _SYS_PROXY_CACHE["active"] else None
+        if not _SYS_PROXY_CACHE["active"]:
+            return None
+        return _SYS_PROXY_CACHE["opener"] if follow_redirects else _SYS_PROXY_CACHE["noredir_opener"]
     try:
         px = urllib.request.getproxies() or {}
         has_px = bool(px.get("http") or px.get("https"))
@@ -231,19 +444,33 @@ def _get_system_proxy_opener():
             if has_px
             else None
         )
+        noredir = (
+            urllib.request.build_opener(
+                urllib.request.ProxyHandler(px),
+                urllib.request.HTTPSHandler(context=_SSL_CTX),
+                _NoRedirectHandler(),
+            )
+            if has_px
+            else None
+        )
         _SYS_PROXY_CACHE["ts"] = now
         _SYS_PROXY_CACHE["active"] = has_px
         _SYS_PROXY_CACHE["opener"] = opener
-        return opener
+        _SYS_PROXY_CACHE["noredir_opener"] = noredir
+        if not has_px:
+            return None
+        return opener if follow_redirects else noredir
     except Exception:
         _SYS_PROXY_CACHE["ts"] = now
         _SYS_PROXY_CACHE["active"] = False
         _SYS_PROXY_CACHE["opener"] = None
+        _SYS_PROXY_CACHE["noredir_opener"] = None
         return None
 
 
 def _ka_checkout(scheme, host, port, timeout):
-    key = (scheme, host, port)
+    doh_on = bool(get_net_config().get("doh_enabled"))
+    key = (scheme, host, port, doh_on)
     now = time.time()
     with _KA_POOL_LOCK:
         bucket = _KA_POOL.get(key)
@@ -260,6 +487,9 @@ def _ka_checkout(scheme, host, port, timeout):
                     except Exception:
                         pass
     if scheme == "https":
+        if doh_on:
+            target_ip = _resolve_host_via_doh(host, timeout=min(5.0, timeout))
+            return _DohHTTPSConnection(host, port or 443, resolved_ip=target_ip, timeout=timeout, context=_SSL_CTX), False
         return http.client.HTTPSConnection(host, port or 443, timeout=timeout, context=_SSL_CTX), False
     return http.client.HTTPConnection(host, port or 80, timeout=timeout), False
 
@@ -267,7 +497,8 @@ def _ka_checkout(scheme, host, port, timeout):
 def _ka_checkin(scheme, host, port, conn):
     if getattr(conn, "sock", None) is None:
         return
-    key = (scheme, host, port)
+    doh_on = isinstance(conn, _DohHTTPSConnection)
+    key = (scheme, host, port, doh_on)
     with _KA_POOL_LOCK:
         bucket = _KA_POOL.setdefault(key, [])
         if len(bucket) < 16:
@@ -330,20 +561,36 @@ def ka_fetch_bytes(url, headers=None, timeout=12, retries=2, cookie_session=None
     if headers:
         base_headers.update(headers)
 
-    px_opener = _get_system_proxy_opener()
+    px_opener = _get_system_proxy_opener(follow_redirects=(cookie_session is None))
     if px_opener is not None:
-        req_headers = dict(base_headers)
-        if cookie_session is not None and "Cookie" not in req_headers:
-            req_headers["Cookie"] = cookie_session.header_value()
-        req = urllib.request.Request(cur_url, headers=req_headers)
-        with px_opener.open(req, timeout=timeout) as resp:
-            raw = resp.read()
-            rhdrs = {k.lower(): v for k, v in resp.headers.items()}
-            if cookie_session is not None:
-                sc = resp.headers.get_all("Set-Cookie") or []
+        if cookie_session is None:
+            req = urllib.request.Request(cur_url, headers=dict(base_headers))
+            with px_opener.open(req, timeout=timeout) as resp:
+                raw = resp.read()
+                rhdrs = {k.lower(): v for k, v in resp.headers.items()}
+                return _decompress_http_body(raw, rhdrs.get("content-encoding", "")), rhdrs
+        for _hop in range(5):
+            req_headers = dict(base_headers)
+            if "Cookie" not in req_headers:
+                req_headers["Cookie"] = cookie_session.header_value()
+            req = urllib.request.Request(cur_url, headers=req_headers)
+            try:
+                with px_opener.open(req, timeout=timeout) as resp:
+                    sc = resp.headers.get_all("Set-Cookie") or []
+                    if sc:
+                        cookie_session.update_from_set_cookies(sc)
+                    raw = resp.read()
+                    rhdrs = {k.lower(): v for k, v in resp.headers.items()}
+                    return _decompress_http_body(raw, rhdrs.get("content-encoding", "")), rhdrs
+            except urllib.error.HTTPError as he:
+                sc = he.headers.get_all("Set-Cookie") or [] if he.headers else []
                 if sc:
                     cookie_session.update_from_set_cookies(sc)
-            return _decompress_http_body(raw, rhdrs.get("content-encoding", "")), rhdrs
+                if he.code in (301, 302, 303, 307, 308) and he.headers and he.headers.get("Location"):
+                    cur_url = urllib.parse.urljoin(cur_url, he.headers.get("Location"))
+                    continue
+                raise
+        raise RuntimeError("Too many proxy redirects")
 
     for _hop in range(5):
         sp = urllib.parse.urlsplit(cur_url)
@@ -493,6 +740,77 @@ def extract_verified_badge(fragment):
     return True, label
 
 
+_HD_THUMB_CACHE = {}  # vkey -> (ts, signed_hd_url)
+_EMBED_IMG_RE = re.compile(r'"image_url"\s*:\s*"([^"]+)"')
+
+
+def _record_hd_thumb(vkey, url):
+    u = str(url or "").strip()
+    if not vkey or not u or not u.startswith("http"):
+        return
+    with _CACHE_LOCK:
+        if len(_HD_THUMB_CACHE) > 800:
+            oldest = sorted(_HD_THUMB_CACHE.items(), key=lambda kv: kv[1][0])[:250]
+            for k, _ in oldest:
+                _HD_THUMB_CACHE.pop(k, None)
+        _HD_THUMB_CACHE[vkey] = (time.time(), u)
+
+
+def _get_cached_hd_thumb(vkey):
+    if not vkey:
+        return ""
+    with _CACHE_LOCK:
+        ent = _HD_THUMB_CACHE.get(vkey)
+        if not ent:
+            return ""
+        if time.time() - ent[0] > 7200:
+            _HD_THUMB_CACHE.pop(vkey, None)
+            return ""
+        return ent[1]
+
+
+def resolve_hd_thumbnails(vkeys):
+    """Concurrently fetch signed 640x360 / 960x540 HD poster thumbnails for visible video cards via lightweight /embed/<vkey>."""
+    clean_ids = []
+    seen = set()
+    for raw in vkeys or []:
+        vk = re.sub(r"[^a-zA-Z0-9_-]", "", str(raw or "").strip())
+        if vk and not vk.startswith("local-") and vk not in seen:
+            seen.add(vk)
+            clean_ids.append(vk)
+        if len(clean_ids) >= 14:
+            break
+
+    out = {}
+    missing = []
+    for vk in clean_ids:
+        hit = _get_cached_hd_thumb(vk)
+        if hit:
+            out[vk] = hit
+        else:
+            missing.append(vk)
+
+    def _fetch_one(vk):
+        try:
+            e_html = http_get_text(f"https://www.pornhub.com/embed/{urllib.parse.quote(vk)}", timeout=7)
+            m = _EMBED_IMG_RE.search(e_html)
+            if m:
+                hd_u = html_lib.unescape(m.group(1).replace("\\/", "/")).strip()
+                if hd_u.startswith("http"):
+                    _record_hd_thumb(vk, hd_u)
+                    return vk, hd_u
+        except Exception:
+            pass
+        return vk, ""
+
+    if missing:
+        with ThreadPoolExecutor(max_workers=min(6, len(missing))) as pool:
+            for vk, hd_u in pool.map(_fetch_one, missing):
+                if hd_u:
+                    out[vk] = hd_u
+    return {"ok": True, "thumbs": out}
+
+
 def normalize_api_video(v, listing_hint=None):
     """Normalize a Pornhub Webmasters video object + optional HTML listing hints."""
     listing_hint = listing_hint or {}
@@ -503,8 +821,10 @@ def normalize_api_video(v, listing_hint=None):
 
     duration = str(v.get("duration") or listing_hint.get("duration") or "0:00").strip()
 
+    cached_hd = _get_cached_hd_thumb(vid)
     thumb = (
-        listing_hint.get("thumb")
+        cached_hd
+        or listing_hint.get("thumb")
         or v.get("thumb")
         or v.get("default_thumb")
         or ""
@@ -708,19 +1028,18 @@ COUNTRY_NAMES = {
 }
 
 
-def get_hottest_videos(page=1, cc=""):
-    page = max(1, int(page))
-    raw_cc = (cc or "").strip().lower()
-    if raw_cc == "world":
-        cc_clean = "world"
-    else:
-        cc_clean = re.sub(r"[^a-z]", "", raw_cc)[:2]
+def _swr_cache_dir():
+    d = os.path.join(DOWNLOADS_DIR, ".cache")
+    os.makedirs(d, exist_ok=True)
+    return d
 
-    ck = f"hottest:{cc_clean}:{page}"
-    cached = cache_get(ck)
-    if cached is not None:
-        return cached
 
+def _swr_hottest_path(cc_clean, page):
+    safe_cc = re.sub(r"[^a-z0-9]", "", cc_clean or "auto") or "auto"
+    return os.path.join(_swr_cache_dir(), f"hottest_{safe_cc}_p{int(page)}.json")
+
+
+def _fetch_and_cache_hottest(cc_clean, page, ck):
     params = {"o": "ht", "page": str(page)}
     extra_headers = None
     if cc_clean:
@@ -756,9 +1075,60 @@ def get_hottest_videos(page=1, cc=""):
         "page": page,
         "count": len(videos),
         "videos": videos,
+        "swr_stale": False,
     }
     cache_set(ck, result)
+    if page == 1 and videos and get_net_config().get("swr_feed_cache", True):
+        try:
+            sp = _swr_hottest_path(cc_clean, page)
+            tmp = sp + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"saved_at": int(time.time()), "payload": result}, f, ensure_ascii=False)
+            os.replace(tmp, sp)
+        except Exception:
+            pass
     return result
+
+
+def get_hottest_videos(page=1, cc="", allow_swr=False, force_live=False):
+    page = max(1, int(page))
+    raw_cc = (cc or "").strip().lower()
+    if raw_cc == "world":
+        cc_clean = "world"
+    else:
+        cc_clean = re.sub(r"[^a-z]", "", raw_cc)[:2]
+
+    ck = f"hottest:{cc_clean}:{page}"
+    if not force_live:
+        cached = cache_get(ck)
+        if cached is not None:
+            return cached
+
+    if allow_swr and not force_live and page == 1 and get_net_config().get("swr_feed_cache", True):
+        sp = _swr_hottest_path(cc_clean, page)
+        if os.path.isfile(sp):
+            try:
+                with open(sp, "r", encoding="utf-8") as f:
+                    disk_obj = json.load(f)
+                saved_at = int(disk_obj.get("saved_at") or 0)
+                payload = disk_obj.get("payload")
+                if isinstance(payload, dict) and payload.get("videos") and (time.time() - saved_at < 86400 * 3):
+                    threading.Thread(
+                        target=lambda: _safe_bg_refresh_hottest(cc_clean, page, ck),
+                        daemon=True,
+                    ).start()
+                    return {**payload, "swr_stale": True, "swr_age_sec": max(0, int(time.time() - saved_at))}
+            except Exception:
+                pass
+
+    return _fetch_and_cache_hottest(cc_clean, page, ck)
+
+
+def _safe_bg_refresh_hottest(cc_clean, page, ck):
+    try:
+        _fetch_and_cache_hottest(cc_clean, page, ck)
+    except Exception:
+        pass
 
 
 def search_videos(query, ordering="relevant", period="alltime", page=1):
@@ -1464,6 +1834,8 @@ def get_video_watch_details(vkey, force_refresh=False):
 
     video_info = normalize_api_video(api_v, listing_hint=hint)
     video_info["poster"] = fv.get("image_url") or video_info["thumbnail"]
+    if video_info["poster"]:
+        _record_hd_thumb(vkey, video_info["poster"])
 
     # Fallback HTML extraction for tags, categories, views & votes if Webmasters API timed out
     if not video_info["categories"]:
@@ -1669,14 +2041,32 @@ def get_video_watch_details(vkey, force_refresh=False):
     can_sort_comments = False
     if tok_m:
         numeric_id, comment_token = tok_m.group(1), html_lib.unescape(tok_m.group(2))
-        _WATCH_SESSIONS[vkey] = {
-            "ts": time.time(),
-            "opener": opener,
-            "numeric_id": numeric_id,
-            "token": comment_token,
-            "watch_url": watch_url,
-        }
+        _set_watch_session(
+            vkey,
+            {
+                "ts": time.time(),
+                "opener": opener,
+                "numeric_id": numeric_id,
+                "token": comment_token,
+                "watch_url": watch_url,
+            },
+        )
         can_sort_comments = True
+
+    # Extract flashvars.thumbs sprite-sheet timeline for instant 0ms canvas hover scrubbing
+    thumbs_timeline = None
+    fv_thumbs = fv.get("thumbs")
+    if isinstance(fv_thumbs, dict) and fv_thumbs.get("urlPattern"):
+        up = str(fv_thumbs.get("urlPattern") or "").strip()
+        if up and is_allowed_media_host(up.replace("{0}", "0").replace("S{0}", "S0")):
+            thumbs_timeline = {
+                "url_pattern": up,
+                "sampling": max(1, _safe_int(fv_thumbs.get("samplingFrequency"), 5, 1, 120)),
+                "thumb_w": _safe_int(fv_thumbs.get("thumbWidth"), 160, 40, 640),
+                "thumb_h": _safe_int(fv_thumbs.get("thumbHeight"), 90, 30, 360),
+                "cols": 5,
+                "rows": 5,
+            }
 
     cc_path = fv.get("closedCaptionsFile") or ""
     result = {
@@ -1693,6 +2083,7 @@ def get_video_watch_details(vkey, force_refresh=False):
             "_raw_mp4_map": raw_mp4_map,
             "_raw_hls_map": raw_hls_map,
             "scrub_preview_mp4": preview_scrub_url,
+            "thumbs_timeline": thumbs_timeline,
             "embed_url": f"https://www.pornhub.com/embed/{urllib.parse.quote(vkey)}",
         },
         "hotspots": hotspots,
@@ -1710,7 +2101,8 @@ def get_video_watch_details(vkey, force_refresh=False):
     # Never cache broken empty stream results; use shorter cache if remote MP4 endpoint transiently failed
     if dedup_hls or dedup_mp4:
         if remote_media_urls and not dedup_mp4:
-            _CACHE[ck] = (time.time() - 570, result)  # expire in 30s so MP4s can retry soon
+            with _CACHE_LOCK:
+                _CACHE[ck] = (time.time() - 570, result)  # expire in 30s so MP4s can retry soon
         else:
             cache_set(ck, result)
     # Pre-warm top HLS .m3u8 manifest in background so hls.js hits RAM (<1ms) immediately on play
@@ -1724,18 +2116,19 @@ def get_video_watch_details(vkey, force_refresh=False):
 def get_video_comments(vkey, popular=1, page=1):
     vkey = (vkey or "").strip()
     popular = 1 if str(popular) in ("1", "true", "True") else 0
-    page = max(1, int(page))
+    page = max(1, _safe_int(page, 1, 1))
 
     ck = f"cmts:{vkey}:{popular}:{page}"
     cached = cache_get(ck, ttl=180)
     if cached is not None:
         return cached
 
-    sess = _WATCH_SESSIONS.get(vkey)
+    sess = _get_watch_session(vkey)
     if not sess or time.time() - sess["ts"] > 900:
-        _CACHE.pop(f"watch:{vkey}", None)
+        with _CACHE_LOCK:
+            _CACHE.pop(f"watch:{vkey}", None)
         get_video_watch_details(vkey)
-        sess = _WATCH_SESSIONS.get(vkey)
+        sess = _get_watch_session(vkey)
 
     if not sess:
         return {"items": [], "popular": popular, "page": page}
@@ -1954,6 +2347,8 @@ def list_downloads_and_jobs():
                     "tags": meta.get("tags") or [],
                     "size_bytes": st.st_size,
                     "completed_at": meta.get("completed_at") or int(st.st_mtime),
+                    "progress_sec": int(meta.get("progress_sec") or 0),
+                    "duration_seconds": int(meta.get("duration_seconds") or 0),
                     "has_index_meta": bool(meta),
                     "local_stream_url": f"/api/local_video?file={urllib.parse.quote(fname, safe='')}",
                 }
@@ -1975,25 +2370,89 @@ def list_downloads_and_jobs():
     }
 
 
+def update_offline_video_progress(filename, progress_sec, duration_seconds=0):
+    safe = os.path.basename(str(filename or "").strip())
+    if not safe:
+        raise ValueError("Missing filename")
+    fpath = os.path.join(DOWNLOADS_DIR, safe)
+    if not os.path.isfile(fpath):
+        return {"ok": False, "error": "File not found"}
+    p_sec = max(0, _safe_int(progress_sec, 0, 0))
+    d_sec = max(0, _safe_int(duration_seconds, 0, 0))
+    with _DOWNLOAD_LOCK:
+        entries = load_downloads_index()
+        found = False
+        for ent in entries:
+            if ent.get("filename") == safe or str(ent.get("filename") or "").lower() == safe.lower():
+                ent["progress_sec"] = p_sec
+                if d_sec > 0:
+                    ent["duration_seconds"] = d_sec
+                found = True
+                break
+        if not found:
+            entries.insert(
+                0,
+                {
+                    "filename": safe,
+                    "id": f"local-{safe}",
+                    "title": os.path.splitext(safe)[0],
+                    "quality": 0,
+                    "duration": "",
+                    "duration_seconds": d_sec,
+                    "progress_sec": p_sec,
+                    "thumbnail": "",
+                    "uploader": "Offline Library",
+                    "uploader_path": "",
+                    "stars": [],
+                    "tags": [],
+                    "size_bytes": os.path.getsize(fpath),
+                    "completed_at": int(os.path.getmtime(fpath)),
+                },
+            )
+        save_downloads_index(entries)
+    return {"ok": True, "filename": safe, "progress_sec": p_sec}
+
+
+def _pump_download_queue():
+    """Launch queued Turbo Download jobs up to MAX_ACTIVE_DOWNLOADS concurrency."""
+    to_launch = []
+    with _DOWNLOAD_LOCK:
+        active_cnt = sum(
+            1 for j in _DOWNLOAD_JOBS.values() if j.get("status") in ("starting", "downloading")
+        )
+        if active_cnt >= MAX_ACTIVE_DOWNLOADS:
+            return
+        queued = sorted(
+            [j for j in _DOWNLOAD_JOBS.values() if j.get("status") == "queued" and not j.get("_cancel")],
+            key=lambda x: x.get("started_at", 0),
+        )
+        for qj in queued:
+            if active_cnt >= MAX_ACTIVE_DOWNLOADS:
+                break
+            qj["status"] = "starting"
+            active_cnt += 1
+            to_launch.append(qj)
+
+    for qj in to_launch:
+        worker_fn = qj["_worker_fn"]
+        t = threading.Thread(
+            target=worker_fn,
+            args=qj["_worker_args"],
+            daemon=True,
+        )
+        t.start()
+
+
 def start_turbo_download(payload):
     vid = str(payload.get("id") or "").strip()
-    req_q = int(payload.get("quality") or 0)
+    req_q = _safe_int(payload.get("quality"), 0, 0)
     if not vid:
         raise ValueError("Missing video id")
 
-    # Prevent duplicate active job for same video + quality
-    with _DOWNLOAD_LOCK:
-        for existing in _DOWNLOAD_JOBS.values():
-            if (
-                existing["video_id"] == vid
-                and existing["quality"] == req_q
-                and existing["status"] in ("starting", "downloading")
-            ):
-                return {k: v for k, v in existing.items() if not k.startswith("_")}
-
     # Fetch fresh signed MP4/HLS URLs
-    _CACHE.pop(f"watch:{vid}", None)
-    w = get_video_watch_details(vid)
+    with _CACHE_LOCK:
+        _CACHE.pop(f"watch:{vid}", None)
+    w = get_video_watch_details(vid, force_refresh=True)
     vinfo = w["video"]
     raw_map = w["streams"].get("_raw_mp4_map") or {}
     raw_hls = w["streams"].get("_raw_hls_map") or {}
@@ -2013,9 +2472,22 @@ def start_turbo_download(payload):
     safe_title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", vinfo["title"]).strip(" .")[:85] or vid
     filename = f"{safe_title} ({chosen_q}p).mp4"
     final_path = os.path.join(DOWNLOADS_DIR, filename)
-    part_path = final_path + ".part"
+
+    # Check duplicate AFTER resolving chosen_q and filename so fallback qualities never double-spawn!
+    with _DOWNLOAD_LOCK:
+        for existing in _DOWNLOAD_JOBS.values():
+            if existing["status"] in ("queued", "starting", "downloading") and (
+                (existing["video_id"] == vid and existing["quality"] == chosen_q)
+                or existing["filename"] == filename
+            ):
+                return {k: v for k, v in existing.items() if not k.startswith("_")}
 
     job_id = uuid.uuid4().hex[:10]
+    # Resumable .part path keyed by video_id + chosen_q (safe across restarts & deduplicated against concurrent writers)
+    safe_vid_key = re.sub(r"[^a-zA-Z0-9_-]", "_", vid)[:32] or job_id
+    part_path = os.path.join(DOWNLOADS_DIR, f".turbo_{safe_vid_key}_{chosen_q}p.mp4.part")
+    worker_fn = _run_hls_turbo_download_worker if use_hls_dl else _run_turbo_download_worker
+
     job = {
         "job_id": job_id,
         "video_id": vid,
@@ -2024,7 +2496,7 @@ def start_turbo_download(payload):
         "filename": filename,
         "thumbnail": vinfo.get("thumbnail") or "",
         "duration": vinfo.get("duration") or "",
-        "status": "starting",
+        "status": "queued",
         "downloaded_bytes": 0,
         "total_bytes": 0,
         "percent": 0.0,
@@ -2032,18 +2504,15 @@ def start_turbo_download(payload):
         "error": "",
         "started_at": time.time(),
         "_cancel": False,
+        "_worker_fn": worker_fn,
+        "_worker_args": None,
     }
+    job["_worker_args"] = (job, cdn_url, part_path, final_path, vinfo)
 
     with _DOWNLOAD_LOCK:
         _DOWNLOAD_JOBS[job_id] = job
 
-    worker_fn = _run_hls_turbo_download_worker if use_hls_dl else _run_turbo_download_worker
-    t = threading.Thread(
-        target=worker_fn,
-        args=(job, cdn_url, part_path, final_path, vinfo),
-        daemon=True,
-    )
-    t.start()
+    _pump_download_queue()
     return {k: v for k, v in job.items() if not k.startswith("_")}
 
 
@@ -2056,9 +2525,9 @@ def _finalize_completed_download(job, final_path, vinfo):
         job["downloaded_bytes"] = total_bytes
         job["speed_bps"] = 0
 
-        entries = [
-            e for e in load_downloads_index() if e.get("filename") != job["filename"]
-        ]
+        existing_entries = load_downloads_index()
+        prev_e = next((e for e in existing_entries if e.get("filename") == job["filename"]), None)
+        entries = [e for e in existing_entries if e.get("filename") != job["filename"]]
         entries.insert(
             0,
             {
@@ -2067,8 +2536,11 @@ def _finalize_completed_download(job, final_path, vinfo):
                 "title": vinfo["title"],
                 "quality": job["quality"],
                 "duration": vinfo.get("duration") or "",
+                "duration_seconds": int(vinfo.get("duration_seconds") or (prev_e or {}).get("duration_seconds") or 0),
+                "progress_sec": int((prev_e or {}).get("progress_sec") or 0),
                 "thumbnail": vinfo.get("thumbnail") or "",
                 "uploader": vinfo.get("uploader") or "",
+                "uploader_path": vinfo.get("uploader_path") or "",
                 "stars": vinfo.get("stars") or [],
                 "tags": vinfo.get("tags") or [],
                 "size_bytes": total_bytes,
@@ -2116,43 +2588,46 @@ def _run_hls_turbo_download_worker(job, master_or_media_url, part_path, final_pa
             idx, u = idx_url
             if job.get("_cancel"):
                 return 0
-            data, _ = ka_fetch_bytes(u, headers=hdrs, timeout=20, retries=3)
-            if job.get("_cancel"):
-                return 0
             seg_file = os.path.join(seg_dir, f"{idx:06d}.seg")
-            with open(seg_file, "wb") as sf:
-                sf.write(data)
+            if os.path.isfile(seg_file) and os.path.getsize(seg_file) > 0:
+                sz = os.path.getsize(seg_file)
+            else:
+                data, _ = ka_fetch_bytes(u, headers=hdrs, timeout=20, retries=3)
+                if job.get("_cancel"):
+                    return 0
+                with open(seg_file, "wb") as sf:
+                    sf.write(data)
+                sz = len(data)
             with _DOWNLOAD_LOCK:
                 done_count[0] += 1
-                job["downloaded_bytes"] += len(data)
+                job["downloaded_bytes"] += sz
                 elapsed = max(0.15, time.time() - t_start)
                 job["speed_bps"] = int(job["downloaded_bytes"] / elapsed)
                 job["percent"] = round(min(99.5, (done_count[0] / n_parts) * 100.0), 1)
                 if done_count[0] > 0:
                     job["total_bytes"] = int(job["downloaded_bytes"] * (n_parts / done_count[0]))
-            return len(data)
+            return sz
 
-        try:
-            with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-                futs = [pool.submit(fetch_idx, (i, u)) for i, u in enumerate(all_urls)]
-                for fut in as_completed(futs):
-                    fut.result()
-                    if job.get("_cancel"):
-                        break
+        with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+            futs = [pool.submit(fetch_idx, (i, u)) for i, u in enumerate(all_urls)]
+            for fut in as_completed(futs):
+                fut.result()
+                if job.get("_cancel"):
+                    break
 
-            if job.get("_cancel"):
-                with _DOWNLOAD_LOCK:
-                    job["status"] = "cancelled"
-                    job["speed_bps"] = 0
-                return
-
-            with open(part_path, "wb") as out_f:
-                for i in range(n_parts):
-                    sf_path = os.path.join(seg_dir, f"{i:06d}.seg")
-                    with open(sf_path, "rb") as sf:
-                        shutil.copyfileobj(sf, out_f)
-        finally:
+        if job.get("_cancel"):
+            with _DOWNLOAD_LOCK:
+                job["status"] = "cancelled"
+                job["speed_bps"] = 0
             shutil.rmtree(seg_dir, ignore_errors=True)
+            return
+
+        with open(part_path, "wb") as out_f:
+            for i in range(n_parts):
+                sf_path = os.path.join(seg_dir, f"{i:06d}.seg")
+                with open(sf_path, "rb") as sf:
+                    shutil.copyfileobj(sf, out_f)
+        shutil.rmtree(seg_dir, ignore_errors=True)
 
         # If MPEG-TS (no EXT-X-MAP) and FFmpeg is available on Desktop, losslessly remux to MP4
         ff = _resolve_ffmpeg() if not IS_ANDROID else ""
@@ -2176,44 +2651,34 @@ def _run_hls_turbo_download_worker(job, master_or_media_url, part_path, final_pa
             job["status"] = "error"
             job["error"] = str(exc)
             job["speed_bps"] = 0
-        try:
-            if os.path.exists(part_path):
-                os.remove(part_path)
-        except OSError:
-            pass
+        record_server_error("hls_turbo_dl", exc)
+    finally:
+        _pump_download_queue()
 
 
 def _run_turbo_download_worker(job, cdn_url, part_path, final_path, vinfo):
-    # 1.4 MB chunks stay inside CDN burst window while maximizing 12-thread parallelism
+    # 1.4 MB chunks stay inside CDN burst window while reusing Keep-Alive TLS connections from _KA_POOL
     CHUNK_SIZE = 1_400_000
-    WORKERS = 12
+    WORKERS = 10
+    meta_path = part_path + ".resume.json"
 
     try:
-        probe_req = urllib.request.Request(
+        _, pr_hdrs = ka_fetch_bytes(
             cdn_url,
             headers={
-                "User-Agent": USER_AGENT,
                 "Referer": "https://www.pornhub.com/",
                 "Range": "bytes=0-0",
+                "Accept-Encoding": "identity",
             },
+            timeout=14,
+            retries=2,
         )
-        with urllib.request.urlopen(probe_req, timeout=14, context=_SSL_CTX) as pr:
-            cr = pr.headers.get("Content-Range") or ""
-            m = re.search(r"/(\d+)$", cr)
-            total_bytes = int(m.group(1)) if m else int(pr.headers.get("Content-Length") or 0)
+        cr = pr_hdrs.get("content-range") or ""
+        m = re.search(r"/(\d+)$", cr)
+        total_bytes = int(m.group(1)) if m else int(pr_hdrs.get("content-length") or 0)
 
         if total_bytes <= 0:
             raise RuntimeError("Could not determine video byte size from CDN")
-
-        with _DOWNLOAD_LOCK:
-            job["total_bytes"] = total_bytes
-            job["status"] = "downloading"
-
-        with open(part_path, "wb") as fp:
-            fp.truncate(total_bytes)
-
-        file_lock = threading.Lock()
-        t_start = time.time()
 
         ranges = []
         offset = 0
@@ -2222,101 +2687,115 @@ def _run_turbo_download_worker(job, cdn_url, part_path, final_path, vinfo):
             ranges.append((offset, end))
             offset = end + 1
 
-        def download_range(byte_range):
-            start_b, end_b = byte_range
+        # Check resumable .part + .resume.json bitmap
+        done_indices = set()
+        if os.path.isfile(part_path) and os.path.getsize(part_path) == total_bytes and os.path.isfile(meta_path):
+            try:
+                with open(meta_path, "r", encoding="utf-8") as mf:
+                    mdata = json.load(mf)
+                if mdata.get("total_bytes") == total_bytes and mdata.get("chunk_size") == CHUNK_SIZE:
+                    done_indices = {int(i) for i in (mdata.get("done") or []) if 0 <= int(i) < len(ranges)}
+            except Exception:
+                done_indices = set()
+
+        if not done_indices:
+            with open(part_path, "wb") as fp:
+                fp.truncate(total_bytes)
+
+        already_bytes = sum((ranges[i][1] - ranges[i][0] + 1) for i in done_indices)
+        with _DOWNLOAD_LOCK:
+            job["total_bytes"] = total_bytes
+            job["downloaded_bytes"] = already_bytes
+            job["percent"] = round(min(99.9, (already_bytes / total_bytes) * 100.0), 1)
+            job["status"] = "downloading"
+
+        file_lock = threading.Lock()
+        t_start = time.time()
+        session_dl_bytes = [0]
+
+        def _persist_resume_bitmap():
+            try:
+                tmp_m = meta_path + ".tmp"
+                with open(tmp_m, "w", encoding="utf-8") as mf:
+                    json.dump(
+                        {"total_bytes": total_bytes, "chunk_size": CHUNK_SIZE, "done": sorted(done_indices)},
+                        mf,
+                    )
+                os.replace(tmp_m, meta_path)
+            except Exception:
+                pass
+
+        def download_range(idx_and_range):
+            c_idx, (start_b, end_b) = idx_and_range
             if job.get("_cancel"):
                 return 0
-            last_err = None
-            for attempt in range(3):
-                if job.get("_cancel"):
-                    return 0
-                try:
-                    rq = urllib.request.Request(
-                        cdn_url,
-                        headers={
-                            "User-Agent": USER_AGENT,
-                            "Referer": "https://www.pornhub.com/",
-                            "Range": f"bytes={start_b}-{end_b}",
-                        },
-                    )
-                    with urllib.request.urlopen(rq, timeout=20, context=_SSL_CTX) as resp:
-                        data = resp.read()
-                    if job.get("_cancel"):
-                        return 0
-                    with file_lock:
-                        with open(part_path, "r+b") as out_f:
-                            out_f.seek(start_b)
-                            out_f.write(data)
-                    with _DOWNLOAD_LOCK:
-                        job["downloaded_bytes"] += len(data)
-                        elapsed = max(0.15, time.time() - t_start)
-                        job["speed_bps"] = int(job["downloaded_bytes"] / elapsed)
-                        job["percent"] = round(
-                            min(99.9, (job["downloaded_bytes"] / total_bytes) * 100.0), 1
-                        )
-                    return len(data)
-                except Exception as exc:
-                    last_err = exc
-                    time.sleep(0.4 * (attempt + 1))
-            raise last_err or RuntimeError("Chunk download failed")
+            data, _ = ka_fetch_bytes(
+                cdn_url,
+                headers={
+                    "Referer": "https://www.pornhub.com/",
+                    "Range": f"bytes={start_b}-{end_b}",
+                    "Accept-Encoding": "identity",
+                },
+                timeout=20,
+                retries=3,
+            )
+            if job.get("_cancel"):
+                return 0
+            with file_lock:
+                with open(part_path, "r+b") as out_f:
+                    out_f.seek(start_b)
+                    out_f.write(data)
+                done_indices.add(c_idx)
+                if len(done_indices) % 6 == 0:
+                    _persist_resume_bitmap()
+            with _DOWNLOAD_LOCK:
+                session_dl_bytes[0] += len(data)
+                job["downloaded_bytes"] += len(data)
+                elapsed = max(0.15, time.time() - t_start)
+                job["speed_bps"] = int(session_dl_bytes[0] / elapsed)
+                job["percent"] = round(
+                    min(99.9, (job["downloaded_bytes"] / total_bytes) * 100.0), 1
+                )
+            return len(data)
 
-        with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-            futs = [pool.submit(download_range, r) for r in ranges]
-            for fut in as_completed(futs):
-                fut.result()
-                if job.get("_cancel"):
-                    break
+        pending_work = [(i, r) for i, r in enumerate(ranges) if i not in done_indices]
+        if pending_work:
+            with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+                futs = [pool.submit(download_range, item) for item in pending_work]
+                for fut in as_completed(futs):
+                    fut.result()
+                    if job.get("_cancel"):
+                        break
 
         if job.get("_cancel"):
             with _DOWNLOAD_LOCK:
                 job["status"] = "cancelled"
                 job["speed_bps"] = 0
-            try:
-                if os.path.exists(part_path):
-                    os.remove(part_path)
-            except OSError:
-                pass
+            for p in (part_path, meta_path):
+                try:
+                    if os.path.exists(p):
+                        os.remove(p)
+                except OSError:
+                    pass
             return
 
         os.replace(part_path, final_path)
-
-        with _DOWNLOAD_LOCK:
-            job["status"] = "completed"
-            job["percent"] = 100.0
-            job["downloaded_bytes"] = total_bytes
-            job["speed_bps"] = 0
-
-            entries = [
-                e for e in load_downloads_index() if e.get("filename") != job["filename"]
-            ]
-            entries.insert(
-                0,
-                {
-                    "filename": job["filename"],
-                    "id": vinfo["id"],
-                    "title": vinfo["title"],
-                    "quality": job["quality"],
-                    "duration": vinfo.get("duration") or "",
-                    "thumbnail": vinfo.get("thumbnail") or "",
-                    "uploader": vinfo.get("uploader") or "",
-                    "stars": vinfo.get("stars") or [],
-                    "tags": vinfo.get("tags") or [],
-                    "size_bytes": total_bytes,
-                    "completed_at": int(time.time()),
-                },
-            )
-            save_downloads_index(entries)
+        if os.path.exists(meta_path):
+            try:
+                os.remove(meta_path)
+            except OSError:
+                pass
+        _finalize_completed_download(job, final_path, vinfo)
 
     except Exception as exc:
+        # Keep .part + .resume.json intact on network errors so user can retry & resume seamlessly!
         with _DOWNLOAD_LOCK:
             job["status"] = "error"
-            job["error"] = str(exc)
+            job["error"] = f"{exc} (Click Turbo DL again to resume)"
             job["speed_bps"] = 0
-        try:
-            if os.path.exists(part_path):
-                os.remove(part_path)
-        except OSError:
-            pass
+        record_server_error("mp4_turbo_dl", exc)
+    finally:
+        _pump_download_queue()
 
 
 def cancel_turbo_download(job_id):
@@ -2324,9 +2803,12 @@ def cancel_turbo_download(job_id):
         job = _DOWNLOAD_JOBS.get(job_id)
         if not job:
             return {"ok": False, "error": "Job not found"}
+        was_queued = job.get("status") == "queued"
         job["_cancel"] = True
         if job["status"] not in ("completed", "error"):
             job["status"] = "cancelled"
+    if was_queued:
+        _pump_download_queue()
     return {"ok": True}
 
 
@@ -2622,19 +3104,199 @@ def _extract_local_video_thumb(fpath, video_filename, duration_sec=0.0):
     return ""
 
 
-def _cleanup_old_staging_files():
+def _cleanup_old_staging_files(force_all=False):
+    removed = 0
     try:
         st_dir = _staging_dir()
         now = time.time()
         for fn in os.listdir(st_dir):
             fp = os.path.join(st_dir, fn)
-            if os.path.isfile(fp) and now - os.path.getmtime(fp) > 7200:
+            if os.path.isfile(fp) and (force_all or now - os.path.getmtime(fp) > 7200):
                 try:
                     os.remove(fp)
+                    removed += 1
                 except OSError:
                     pass
     except Exception:
         pass
+    return {"ok": True, "removed": removed}
+
+
+def pick_local_folder_dialog():
+    """Open native Desktop OS folder picker for MDM Batch Folder Import."""
+    if IS_ANDROID:
+        return {"ok": False, "error": "Folder batch scan is a Desktop feature"}
+    chosen = ""
+    env = os.environ.copy()
+    env["PYTHONIOENCODING"] = "utf-8"
+
+    if os.name == "nt":
+        py_win_dir = r"""
+import sys
+chosen = ""
+try:
+    import tkinter as tk
+    from tkinter import filedialog
+    r = tk.Tk()
+    r.withdraw()
+    try:
+        r.attributes("-topmost", True)
+    except Exception:
+        pass
+    r.update()
+    chosen = filedialog.askdirectory(
+        parent=r,
+        title="Select Video Folder to Scan for PH-Explorer Offline Library",
+        mustexist=True,
+    ) or ""
+    r.destroy()
+except Exception:
+    pass
+sys.stdout.write(chosen)
+sys.stdout.flush()
+"""
+        pyw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+        py_bin = pyw if os.path.isfile(pyw) else sys.executable
+        proc = subprocess.run(
+            [py_bin, "-c", py_win_dir],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+            timeout=300,
+        )
+        chosen = (proc.stdout or b"").decode("utf-8", "ignore").strip()
+    elif sys.platform == "darwin":
+        proc = subprocess.run(
+            ["osascript", "-e", 'POSIX path of (choose folder with prompt "Select Video Folder")'],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=300,
+        )
+        chosen = (proc.stdout or b"").decode("utf-8", "ignore").strip()
+    else:
+        py_tk = (
+            "import sys, tkinter as tk; from tkinter import filedialog; "
+            "r = tk.Tk(); r.withdraw(); r.attributes('-topmost', True); r.update(); "
+            "p = filedialog.askdirectory(parent=r, title='Select Video Folder', mustexist=True); "
+            "r.destroy(); sys.stdout.write(p or '')"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", py_tk],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+            timeout=300,
+        )
+        chosen = (proc.stdout or b"").decode("utf-8", "ignore").strip()
+
+    if not chosen:
+        return {"ok": True, "cancelled": True, "folder": "", "items": []}
+    return scan_local_video_folder(chosen)
+
+
+def scan_local_video_folder(folder_path):
+    abs_dir = os.path.abspath(str(folder_path or "").strip().strip('"'))
+    if not abs_dir or not os.path.isdir(abs_dir):
+        raise FileNotFoundError("Folder not found on disk")
+    video_exts = (".mp4", ".mkv", ".webm", ".mov", ".m4v", ".ts")
+    items = []
+    abs_dl = os.path.normcase(os.path.abspath(DOWNLOADS_DIR))
+    existing_fnames = {
+        str(e.get("filename") or "").lower() for e in load_downloads_index() if e.get("filename")
+    }
+    for fn in sorted(os.listdir(abs_dir)):
+        if not fn.lower().endswith(video_exts):
+            continue
+        fp = os.path.join(abs_dir, fn)
+        if not os.path.isfile(fp):
+            continue
+        in_dl = os.path.normcase(abs_dir) == abs_dl
+        if in_dl and fn.lower() in existing_fnames:
+            continue
+        try:
+            pr = _probe_video_file(fp)
+            items.append({
+                "path": fp,
+                "filename": fn,
+                "suggested_title": pr.get("suggested_title") or _clean_title_from_filename(fn),
+                "size_bytes": pr.get("size_bytes") or os.path.getsize(fp),
+                "duration": pr.get("duration") or "",
+                "quality": pr.get("quality") or 0,
+                "guessed_viewkey": pr.get("guessed_viewkey") or "",
+                "already_in_downloads": in_dl,
+            })
+        except Exception:
+            continue
+        if len(items) >= 200:
+            break
+    return {
+        "ok": True,
+        "cancelled": False,
+        "folder": abs_dir,
+        "count": len(items),
+        "items": items,
+    }
+
+
+def batch_import_folder_videos(payload):
+    paths = payload.get("paths") or []
+    if not isinstance(paths, list) or not paths:
+        raise ValueError("Select at least one video file to import")
+    transfer_mode = "move" if str(payload.get("transfer_mode") or "copy").lower() == "move" else "copy"
+    gen_thumbs = bool(payload.get("generate_local_thumb", True))
+    fetch_ph = bool(payload.get("auto_fetch_ph", True))
+
+    imported = 0
+    errors = []
+    for raw_p in paths[:200]:
+        fp = str(raw_p or "").strip()
+        if not fp or not os.path.isfile(fp):
+            continue
+        try:
+            fn = os.path.basename(fp)
+            pr = _probe_video_file(fp)
+            vk = pr.get("guessed_viewkey") or ""
+            meta = {
+                "id": vk,
+                "ph_url": f"https://www.pornhub.com/view_video.php?viewkey={vk}" if vk else "",
+                "title": pr.get("suggested_title") or _clean_title_from_filename(fn),
+                "quality": pr.get("quality") or 0,
+                "duration": pr.get("duration") or "",
+                "uploader": "Offline Library",
+                "uploader_path": "",
+                "stars": [],
+                "tags": [],
+                "thumbnail": "",
+            }
+            if vk and fetch_ph:
+                try:
+                    w = get_video_watch_details(vk)
+                    v = w.get("video") or {}
+                    if v.get("title"):
+                        meta["title"] = v["title"]
+                    if v.get("poster") or v.get("thumbnail"):
+                        meta["thumbnail"] = v.get("poster") or v.get("thumbnail")
+                    if v.get("uploader"):
+                        meta["uploader"] = v["uploader"]
+                        meta["uploader_path"] = v.get("uploader_path") or ""
+                    if v.get("stars"):
+                        meta["stars"] = v["stars"]
+                    meta["tags"] = list(dict.fromkeys((v.get("categories") or []) + (v.get("tags") or [])))
+                except Exception:
+                    pass
+            import_or_update_library_video({
+                "source_path": fp,
+                "transfer_mode": transfer_mode,
+                "generate_local_thumb": gen_thumbs,
+                "metadata": meta,
+            })
+            imported += 1
+        except Exception as exc:
+            errors.append(f"{os.path.basename(fp)}: {exc}")
+
+    return {"ok": True, "imported": imported, "errors": errors[:10]}
 
 
 def pick_local_video_dialog():
@@ -3267,6 +3929,146 @@ def repair_offline_library(options=None):
 
 
 # ============================================================================
+# DISK-BACKED FAVORITES & CUSTOM VIDEO COLLECTIONS (Downloads/collections.json)
+# ============================================================================
+_COLLECTIONS_LOCK = threading.Lock()
+
+
+def _collections_path():
+    ensure_downloads_dir()
+    return os.path.join(DOWNLOADS_DIR, "collections.json")
+
+
+def _default_collections():
+    now = int(time.time())
+    return [
+        {"id": "favorites", "name": "Favorites", "builtin": True, "created_at": now, "items": []},
+        {"id": "watch_later", "name": "Watch Later", "builtin": True, "created_at": now, "items": []},
+    ]
+
+
+def _load_collections_unlocked():
+    p = _collections_path()
+    cols = []
+    if os.path.isfile(p):
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            if isinstance(raw, list):
+                cols = [c for c in raw if isinstance(c, dict) and c.get("id")]
+        except Exception:
+            cols = []
+    by_id = {c["id"]: c for c in cols}
+    for d in _default_collections():
+        if d["id"] not in by_id:
+            cols.insert(0 if d["id"] == "favorites" else 1, d)
+        else:
+            by_id[d["id"]]["builtin"] = True
+            if not isinstance(by_id[d["id"]].get("items"), list):
+                by_id[d["id"]]["items"] = []
+    for c in cols:
+        c["system"] = bool(c.get("builtin"))
+        if not isinstance(c.get("items"), list):
+            c["items"] = []
+    return cols
+
+
+def _save_collections_unlocked(cols):
+    p = _collections_path()
+    tmp = p + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(cols, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, p)
+
+
+def list_collections():
+    with _COLLECTIONS_LOCK:
+        return {"ok": True, "collections": _load_collections_unlocked()}
+
+
+def create_collection(name):
+    clean = str(name or "").strip()[:48]
+    if not clean:
+        raise ValueError("Collection name cannot be empty")
+    with _COLLECTIONS_LOCK:
+        cols = _load_collections_unlocked()
+        for c in cols:
+            if str(c.get("name") or "").lower() == clean.lower():
+                return {"ok": True, "collection": c, "collections": cols}
+        new_col = {
+            "id": f"col_{uuid.uuid4().hex[:8]}",
+            "name": clean,
+            "builtin": False,
+            "system": False,
+            "created_at": int(time.time()),
+            "items": [],
+        }
+        cols.append(new_col)
+        _save_collections_unlocked(cols)
+        return {"ok": True, "collection": new_col, "collections": cols}
+
+
+def delete_collection(col_id):
+    cid = str(col_id or "").strip()
+    with _COLLECTIONS_LOCK:
+        cols = _load_collections_unlocked()
+        target = next((c for c in cols if c.get("id") == cid), None)
+        if not target:
+            raise ValueError("Collection not found")
+        if target.get("builtin"):
+            # For built-in Favorites / Watch Later, clear items instead of deleting the shelf
+            target["items"] = []
+        else:
+            cols = [c for c in cols if c.get("id") != cid]
+        _save_collections_unlocked(cols)
+        return {"ok": True, "collections": cols}
+
+
+def toggle_collection_item(col_id, item):
+    cid = str(col_id or "favorites").strip() or "favorites"
+    if not isinstance(item, dict):
+        raise ValueError("Invalid video item")
+    vid = str(item.get("id") or item.get("filename") or "").strip()
+    if not vid:
+        raise ValueError("Missing video id")
+    with _COLLECTIONS_LOCK:
+        cols = _load_collections_unlocked()
+        col = next((c for c in cols if c.get("id") == cid), None)
+        if not col:
+            raise ValueError("Collection not found")
+        existing_idx = next((i for i, x in enumerate(col["items"]) if str(x.get("id")) == vid), -1)
+        added = False
+        if existing_idx >= 0:
+            col["items"].pop(existing_idx)
+        else:
+            entry = {
+                "id": vid,
+                "filename": str(item.get("filename") or ""),
+                "is_local": bool(item.get("is_local") or str(vid).startswith("local-")),
+                "title": str(item.get("title") or "Untitled")[:200],
+                "thumbnail": str(item.get("thumbnail") or item.get("poster") or ""),
+                "preview_video": str(item.get("preview_video") or ""),
+                "duration": str(item.get("duration") or ""),
+                "duration_seconds": _safe_int(item.get("duration_seconds"), 0, 0),
+                "quality": _safe_int(item.get("quality"), 0, 0),
+                "views": _safe_int(item.get("views"), 0, 0),
+                "views_text": str(item.get("views_text") or ""),
+                "likes": _safe_int(item.get("likes"), 0, 0),
+                "rating_percent": float(item.get("rating_percent") or 0),
+                "uploader": str(item.get("uploader") or ""),
+                "uploader_path": str(item.get("uploader_path") or ""),
+                "uploader_verified": bool(item.get("uploader_verified")),
+                "stars": list(item.get("stars") or [])[:6],
+                "tags": list(item.get("tags") or [])[:8],
+                "saved_at": int(time.time()),
+            }
+            col["items"].insert(0, entry)
+            added = True
+        _save_collections_unlocked(cols)
+        return {"ok": True, "collection_id": cid, "video_id": vid, "added": added, "collections": cols}
+
+
+# ============================================================================
 # ANONYMOUS UID SUPPORT CHAT & "PH-EXPLORER OFFICIAL" DEV CONSOLE (OPTION B)
 # ============================================================================
 _SUPPORT_LOCK = threading.Lock()
@@ -3312,21 +4114,27 @@ def _platform_label():
 
 def _load_support_config():
     p = _support_config_path()
+    default_cfg = {"enabled": False, "uid": "", "inbox_secret": "", "relay_url": "", "pending_burns": []}
     if not os.path.isfile(p):
-        return {"enabled": False, "uid": "", "inbox_secret": ""}
+        return default_cfg
     try:
         with open(p, "r", encoding="utf-8") as f:
             d = json.load(f)
         if not isinstance(d, dict):
-            return {"enabled": False, "uid": "", "inbox_secret": ""}
+            return default_cfg
+        burns = [
+            b for b in (d.get("pending_burns") or [])
+            if isinstance(b, dict) and b.get("uid") and b.get("inbox_secret")
+        ][:12]
         return {
             "enabled": bool(d.get("enabled", False)),
             "uid": str(d.get("uid") or "").strip().upper(),
             "inbox_secret": str(d.get("inbox_secret") or "").strip(),
             "relay_url": str(d.get("relay_url") or "").strip(),
+            "pending_burns": burns,
         }
     except Exception:
-        return {"enabled": False, "uid": "", "inbox_secret": ""}
+        return default_cfg
 
 
 def _save_support_config(cfg):
@@ -3379,57 +4187,158 @@ def _relay_json(method, rel_path, body=None, extra_headers=None, timeout=10, cfg
             return {"error": err_body or f"Relay HTTP {exc.code}"}, exc.code
 
 
-def get_support_status():
+def _try_burn_or_queue_unlocked(cfg, uid_to_burn, sec_to_burn):
+    """Attempt immediate D1 burn; if offline, queue in pending_burns so no remote mailbox stays orphaned."""
+    if not uid_to_burn or not sec_to_burn:
+        return
+    burns = list(cfg.get("pending_burns") or [])
+    if _active_support_relay_url(cfg):
+        try:
+            _, st = _relay_json(
+                "POST",
+                "/v1/user/burn",
+                body={"uid": uid_to_burn},
+                extra_headers={"X-Inbox-Secret": sec_to_burn},
+                timeout=6,
+                cfg=cfg,
+            )
+            if st < 500:
+                return
+        except Exception:
+            pass
+    if not any(b.get("uid") == uid_to_burn for b in burns):
+        burns.append({"uid": uid_to_burn, "inbox_secret": sec_to_burn})
+    cfg["pending_burns"] = burns[-12:]
+
+
+def _flush_pending_burns_if_any():
     with _SUPPORT_LOCK:
         cfg = _load_support_config()
-    is_admin = bool(_official_admin_key())
+        burns = list(cfg.get("pending_burns") or [])
+    if not burns or not _active_support_relay_url(cfg):
+        return
+    remaining = []
+    for b in burns:
+        try:
+            _, st = _relay_json(
+                "POST",
+                "/v1/user/burn",
+                body={"uid": b["uid"]},
+                extra_headers={"X-Inbox-Secret": b["inbox_secret"]},
+                timeout=5,
+                cfg=cfg,
+            )
+            if st >= 500:
+                remaining.append(b)
+        except Exception:
+            remaining.append(b)
+    if len(remaining) != len(burns):
+        with _SUPPORT_LOCK:
+            cur = _load_support_config()
+            rem_uids = {x["uid"] for x in remaining}
+            cur["pending_burns"] = [x for x in (cur.get("pending_burns") or []) if x.get("uid") in rem_uids]
+            _save_support_config(cur)
+
+
+def get_support_status():
+    _flush_pending_burns_if_any()
+    with _SUPPORT_LOCK:
+        cfg = _load_support_config()
+    admin_key = _official_admin_key()
+    is_master = bool(admin_key)
+    is_agent = False
     relay_ok = bool(_active_support_relay_url(cfg))
     enabled = bool(cfg.get("enabled") and cfg.get("uid") and cfg.get("inbox_secret"))
 
     unread_user = 0
     unread_admin = 0
+    broadcast_obj = None
 
-    if relay_ok and enabled:
-        try:
-            res, st = _relay_json(
-                "POST",
-                "/v1/register",
-                body={
-                    "uid": cfg["uid"],
-                    "inbox_secret": cfg["inbox_secret"],
-                    "platform": _platform_label(),
-                    "app_version": APP_VERSION,
-                },
-                timeout=7,
-                cfg=cfg,
+    def _poll_user():
+        res, st = _relay_json(
+            "POST",
+            "/v1/register",
+            body={
+                "uid": cfg["uid"],
+                "inbox_secret": cfg["inbox_secret"],
+                "platform": _platform_label(),
+                "app_version": APP_VERSION,
+            },
+            timeout=7,
+            cfg=cfg,
+        )
+        if st == 200:
+            return (
+                int(res.get("unread_count") or 0),
+                bool(res.get("is_support_agent")),
+                int(res.get("unread_admin") or 0),
+                res.get("broadcast"),
             )
-            if st == 200:
-                unread_user = int(res.get("unread_count") or 0)
+        return (0, False, 0, None)
+
+    def _poll_admin():
+        res_a, st_a = _relay_json(
+            "GET",
+            "/v1/admin/threads",
+            extra_headers={"Authorization": f"Bearer {admin_key}"},
+            timeout=7,
+            cfg=cfg,
+        )
+        return (int(res_a.get("total_unread") or 0), res_a.get("broadcast")) if st_a == 200 else (0, None)
+
+    if relay_ok and enabled and is_master:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            fu = pool.submit(_poll_user)
+            fa = pool.submit(_poll_admin)
+            try:
+                unread_user, is_agent, _, bc1 = fu.result()
+                if bc1:
+                    broadcast_obj = bc1
+            except Exception:
+                pass
+            try:
+                unread_admin, bc2 = fa.result()
+                if bc2:
+                    broadcast_obj = bc2
+            except Exception:
+                pass
+    elif relay_ok and enabled:
+        try:
+            unread_user, is_agent, ag_unread, broadcast_obj = _poll_user()
+            if is_agent:
+                unread_admin = ag_unread
         except Exception:
             pass
-
-    if relay_ok and is_admin:
+    elif relay_ok and is_master:
         try:
-            res_a, st_a = _relay_json(
-                "GET",
-                "/v1/admin/threads",
-                extra_headers={"Authorization": f"Bearer {_official_admin_key()}"},
-                timeout=7,
-                cfg=cfg,
-            )
-            if st_a == 200:
-                unread_admin = int(res_a.get("total_unread") or 0)
+            unread_admin, broadcast_obj = _poll_admin()
         except Exception:
             pass
+    elif relay_ok:
+        # Lightweight 5-min cached check for Official Broadcast announcements (zero UID created)
+        cached_bc = cache_get("support_public_broadcast", ttl=300)
+        if cached_bc is not None:
+            broadcast_obj = cached_bc.get("broadcast")
+        else:
+            try:
+                res_b, st_b = _relay_json("GET", "/v1/broadcast", timeout=4, cfg=cfg)
+                if st_b == 200:
+                    broadcast_obj = res_b.get("broadcast")
+                    cache_set("support_public_broadcast", {"broadcast": broadcast_obj})
+            except Exception:
+                cache_set("support_public_broadcast", {"broadcast": None})
 
     return {
         "ok": True,
         "enabled": enabled,
         "uid": cfg["uid"] if enabled else "",
-        "is_official_admin": is_admin,
+        "is_official_admin": bool(is_master or is_agent),
+        "is_master_admin": is_master,
+        "is_support_agent": is_agent,
         "relay_configured": relay_ok,
         "unread_user": unread_user,
         "unread_admin": unread_admin,
+        "broadcast": broadcast_obj,
     }
 
 
@@ -3437,19 +4346,14 @@ def set_support_enabled(enable_flag):
     with _SUPPORT_LOCK:
         cfg = _load_support_config()
         if not enable_flag:
-            if cfg.get("uid") and cfg.get("inbox_secret") and _active_support_relay_url(cfg):
-                try:
-                    _relay_json(
-                        "POST",
-                        "/v1/user/burn",
-                        body={"uid": cfg["uid"]},
-                        extra_headers={"X-Inbox-Secret": cfg["inbox_secret"]},
-                        timeout=8,
-                        cfg=cfg,
-                    )
-                except Exception:
-                    pass
-            new_cfg = {"enabled": False, "uid": "", "inbox_secret": "", "relay_url": cfg.get("relay_url", "")}
+            _try_burn_or_queue_unlocked(cfg, cfg.get("uid"), cfg.get("inbox_secret"))
+            new_cfg = {
+                "enabled": False,
+                "uid": "",
+                "inbox_secret": "",
+                "relay_url": cfg.get("relay_url", ""),
+                "pending_burns": cfg.get("pending_burns", []),
+            }
             _save_support_config(new_cfg)
             return {"ok": True, "enabled": False, "uid": ""}
 
@@ -3484,6 +4388,7 @@ def set_support_enabled(enable_flag):
                 "uid": uid,
                 "inbox_secret": sec,
                 "relay_url": cfg.get("relay_url", ""),
+                "pending_burns": cfg.get("pending_burns", []),
             }
             _save_support_config(new_cfg)
             return {"ok": True, "enabled": True, "uid": uid}
@@ -3495,18 +4400,7 @@ def rotate_support_uid():
     """'Change My UID': permanently burns the old UID & messages on the relay and issues a brand-new UID."""
     with _SUPPORT_LOCK:
         cfg = _load_support_config()
-        if cfg.get("uid") and cfg.get("inbox_secret") and _active_support_relay_url(cfg):
-            try:
-                _relay_json(
-                    "POST",
-                    "/v1/user/burn",
-                    body={"uid": cfg["uid"]},
-                    extra_headers={"X-Inbox-Secret": cfg["inbox_secret"]},
-                    timeout=8,
-                    cfg=cfg,
-                )
-            except Exception:
-                pass
+        _try_burn_or_queue_unlocked(cfg, cfg.get("uid"), cfg.get("inbox_secret"))
 
         for _ in range(4):
             new_uid, new_sec = _generate_uid_and_secret()
@@ -3532,6 +4426,7 @@ def rotate_support_uid():
                 "uid": new_uid,
                 "inbox_secret": new_sec,
                 "relay_url": cfg.get("relay_url", ""),
+                "pending_burns": cfg.get("pending_burns", []),
             }
             _save_support_config(new_cfg)
             return {"ok": True, "enabled": True, "uid": new_uid}
@@ -3539,11 +4434,12 @@ def rotate_support_uid():
     raise RuntimeError("Could not rotate UID")
 
 
-def get_support_user_messages(mark_read=False):
+def get_support_user_messages(mark_read=False, after_id=0):
     cfg = _load_support_config()
     if not cfg.get("enabled") or not cfg.get("uid") or not cfg.get("inbox_secret"):
         return {"ok": True, "enabled": False, "uid": "", "unread_count": 0, "messages": []}
-    q = f"/v1/user/messages?uid={urllib.parse.quote(cfg['uid'])}&mark_read={'1' if mark_read else '0'}"
+    aid = max(0, _safe_int(after_id, 0, 0))
+    q = f"/v1/user/messages?uid={urllib.parse.quote(cfg['uid'])}&mark_read={'1' if mark_read else '0'}&after_id={aid}"
     res, st = _relay_json(
         "GET",
         q,
@@ -3552,7 +4448,6 @@ def get_support_user_messages(mark_read=False):
         cfg=cfg,
     )
     if st == 401:
-        # Re-register if mailbox was never created on relay yet
         _relay_json(
             "POST",
             "/v1/register",
@@ -3578,8 +4473,10 @@ def get_support_user_messages(mark_read=False):
         "ok": True,
         "enabled": True,
         "uid": cfg["uid"],
+        "incremental": bool(res.get("incremental")),
         "unread_count": int(res.get("unread_count") or 0),
         "messages": res.get("messages") or [],
+        "broadcast": res.get("broadcast"),
     }
 
 
@@ -3608,30 +4505,58 @@ def send_support_user_message(text):
     return res
 
 
-def _require_admin_header():
+def _require_staff_headers(cfg=None, require_master=False):
     ak = _official_admin_key()
-    if not ak:
-        raise PermissionError("Official Admin key not present on this device")
-    return {"Authorization": f"Bearer {ak}"}
+    if ak:
+        return {"Authorization": f"Bearer {ak}"}
+    if require_master:
+        raise PermissionError("Only the Master Owner machine can perform this action")
+    c = cfg or _load_support_config()
+    if c.get("enabled") and c.get("uid") and len(c.get("inbox_secret") or "") >= 32:
+        return {
+            "X-Agent-Uid": c["uid"],
+            "X-Inbox-Secret": c["inbox_secret"],
+        }
+    raise PermissionError("Official Admin or Support Agent credentials not present on this device")
 
 
-def admin_list_support_threads():
+def admin_list_support_threads(filter_mode="open"):
     cfg = _load_support_config()
-    res, st = _relay_json("GET", "/v1/admin/threads", extra_headers=_require_admin_header(), timeout=10, cfg=cfg)
+    res, st = _relay_json("GET", "/v1/admin/threads", extra_headers=_require_staff_headers(cfg), timeout=10, cfg=cfg)
+    if st == 403:
+        raise PermissionError(res.get("error") or "Forbidden")
     if st >= 400:
         raise RuntimeError(res.get("error") or f"Relay error {st}")
+    all_threads = list(res.get("threads") or [])
+    for t in all_threads:
+        if isinstance(t, dict) and "note" not in t:
+            t["note"] = t.get("admin_note") or ""
+    fmode = str(filter_mode or "open").strip().lower()
+    if fmode == "unread":
+        res["threads"] = [t for t in all_threads if int(t.get("unread_count") or 0) > 0]
+    elif fmode == "archived":
+        res["threads"] = [t for t in all_threads if bool(t.get("archived"))]
+    elif fmode == "open":
+        res["threads"] = [t for t in all_threads if not bool(t.get("archived"))]
+    else:
+        res["threads"] = all_threads
     return res
 
 
-def admin_get_support_thread(uid, mark_read=True):
+def admin_get_support_thread(uid, mark_read=True, after_id=0):
     cfg = _load_support_config()
     clean_uid = str(uid or "").strip().upper()
     if not _UID_VALID_RE.match(clean_uid):
         raise ValueError("Invalid UID format (expected PHE-XXXX-XXXX)")
-    q = f"/v1/admin/thread?uid={urllib.parse.quote(clean_uid)}&mark_read={'1' if mark_read else '0'}"
-    res, st = _relay_json("GET", q, extra_headers=_require_admin_header(), timeout=10, cfg=cfg)
+    aid = max(0, _safe_int(after_id, 0, 0))
+    q = f"/v1/admin/thread?uid={urllib.parse.quote(clean_uid)}&mark_read={'1' if mark_read else '0'}&after_id={aid}"
+    res, st = _relay_json("GET", q, extra_headers=_require_staff_headers(cfg), timeout=10, cfg=cfg)
+    if st == 403:
+        raise PermissionError(res.get("error") or "Forbidden")
     if st >= 400:
         raise RuntimeError(res.get("error") or f"Relay error {st}")
+    if isinstance(res.get("meta"), dict) and "note" not in res["meta"]:
+        res["meta"]["note"] = res["meta"].get("admin_note") or ""
     return res
 
 
@@ -3644,12 +4569,119 @@ def admin_send_support_message(to_uid, body):
         "POST",
         "/v1/admin/send",
         body={"to_uid": clean_uid, "body": str(body or "").strip()},
-        extra_headers=_require_admin_header(),
+        extra_headers=_require_staff_headers(cfg),
         timeout=10,
         cfg=cfg,
     )
+    if st == 403:
+        raise PermissionError(res.get("error") or "Forbidden")
     if st >= 400:
         raise RuntimeError(res.get("error") or f"Relay error {st}")
+    return res
+
+
+def admin_update_thread_meta(payload):
+    cfg = _load_support_config()
+    clean_uid = str(payload.get("uid") or "").strip().upper()
+    if not _UID_VALID_RE.match(clean_uid):
+        raise ValueError("Invalid UID format (expected PHE-XXXX-XXXX)")
+    body = {"uid": clean_uid}
+    if "archived" in payload:
+        body["archived"] = bool(payload["archived"])
+    if "admin_note" in payload:
+        body["admin_note"] = str(payload.get("admin_note") or "")[:500]
+    elif "note" in payload:
+        body["admin_note"] = str(payload.get("note") or "")[:500]
+    res, st = _relay_json(
+        "POST",
+        "/v1/admin/thread_meta",
+        body=body,
+        extra_headers=_require_staff_headers(cfg),
+        timeout=10,
+        cfg=cfg,
+    )
+    if st == 403:
+        raise PermissionError(res.get("error") or "Forbidden")
+    if st >= 400:
+        raise RuntimeError(res.get("error") or f"Relay error {st}")
+    return res
+
+
+def admin_set_support_agent(payload):
+    cfg = _load_support_config()
+    clean_uid = str(payload.get("uid") or "").strip().upper()
+    if not _UID_VALID_RE.match(clean_uid):
+        raise ValueError("Invalid UID format (expected PHE-XXXX-XXXX)")
+    res, st = _relay_json(
+        "POST",
+        "/v1/admin/set_agent",
+        body={"uid": clean_uid, "is_agent": bool(payload.get("is_agent"))},
+        extra_headers=_require_staff_headers(cfg, require_master=True),
+        timeout=10,
+        cfg=cfg,
+    )
+    if st == 403:
+        raise PermissionError(res.get("error") or "Forbidden")
+    if st >= 400:
+        raise RuntimeError(res.get("error") or f"Relay error {st}")
+    return res
+
+
+_BROADCAST_IMG_CACHE = {"ts_key": "", "ctype": "image/jpeg", "bytes": b""}
+
+
+def get_support_broadcast_image(ts_key=""):
+    cfg = _load_support_config()
+    base = _active_support_relay_url(cfg)
+    if not base:
+        raise FileNotFoundError("Support relay not configured")
+    clean_ts = str(ts_key or "").strip()
+    if clean_ts and _BROADCAST_IMG_CACHE.get("ts_key") == clean_ts and _BROADCAST_IMG_CACHE.get("bytes"):
+        return _BROADCAST_IMG_CACHE["bytes"], _BROADCAST_IMG_CACHE["ctype"]
+
+    url = f"{base}/v1/broadcast/image" + (f"?t={urllib.parse.quote(clean_ts)}" if clean_ts else "")
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT}, method="GET")
+    px_op = _get_system_proxy_opener()
+    if px_op is not None:
+        with px_op.open(req, timeout=12) as resp:
+            raw = resp.read()
+            ctype = resp.headers.get("Content-Type") or "image/jpeg"
+    else:
+        with urllib.request.urlopen(req, timeout=12, context=_SSL_CTX) as resp:
+            raw = resp.read()
+            ctype = resp.headers.get("Content-Type") or "image/jpeg"
+    if clean_ts and len(raw) <= 1024 * 1024:
+        _BROADCAST_IMG_CACHE["ts_key"] = clean_ts
+        _BROADCAST_IMG_CACHE["ctype"] = ctype
+        _BROADCAST_IMG_CACHE["bytes"] = raw
+    return raw, ctype
+
+
+def admin_set_broadcast(payload):
+    cfg = _load_support_config()
+    raw_img = str(payload.get("image_data") or "").strip()
+    if len(raw_img) > 950000:
+        raise ValueError("Broadcast image too large (max ~700 KB compressed)")
+    body = {
+        "message": str(payload.get("message") or "").strip()[:600],
+        "level": str(payload.get("level") or "info").lower(),
+        "image_data": raw_img,
+    }
+    res, st = _relay_json(
+        "POST",
+        "/v1/admin/broadcast",
+        body=body,
+        extra_headers=_require_staff_headers(cfg, require_master=True),
+        timeout=18,
+        cfg=cfg,
+    )
+    if st == 403:
+        raise PermissionError(res.get("error") or "Forbidden")
+    if st >= 400:
+        raise RuntimeError(res.get("error") or f"Relay error {st}")
+    _BROADCAST_IMG_CACHE["ts_key"] = ""
+    _BROADCAST_IMG_CACHE["bytes"] = b""
+    cache_set("support_public_broadcast", {"broadcast": res.get("broadcast")})
     return res
 
 
@@ -3660,10 +4692,12 @@ def admin_delete_support_thread(uid):
         "POST",
         "/v1/admin/delete_thread",
         body={"uid": clean_uid},
-        extra_headers=_require_admin_header(),
+        extra_headers=_require_staff_headers(cfg, require_master=True),
         timeout=10,
         cfg=cfg,
     )
+    if st == 403:
+        raise PermissionError(res.get("error") or "Forbidden")
     if st >= 400:
         raise RuntimeError(res.get("error") or f"Relay error {st}")
     return res
@@ -3907,7 +4941,33 @@ def get_hls_audio_plan(vkey, force=False):
     return ent
 
 
-def _run_whisper(wav_path, mode_key, out_prefix, prev_prompt=""):
+def _run_cancellable_subprocess(cmd, timeout=240, cancel_check=None):
+    """Run FFmpeg or Whisper subprocess and kill it immediately if the client seeks away / aborts."""
+    proc = subprocess.Popen(cmd, **_quiet_subprocess_kwargs())
+    deadline = time.time() + timeout
+    while True:
+        ret = proc.poll()
+        if ret is not None:
+            out_b, err_b = proc.communicate()
+            return ret, out_b or b"", err_b or b""
+        if cancel_check and cancel_check():
+            try:
+                proc.kill()
+                proc.communicate(timeout=2)
+            except Exception:
+                pass
+            raise ConnectionAbortedError("Subtitle request cancelled by client")
+        if time.time() > deadline:
+            try:
+                proc.kill()
+                proc.communicate(timeout=2)
+            except Exception:
+                pass
+            raise subprocess.TimeoutExpired(cmd, timeout)
+        time.sleep(0.20)
+
+
+def _run_whisper(wav_path, mode_key, out_prefix, prev_prompt="", cancel_check=None):
     whisper_bin = _resolve_whisper_cli()
     if not whisper_bin:
         raise RuntimeError("whisper-cli not found. Run python setup_ai.py first.")
@@ -3952,15 +5012,15 @@ def _run_whisper(wav_path, mode_key, out_prefix, prev_prompt=""):
     if clean_prompt:
         cmd.extend(["--prompt", clean_prompt[-140:]])
 
-    r = subprocess.run(cmd, timeout=240, **_quiet_subprocess_kwargs())
-    if r.returncode != 0:
-        raise RuntimeError("Whisper failed: " + r.stderr.decode("utf-8", "ignore")[-300:])
+    rc, _, err_b = _run_cancellable_subprocess(cmd, timeout=240, cancel_check=cancel_check)
+    if rc != 0:
+        raise RuntimeError("Whisper failed: " + err_b.decode("utf-8", "ignore")[-300:])
     with open(out_prefix + ".json", "r", encoding="utf-8", errors="ignore") as f:
         data = json.load(f)
     return data.get("transcription") or []
 
 
-def _decode_to_wav(src_args, wav_path):
+def _decode_to_wav(src_args, wav_path, cancel_check=None):
     ffmpeg_bin = _resolve_ffmpeg()
     if not ffmpeg_bin:
         raise RuntimeError("ffmpeg not found. Run python setup_ai.py first.")
@@ -3973,9 +5033,9 @@ def _decode_to_wav(src_args, wav_path):
         "-c:a", "pcm_s16le",
         wav_path,
     ]
-    r = subprocess.run(cmd, timeout=120, **_quiet_subprocess_kwargs())
-    if r.returncode != 0 or not os.path.isfile(wav_path):
-        raise RuntimeError("FFmpeg audio decode failed: " + r.stderr.decode("utf-8", "ignore")[-300:])
+    rc, _, err_b = _run_cancellable_subprocess(cmd, timeout=120, cancel_check=cancel_check)
+    if rc != 0 or not os.path.isfile(wav_path):
+        raise RuntimeError("FFmpeg audio decode failed: " + err_b.decode("utf-8", "ignore")[-300:])
     return max(0.0, (os.path.getsize(wav_path) - 44) / 32000.0)
 
 
@@ -4049,10 +5109,111 @@ def _clean_whisper_cues(trans, offset, window_end, min_keep_start=0.0):
     return cues
 
 
-def _cache_ai_result(key, res):
-    if len(_AI_SUBS_CACHE) > 3000:
-        _AI_SUBS_CACHE.clear()
-    _AI_SUBS_CACHE[key] = res
+def _subs_disk_cache_dir():
+    d = os.path.join(DOWNLOADS_DIR, ".subs_cache")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _subs_sidecar_path(target_id, model):
+    h = hashlib.sha1(f"{target_id}:{model}".encode("utf-8", "ignore")).hexdigest()[:20]
+    return os.path.join(_subs_disk_cache_dir(), f"ai_{h}.json")
+
+
+def _load_disk_ai_window(target_id, model, win_key):
+    p = _subs_sidecar_path(target_id, model)
+    if not os.path.isfile(p):
+        return None
+    try:
+        with open(p, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        return (d.get("windows") or {}).get(str(win_key))
+    except Exception:
+        return None
+
+
+def _save_disk_ai_window(target_id, model, win_key, res):
+    p = _subs_sidecar_path(target_id, model)
+    try:
+        d = {"target": target_id, "model": model, "windows": {}}
+        if os.path.isfile(p):
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    old = json.load(f)
+                if isinstance(old, dict) and isinstance(old.get("windows"), dict):
+                    d["windows"] = old["windows"]
+            except Exception:
+                pass
+        d["windows"][str(win_key)] = res
+        tmp = p + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False)
+        os.replace(tmp, p)
+    except Exception:
+        pass
+
+
+def _fmt_srt_ts(sec):
+    ms_total = max(0, int(round(float(sec) * 1000)))
+    hh, rem = divmod(ms_total, 3600000)
+    mm, rem = divmod(rem, 60000)
+    ss, ms = divmod(rem, 1000)
+    return f"{hh:02d}:{mm:02d}:{ss:02d},{ms:03d}"
+
+
+def export_subtitles_srt(vkey="", local_file="", model="base", source="auto"):
+    """Export official Pornhub captions or accumulated disk-cached AI subtitles as a clean .srt file."""
+    cues = []
+    fname_stem = "subtitles"
+    if source in ("ph", "auto") and vkey:
+        try:
+            ph = get_ph_subtitles(vkey)
+            if ph.get("available") and ph.get("cues"):
+                cues = ph["cues"]
+                fname_stem = f"{vkey}_pornhub"
+        except Exception:
+            pass
+    if not cues:
+        target_id = f"file:{os.path.basename(local_file)}" if local_file else f"vkey:{vkey}"
+        fname_stem = os.path.splitext(os.path.basename(local_file))[0] if local_file else (vkey or "subtitles")
+        fname_stem = f"{fname_stem}_{model}"
+        p = _subs_sidecar_path(target_id, model)
+        if os.path.isfile(p):
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    d = json.load(f)
+                for w in (d.get("windows") or {}).values():
+                    cues.extend(w.get("cues") or [])
+            except Exception:
+                pass
+    cues.sort(key=lambda c: float(c.get("start") or 0))
+    dedup = []
+    for c in cues:
+        txt = str(c.get("text") or "").strip()
+        if not txt:
+            continue
+        st = float(c.get("start") or 0)
+        en = max(st + 0.4, float(c.get("end") or (st + 1.5)))
+        if dedup and abs(st - dedup[-1]["start"]) < 0.15 and txt == dedup[-1]["text"]:
+            continue
+        dedup.append({"start": st, "end": en, "text": txt})
+    if not dedup:
+        raise ValueError("No subtitles generated or cached yet for this video")
+    blocks = [
+        f"{idx}\n{_fmt_srt_ts(c['start'])} --> {_fmt_srt_ts(c['end'])}\n{c['text']}"
+        for idx, c in enumerate(dedup, start=1)
+    ]
+    safe_dl = re.sub(r"[^a-zA-Z0-9._ -]", "_", fname_stem).strip()[:80] or "subtitles"
+    return "\n\n".join(blocks) + "\n", f"{safe_dl}.srt"
+
+
+def _cache_ai_result(key, res, disk_target="", model="", win_key=""):
+    with _CACHE_LOCK:
+        if len(_AI_SUBS_CACHE) > 3000:
+            _AI_SUBS_CACHE.clear()
+        _AI_SUBS_CACHE[key] = res
+    if disk_target:
+        _save_disk_ai_window(disk_target, model, win_key, res)
 
 
 def get_ai_subtitle_window(vkey="", local_file="", start=0.0, model="base", cancel_check=None):
@@ -4070,24 +5231,33 @@ def get_ai_subtitle_window(vkey="", local_file="", start=0.0, model="base", canc
             raise RuntimeError("Local file not found")
         win_start = math.floor(start / AI_LOCAL_WINDOW) * AI_LOCAL_WINDOW
         key = f"file_v2:{safe}:{model}:{win_start}"
-        if key in _AI_SUBS_CACHE:
-            return _AI_SUBS_CACHE[key]
-        with _WHISPER_LOCK:
+        disk_target = f"file:{safe}"
+        with _CACHE_LOCK:
             if key in _AI_SUBS_CACHE:
                 return _AI_SUBS_CACHE[key]
+        disk_hit = _load_disk_ai_window(disk_target, model, win_start)
+        if disk_hit:
+            _cache_ai_result(key, disk_hit)
+            return disk_hit
+        with _WHISPER_LOCK:
+            with _CACHE_LOCK:
+                if key in _AI_SUBS_CACHE:
+                    return _AI_SUBS_CACHE[key]
             if cancel_check and cancel_check():
                 raise ConnectionAbortedError("Subtitle request cancelled by client")
             overlap = 1.5 if win_start >= 1.5 else 0.0
             dec_start = win_start - overlap
             dec_dur = AI_LOCAL_WINDOW + overlap
-            prev_p = _AI_LAST_PROMPT.get((f"file:{safe}", model), "") if win_start > 0 else ""
+            prev_p = _AI_LAST_PROMPT.get((disk_target, model), "") if win_start > 0 else ""
             with tempfile.TemporaryDirectory() as td:
                 wav = os.path.join(td, "a.wav")
                 actual = _decode_to_wav(
-                    ["-ss", f"{dec_start:.3f}", "-t", f"{dec_dur:.3f}", "-i", fpath], wav
+                    ["-ss", f"{dec_start:.3f}", "-t", f"{dec_dur:.3f}", "-i", fpath],
+                    wav,
+                    cancel_check=cancel_check,
                 )
                 trans = (
-                    _run_whisper(wav, model, os.path.join(td, "out"), prev_prompt=prev_p)
+                    _run_whisper(wav, model, os.path.join(td, "out"), prev_prompt=prev_p, cancel_check=cancel_check)
                     if actual > 0.3
                     else []
                 )
@@ -4095,7 +5265,7 @@ def get_ai_subtitle_window(vkey="", local_file="", start=0.0, model="base", canc
             win_end = win_start + eff_len
             cues = _clean_whisper_cues(trans, dec_start, win_end, min_keep_start=win_start)
             if cues:
-                _AI_LAST_PROMPT[(f"file:{safe}", model)] = cues[-1]["text"]
+                _AI_LAST_PROMPT[(disk_target, model)] = cues[-1]["text"]
             res = {
                 "window_start": win_start,
                 "window_end": round(win_end, 3),
@@ -4104,16 +5274,79 @@ def get_ai_subtitle_window(vkey="", local_file="", start=0.0, model="base", canc
                 "cues": cues,
                 "elapsed": round(time.time() - t0, 2),
             }
-            _cache_ai_result(key, res)
+            _cache_ai_result(key, res, disk_target=disk_target, model=model, win_key=win_start)
             return res
 
-    # ---------- Online video via HLS segments ----------
+    # ---------- Online video via HLS segments (with MP4 range fallback!) ----------
     vkey = (vkey or "").strip()
     if not vkey:
         raise ValueError("Missing vkey or file")
+    disk_target = f"vkey:{vkey}"
 
     for attempt in range(2):
-        plan = get_hls_audio_plan(vkey, force=(attempt == 1))
+        plan = None
+        try:
+            plan = get_hls_audio_plan(vkey, force=(attempt == 1))
+        except Exception:
+            plan = None
+
+        if not plan:
+            # Fallback to direct MP4 stream via FFmpeg HTTP range seeking when HLS is unavailable
+            w = get_video_watch_details(vkey, force_refresh=(attempt == 1))
+            raw_mp4s = w["streams"].get("_raw_mp4_map") or {}
+            if not raw_mp4s:
+                raise RuntimeError("No HLS or MP4 stream available for audio extraction")
+            lowest_q = min(raw_mp4s.keys())
+            mp4_url = raw_mp4s[lowest_q]
+            win_start = math.floor(start / AI_LOCAL_WINDOW) * AI_LOCAL_WINDOW
+            key = f"mp4_v2:{vkey}:{model}:{win_start}"
+            with _CACHE_LOCK:
+                if key in _AI_SUBS_CACHE:
+                    return _AI_SUBS_CACHE[key]
+            disk_hit = _load_disk_ai_window(disk_target, model, f"mp4_{win_start}")
+            if disk_hit:
+                _cache_ai_result(key, disk_hit)
+                return disk_hit
+            with _WHISPER_LOCK:
+                if cancel_check and cancel_check():
+                    raise ConnectionAbortedError("Subtitle request cancelled by client")
+                overlap = 1.5 if win_start >= 1.5 else 0.0
+                dec_start = win_start - overlap
+                dec_dur = AI_LOCAL_WINDOW + overlap
+                prev_p = _AI_LAST_PROMPT.get((disk_target, model), "") if win_start > 0 else ""
+                with tempfile.TemporaryDirectory() as td:
+                    wav = os.path.join(td, "a.wav")
+                    actual = _decode_to_wav(
+                        [
+                            "-headers", f"Referer: https://www.pornhub.com/\r\nUser-Agent: {USER_AGENT}\r\n",
+                            "-ss", f"{dec_start:.3f}",
+                            "-t", f"{dec_dur:.3f}",
+                            "-i", mp4_url,
+                        ],
+                        wav,
+                        cancel_check=cancel_check,
+                    )
+                    trans = (
+                        _run_whisper(wav, model, os.path.join(td, "out"), prev_prompt=prev_p, cancel_check=cancel_check)
+                        if actual > 0.3
+                        else []
+                    )
+                eff_len = max(0.1, actual - overlap)
+                win_end = win_start + eff_len
+                cues = _clean_whisper_cues(trans, dec_start, win_end, min_keep_start=win_start)
+                if cues:
+                    _AI_LAST_PROMPT[(disk_target, model)] = cues[-1]["text"]
+                res = {
+                    "window_start": win_start,
+                    "window_end": round(win_end, 3),
+                    "is_last": eff_len < AI_LOCAL_WINDOW - 0.5,
+                    "model": model,
+                    "cues": cues,
+                    "elapsed": round(time.time() - t0, 2),
+                }
+                _cache_ai_result(key, res, disk_target=disk_target, model=model, win_key=f"mp4_{win_start}")
+                return res
+
         segs = plan["segments"]
         idx = len(segs) - 1
         for i, s in enumerate(segs):
@@ -4129,8 +5362,13 @@ def get_ai_subtitle_window(vkey="", local_file="", start=0.0, model="base", canc
         j = min(j, len(segs) - 1)
         win_start, win_end = segs[idx]["start"], segs[j]["end"]
         key = f"hls_v2:{vkey}:{model}:{idx}"
-        if key in _AI_SUBS_CACHE:
-            return _AI_SUBS_CACHE[key]
+        with _CACHE_LOCK:
+            if key in _AI_SUBS_CACHE:
+                return _AI_SUBS_CACHE[key]
+        disk_hit = _load_disk_ai_window(disk_target, model, f"hls_{idx}")
+        if disk_hit:
+            _cache_ai_result(key, disk_hit)
+            return disk_hit
 
         # Prepend 1 short preceding segment when available so cross-segment words aren't clipped
         lead_idx = idx - 1 if (idx > 0 and (segs[idx - 1]["end"] - segs[idx - 1]["start"]) <= 6.5) else idx
@@ -4146,20 +5384,21 @@ def get_ai_subtitle_window(vkey="", local_file="", start=0.0, model="base", canc
             raise
 
         with _WHISPER_LOCK:
-            if key in _AI_SUBS_CACHE:
-                return _AI_SUBS_CACHE[key]
+            with _CACHE_LOCK:
+                if key in _AI_SUBS_CACHE:
+                    return _AI_SUBS_CACHE[key]
             if cancel_check and cancel_check():
                 raise ConnectionAbortedError("Subtitle request cancelled by client")
-            prev_p = _AI_LAST_PROMPT.get((f"hls:{vkey}", model), "") if idx > 0 else ""
+            prev_p = _AI_LAST_PROMPT.get((disk_target, model), "") if idx > 0 else ""
             with tempfile.TemporaryDirectory() as td:
                 media = os.path.join(td, "slice.mp4")
                 with open(media, "wb") as f:
                     for b in blobs:
                         f.write(b)
                 wav = os.path.join(td, "a.wav")
-                actual = _decode_to_wav(["-i", media], wav)
+                actual = _decode_to_wav(["-i", media], wav, cancel_check=cancel_check)
                 trans = (
-                    _run_whisper(wav, model, os.path.join(td, "out"), prev_prompt=prev_p)
+                    _run_whisper(wav, model, os.path.join(td, "out"), prev_prompt=prev_p, cancel_check=cancel_check)
                     if actual > 0.3
                     else []
                 )
@@ -4170,7 +5409,7 @@ def get_ai_subtitle_window(vkey="", local_file="", start=0.0, model="base", canc
                 min_keep_start=win_start if lead_idx < idx else 0.0,
             )
             if cues:
-                _AI_LAST_PROMPT[(f"hls:{vkey}", model)] = cues[-1]["text"]
+                _AI_LAST_PROMPT[(disk_target, model)] = cues[-1]["text"]
             res = {
                 "window_start": round(win_start, 3),
                 "window_end": round(win_end, 3),
@@ -4179,10 +5418,49 @@ def get_ai_subtitle_window(vkey="", local_file="", start=0.0, model="base", canc
                 "cues": cues,
                 "elapsed": round(time.time() - t0, 2),
             }
-            _cache_ai_result(key, res)
+            _cache_ai_result(key, res, disk_target=disk_target, model=model, win_key=f"hls_{idx}")
             return res
 
     raise RuntimeError("Could not transcribe this window")
+
+
+def perform_desktop_self_update():
+    """1-Click Desktop In-App Self-Updater: downloads PH-Explorer-Desktop.zip from GitHub Releases and updates core files safely."""
+    if IS_ANDROID:
+        raise RuntimeError("Use the Android APK in-app updater on mobile")
+    rel = check_github_latest_release(force=True)
+    tag = rel.get("latest_tag") or ""
+    zip_url = f"https://github.com/{GITHUB_REPO}/releases/download/{urllib.parse.quote(tag)}/PH-Explorer-Desktop.zip" if tag else f"https://github.com/{GITHUB_REPO}/releases/latest/download/PH-Explorer-Desktop.zip"
+    req = urllib.request.Request(zip_url, headers={"User-Agent": f"PH-Explorer/{APP_VERSION}"})
+    px_op = _get_system_proxy_opener()
+    with tempfile.TemporaryDirectory() as td:
+        zpath = os.path.join(td, "update.zip")
+        if px_op is not None:
+            with px_op.open(req, timeout=45) as resp, open(zpath, "wb") as out_f:
+                shutil.copyfileobj(resp, out_f)
+        else:
+            with urllib.request.urlopen(req, timeout=45, context=_SSL_CTX) as resp, open(zpath, "wb") as out_f:
+                shutil.copyfileobj(resp, out_f)
+        updatable = {"index.html", "server.py", "setup_ai.py", "start_server.bat", "start.sh"}
+        updated_files = []
+        with zipfile.ZipFile(zpath, "r") as zf:
+            for member in zf.namelist():
+                base = os.path.basename(member)
+                if base in updatable:
+                    dest = os.path.join(BASE_DIR, base)
+                    tmp_dest = dest + ".upd.tmp"
+                    with zf.open(member) as src, open(tmp_dest, "wb") as dst:
+                        shutil.copyfileobj(src, dst)
+                    if os.path.getsize(tmp_dest) > 0:
+                        os.replace(tmp_dest, dest)
+                        updated_files.append(base)
+        _INDEX_HTML_CACHE.clear()
+        return {
+            "ok": True,
+            "updated_to": tag or rel.get("latest_version") or "latest",
+            "updated_files": updated_files,
+            "restart_recommended": "server.py" in updated_files,
+        }
 
 
 def rewrite_m3u8_manifest(manifest_text, base_url, api_prefix):
@@ -4213,10 +5491,11 @@ _INDEX_HTML_CACHE = {"mtime": 0.0, "raw": b"", "gz": b"", "etag": ""}
 
 
 def _fetch_m3u8_cached(url, ttl=45.0):
-    ent = _M3U8_CACHE.get(url)
     now = time.time()
-    if ent and now - ent[0] < ttl:
-        return ent[1]
+    with _CACHE_LOCK:
+        ent = _M3U8_CACHE.get(url)
+        if ent and now - ent[0] < ttl:
+            return ent[1]
     raw_bytes, _ = ka_fetch_bytes(
         url,
         headers={"Referer": "https://www.pornhub.com/", "Accept-Encoding": "gzip, deflate"},
@@ -4224,9 +5503,10 @@ def _fetch_m3u8_cached(url, ttl=45.0):
         retries=2,
     )
     txt = raw_bytes.decode("utf-8", "ignore")
-    if len(_M3U8_CACHE) > 250:
-        _M3U8_CACHE.clear()
-    _M3U8_CACHE[url] = (now, txt)
+    with _CACHE_LOCK:
+        if len(_M3U8_CACHE) > 250:
+            _M3U8_CACHE.clear()
+        _M3U8_CACHE[url] = (now, txt)
     return txt
 
 
@@ -4242,14 +5522,19 @@ def _prewarm_hls_manifest(master_url):
         pass
 
 
-class AppHandler(SimpleHTTPRequestHandler):
+_ALLOWED_ORIGINS_RE = re.compile(r"^(?:null|https?://(?:127\.0\.0\.1|localhost)(?::\d+)?)$", re.I)
+
+
+class AppHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, directory=BASE_DIR, **kwargs)
-
     def end_headers(self):
-        self.send_header("Access-Control-Allow-Origin", "*")
+        origin = (self.headers.get("Origin") or "").strip()
+        if origin and _ALLOWED_ORIGINS_RE.match(origin):
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+        else:
+            self.send_header("Access-Control-Allow-Origin", f"http://127.0.0.1:{PORT}")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, HEAD, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Range, X-Filename")
         self.send_header(
@@ -4259,26 +5544,36 @@ class AppHandler(SimpleHTTPRequestHandler):
         super().end_headers()
 
     def do_OPTIONS(self):
-        self.send_response(204)
-        self.send_header("Content-Length", "0")
-        self.end_headers()
+        try:
+            self.send_response(204)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            return
+
+    def do_HEAD(self):
+        return self.do_GET()
 
     def send_json(self, payload, status=200):
-        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        accept_gz = "gzip" in (self.headers.get("Accept-Encoding") or "").lower()
-        use_gz = accept_gz and len(body) > 1400
-        if use_gz:
-            body = gzip.compress(body, compresslevel=4)
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        if use_gz:
-            self.send_header("Content-Encoding", "gzip")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            accept_gz = "gzip" in (self.headers.get("Accept-Encoding") or "").lower()
+            use_gz = accept_gz and len(body) > 1400
+            if use_gz:
+                body = gzip.compress(body, compresslevel=4)
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            if use_gz:
+                self.send_header("Content-Encoding", "gzip")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            return
 
     def read_json_body(self):
-        clen = int(self.headers.get("Content-Length") or "0")
+        clen = _safe_int(self.headers.get("Content-Length"), 0, 0)
         if clen <= 0:
             return {}
         raw = self.rfile.read(clen).decode("utf-8", "ignore")
@@ -4291,6 +5586,9 @@ class AppHandler(SimpleHTTPRequestHandler):
             return self.send_json({"error": "Local file not found"}, status=404)
 
         total = os.path.getsize(fpath)
+        if total <= 0:
+            return self.send_json({"error": "Local video file is empty (0 bytes)"}, status=416)
+
         range_hdr = self.headers.get("Range")
         start_b, end_b = 0, total - 1
         status = 200
@@ -4299,11 +5597,24 @@ class AppHandler(SimpleHTTPRequestHandler):
             m = re.match(r"bytes=(\d*)-(\d*)", range_hdr)
             if m:
                 s_str, e_str = m.groups()
-                if s_str:
+                if not s_str and e_str:
+                    # RFC 9110 suffix byte-range: bytes=-N -> last N bytes
+                    suffix_len = max(1, int(e_str))
+                    start_b = max(0, total - suffix_len)
+                    end_b = total - 1
+                    status = 206
+                elif s_str:
                     start_b = int(s_str)
-                if e_str:
-                    end_b = min(total - 1, int(e_str))
-                if start_b <= end_b < total:
+                    end_b = min(total - 1, int(e_str)) if e_str else (total - 1)
+                    if start_b >= total or start_b > end_b:
+                        try:
+                            self.send_response(416)
+                            self.send_header("Content-Range", f"bytes */{total}")
+                            self.send_header("Content-Length", "0")
+                            self.end_headers()
+                        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                            pass
+                        return
                     status = 206
 
         length = (end_b - start_b) + 1
@@ -4315,6 +5626,8 @@ class AppHandler(SimpleHTTPRequestHandler):
             if status == 206:
                 self.send_header("Content-Range", f"bytes {start_b}-{end_b}/{total}")
             self.end_headers()
+            if self.command == "HEAD":
+                return
 
             with open(fpath, "rb") as f:
                 f.seek(start_b)
@@ -4487,48 +5800,170 @@ class AppHandler(SimpleHTTPRequestHandler):
         if not is_allowed_media_host(target):
             return self.send_json({"error": "Disallowed media host"}, status=400)
 
-        headers = {
-            "User-Agent": USER_AGENT,
-            "Referer": "https://www.pornhub.com/",
-        }
+        path_low = urllib.parse.urlsplit(target).path.lower()
+        default_mime = "video/webm" if path_low.endswith(".webm") else "video/mp4"
         range_hdr = self.headers.get("Range")
-        if range_hdr:
-            headers["Range"] = range_hdr
 
-        req = urllib.request.Request(target, headers=headers)
+        px_op = _get_system_proxy_opener()
+        if px_op is not None:
+            headers = {
+                "User-Agent": USER_AGENT,
+                "Referer": "https://www.pornhub.com/",
+                "Accept-Encoding": "identity",
+            }
+            if range_hdr:
+                headers["Range"] = range_hdr
+            req = urllib.request.Request(target, headers=headers)
+            try:
+                with px_op.open(req, timeout=16) as resp:
+                    status = resp.status
+                    ctype = resp.headers.get("Content-Type") or default_mime
+                    if path_low.endswith(".webm") and "mp4" in ctype.lower():
+                        ctype = "video/webm"
+                    self.send_response(status)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Accept-Ranges", "bytes")
+                    clen = resp.headers.get("Content-Length")
+                    if clen:
+                        self.send_header("Content-Length", clen)
+                    else:
+                        self.send_header("Connection", "close")
+                        self.close_connection = True
+                    crange = resp.headers.get("Content-Range")
+                    if crange:
+                        self.send_header("Content-Range", crange)
+                    if download_name:
+                        safe_name = re.sub(r'[^a-zA-Z0-9._ ()-]', "_", download_name)[:95]
+                        self.send_header("Content-Disposition", f'attachment; filename="{safe_name}.mp4"')
+                    self.end_headers()
+                    if self.command == "HEAD":
+                        return
+                    while True:
+                        chunk = resp.read(65536)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                return
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                return
+            except urllib.error.HTTPError as exc:
+                return self.send_json({"error": f"Upstream HTTP {exc.code}"}, status=exc.code)
+            except Exception as exc:
+                record_server_error("/api/stream", exc, 502)
+                return self.send_json({"error": str(exc)}, status=502)
+
+        # Direct Keep-Alive pooled streaming (instant card hover previews & rapid MP4 Range seeks!)
+        cur_url = target
         try:
-            with urllib.request.urlopen(req, timeout=16, context=_SSL_CTX) as resp:
-                status = resp.status
-                self.send_response(status)
-                self.send_header(
-                    "Content-Type", resp.headers.get("Content-Type") or "video/mp4"
-                )
-                self.send_header("Accept-Ranges", "bytes")
-                clen = resp.headers.get("Content-Length")
-                if clen:
-                    self.send_header("Content-Length", clen)
-                else:
-                    self.send_header("Connection", "close")
-                    self.close_connection = True
-                crange = resp.headers.get("Content-Range")
-                if crange:
-                    self.send_header("Content-Range", crange)
-                if download_name:
-                    safe_name = re.sub(r'[^a-zA-Z0-9._ ()-]', "_", download_name)[:95]
-                    self.send_header(
-                        "Content-Disposition", f'attachment; filename="{safe_name}.mp4"'
-                    )
-                self.end_headers()
-                while True:
-                    chunk = resp.read(65536)
-                    if not chunk:
-                        break
-                    self.wfile.write(chunk)
+            for _hop in range(4):
+                sp = urllib.parse.urlsplit(cur_url)
+                scheme = (sp.scheme or "https").lower()
+                host = sp.hostname or ""
+                port = sp.port or (443 if scheme == "https" else 80)
+                path_q = (sp.path or "/") + (f"?{sp.query}" if sp.query else "")
+
+                req_hdrs = {
+                    "User-Agent": USER_AGENT,
+                    "Referer": "https://www.pornhub.com/",
+                    "Accept-Encoding": "identity",
+                    "Connection": "keep-alive",
+                }
+                if range_hdr:
+                    req_hdrs["Range"] = range_hdr
+
+                last_exc = None
+                redirect_to = None
+                for attempt in range(3):
+                    conn, was_reused = _ka_checkout(scheme, host, port, 16)
+                    try:
+                        conn.request("GET", path_q, headers=req_hdrs)
+                        resp = conn.getresponse()
+                        status = resp.status
+                        rhdrs = {k.lower(): v for k, v in resp.getheaders()}
+                        if status in (301, 302, 303, 307, 308) and rhdrs.get("location"):
+                            resp.read()
+                            if "close" not in rhdrs.get("connection", "").lower() and not resp.will_close:
+                                _ka_checkin(scheme, host, port, conn)
+                            else:
+                                conn.close()
+                            redirect_to = urllib.parse.urljoin(cur_url, rhdrs["location"])
+                            last_exc = None
+                            break
+                        if status >= 400:
+                            resp.read()
+                            conn.close()
+                            return self.send_json({"error": f"Upstream HTTP {status}"}, status=status)
+
+                        ctype = rhdrs.get("content-type") or default_mime
+                        if path_low.endswith(".webm") and "mp4" in ctype.lower():
+                            ctype = "video/webm"
+                        clen = rhdrs.get("content-length")
+                        crange = rhdrs.get("content-range")
+
+                        self.send_response(status)
+                        self.send_header("Content-Type", ctype)
+                        self.send_header("Accept-Ranges", "bytes")
+                        if clen:
+                            self.send_header("Content-Length", clen)
+                        else:
+                            self.send_header("Connection", "close")
+                            self.close_connection = True
+                        if crange:
+                            self.send_header("Content-Range", crange)
+                        if download_name:
+                            safe_name = re.sub(r'[^a-zA-Z0-9._ ()-]', "_", download_name)[:95]
+                            self.send_header("Content-Disposition", f'attachment; filename="{safe_name}.mp4"')
+                        self.end_headers()
+
+                        if self.command == "HEAD":
+                            conn.close()
+                            return
+
+                        stream_completed = False
+                        try:
+                            while True:
+                                chunk = resp.read(65536)
+                                if not chunk:
+                                    stream_completed = True
+                                    break
+                                self.wfile.write(chunk)
+                        finally:
+                            if stream_completed and "close" not in rhdrs.get("connection", "").lower() and not resp.will_close:
+                                _ka_checkin(scheme, host, port, conn)
+                            else:
+                                try:
+                                    conn.close()
+                                except Exception:
+                                    pass
+                        return
+                    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                        try:
+                            conn.close()
+                        except Exception:
+                            pass
+                        return
+                    except Exception as exc:
+                        last_exc = exc
+                        try:
+                            conn.close()
+                        except Exception:
+                            pass
+                        if not was_reused and attempt >= 2:
+                            break
+                        if not was_reused:
+                            time.sleep(0.2 * (attempt + 1))
+
+                if redirect_to:
+                    cur_url = redirect_to
+                    continue
+                if last_exc is not None:
+                    raise last_exc
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             return
         except urllib.error.HTTPError as exc:
             return self.send_json({"error": f"Upstream HTTP {exc.code}"}, status=exc.code)
         except Exception as exc:
+            record_server_error("/api/stream", exc, 502)
             return self.send_json({"error": str(exc)}, status=502)
 
     def handle_library_upload_temp(self, qs):
@@ -4601,11 +6036,86 @@ class AppHandler(SimpleHTTPRequestHandler):
             except Exception as exc:
                 return self.send_json({"error": str(exc)}, status=400)
 
+        if path == "/api/downloads/progress":
+            try:
+                return self.send_json(
+                    update_offline_video_progress(
+                        payload.get("filename") or "",
+                        payload.get("progress_sec") or 0,
+                        payload.get("duration_seconds") or 0,
+                    )
+                )
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=400)
+
+        if path == "/api/collections/create":
+            try:
+                return self.send_json(create_collection(payload.get("name") or ""))
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=400)
+
+        if path == "/api/collections/delete":
+            try:
+                return self.send_json(delete_collection(payload.get("id") or ""))
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=400)
+
+        if path == "/api/collections/toggle":
+            try:
+                return self.send_json(
+                    toggle_collection_item(
+                        payload.get("collection_id") or "favorites",
+                        payload.get("video") or payload.get("item") or {},
+                    )
+                )
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=400)
+
+        if path == "/api/net_config":
+            try:
+                cfg = set_net_config(payload)
+                return self.send_json({
+                    "ok": True,
+                    "doh_enabled": bool(cfg.get("doh_enabled")),
+                    "swr_enabled": bool(cfg.get("swr_feed_cache", True)),
+                    "config": cfg,
+                })
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=400)
+
+        if path == "/api/self_update":
+            try:
+                return self.send_json(perform_desktop_self_update())
+            except Exception as exc:
+                record_server_error(path, exc, 500)
+                return self.send_json({"error": str(exc)}, status=500)
+
         if path == "/api/library/pick_file":
             try:
                 return self.send_json(pick_local_video_dialog())
             except Exception as exc:
                 return self.send_json({"error": str(exc)}, status=500)
+
+        if path == "/api/library/pick_folder":
+            try:
+                return self.send_json(pick_local_folder_dialog())
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=500)
+
+        if path == "/api/library/scan_folder":
+            try:
+                return self.send_json(scan_local_video_folder(payload.get("folder") or ""))
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=400)
+
+        if path == "/api/library/batch_import":
+            try:
+                return self.send_json(batch_import_folder_videos(payload))
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=400)
+
+        if path == "/api/library/cleanup_staging":
+            return self.send_json(_cleanup_old_staging_files(force_all=True))
 
         if path == "/api/library/probe_path":
             raw_p = str(payload.get("path") or "").strip().strip('"')
@@ -4665,6 +6175,30 @@ class AppHandler(SimpleHTTPRequestHandler):
             except Exception as exc:
                 return self.send_json({"error": str(exc)}, status=400)
 
+        if path == "/api/support/admin/thread_meta":
+            try:
+                return self.send_json(admin_update_thread_meta(payload))
+            except PermissionError as exc:
+                return self.send_json({"error": str(exc)}, status=403)
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=400)
+
+        if path == "/api/support/admin/set_agent":
+            try:
+                return self.send_json(admin_set_support_agent(payload))
+            except PermissionError as exc:
+                return self.send_json({"error": str(exc)}, status=403)
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=400)
+
+        if path == "/api/support/admin/broadcast":
+            try:
+                return self.send_json(admin_set_broadcast(payload))
+            except PermissionError as exc:
+                return self.send_json({"error": str(exc)}, status=403)
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=400)
+
         if path == "/api/support/admin/delete_thread":
             try:
                 return self.send_json(admin_delete_support_thread(payload.get("uid") or ""))
@@ -4689,6 +6223,7 @@ class AppHandler(SimpleHTTPRequestHandler):
         qs = urllib.parse.parse_qs(parsed.query)
 
         if path == "/api/health":
+            ncfg = get_net_config()
             return self.send_json({
                 "ok": True,
                 "port": PORT,
@@ -4696,30 +6231,69 @@ class AppHandler(SimpleHTTPRequestHandler):
                 "is_android": IS_ANDROID,
                 "ai_available": ai_tools_ready(),
                 "ai_modes": available_ai_modes(),
+                "doh_enabled": bool(ncfg.get("doh_enabled")),
+                "swr_enabled": bool(ncfg.get("swr_feed_cache", True)),
+                "net_config": ncfg,
             })
+
+        if path == "/api/net_config":
+            ncfg = get_net_config()
+            return self.send_json({
+                "ok": True,
+                "doh_enabled": bool(ncfg.get("doh_enabled")),
+                "swr_enabled": bool(ncfg.get("swr_feed_cache", True)),
+                "config": ncfg,
+            })
+
+        if path == "/api/diagnostics":
+            return self.send_json({
+                "ok": True,
+                "version": APP_VERSION,
+                "platform": _platform_label(),
+                "is_android": IS_ANDROID,
+                "system_proxy_active": bool(_get_system_proxy_opener() is not None),
+                "net_config": get_net_config(),
+                "ai_available": ai_tools_ready(),
+                "ai_modes": available_ai_modes(),
+                "recent_errors": get_recent_server_errors(),
+            })
+
+        if path == "/api/collections":
+            return self.send_json(list_collections())
+
+        if path == "/api/hd_thumbs":
+            raw_ids = (qs.get("ids", [""])[0] or "").split(",")
+            try:
+                return self.send_json(resolve_hd_thumbnails(raw_ids))
+            except Exception as exc:
+                return self.send_json({"ok": False, "thumbs": {}, "error": str(exc)})
 
         if path == "/api/update_check":
             force = qs.get("force", ["0"])[0] == "1"
             return self.send_json(check_github_latest_release(force=force))
 
         if path == "/api/hottest":
-            page = int(qs.get("page", ["1"])[0] or "1")
+            page = _safe_int(qs.get("page", ["1"])[0], 1, 1)
             cc = qs.get("cc", [""])[0]
+            allow_swr = qs.get("swr", ["0"])[0] == "1"
+            force_live = qs.get("live", ["0"])[0] == "1"
             try:
-                return self.send_json(get_hottest_videos(page=page, cc=cc))
+                return self.send_json(get_hottest_videos(page=page, cc=cc, allow_swr=allow_swr, force_live=force_live))
             except Exception as exc:
+                record_server_error(path, exc, 502)
                 return self.send_json({"error": str(exc)}, status=502)
 
         if path == "/api/search":
             q = qs.get("q", [""])[0]
             ordering = qs.get("ordering", ["relevant"])[0]
             period = qs.get("period", ["alltime"])[0]
-            page = int(qs.get("page", ["1"])[0] or "1")
+            page = _safe_int(qs.get("page", ["1"])[0], 1, 1)
             try:
                 return self.send_json(
                     search_videos(query=q, ordering=ordering, period=period, page=page)
                 )
             except Exception as exc:
+                record_server_error(path, exc, 502)
                 return self.send_json({"error": str(exc)}, status=502)
 
         if path == "/api/autocomplete":
@@ -4733,12 +6307,13 @@ class AppHandler(SimpleHTTPRequestHandler):
             p_path = qs.get("path", [""])[0]
             p_name = qs.get("name", [""])[0]
             sort = qs.get("sort", ["newest"])[0]
-            page = int(qs.get("page", ["1"])[0] or "1")
+            page = _safe_int(qs.get("page", ["1"])[0], 1, 1)
             try:
                 return self.send_json(
                     get_performer_profile(path=p_path, name=p_name, sort=sort, page=page)
                 )
             except Exception as exc:
+                record_server_error(path, exc, 502)
                 return self.send_json({"error": str(exc)}, status=502)
 
         if path == "/api/video":
@@ -4754,21 +6329,41 @@ class AppHandler(SimpleHTTPRequestHandler):
                 public_res["streams"] = public_streams
                 return self.send_json(public_res)
             except Exception as exc:
+                record_server_error(path, exc, 502)
                 return self.send_json({"error": str(exc)}, status=502)
 
         if path == "/api/support/status":
             return self.send_json(get_support_status())
 
+        if path == "/api/support/broadcast_image":
+            ts_k = qs.get("t", [""])[0]
+            try:
+                img_bytes, ctype = get_support_broadcast_image(ts_k)
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Cache-Control", "public, max-age=86400" if ts_k else "no-cache")
+                self.send_header("Content-Length", str(len(img_bytes)))
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(img_bytes)
+                return
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                return
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=404)
+
         if path == "/api/support/messages":
             mark_read = qs.get("mark_read", ["0"])[0] == "1"
+            after_id = _safe_int(qs.get("after_id", ["0"])[0], 0, 0)
             try:
-                return self.send_json(get_support_user_messages(mark_read=mark_read))
+                return self.send_json(get_support_user_messages(mark_read=mark_read, after_id=after_id))
             except Exception as exc:
                 return self.send_json({"error": str(exc)}, status=502)
 
         if path == "/api/support/admin/threads":
+            fmode = qs.get("filter", ["open"])[0]
             try:
-                return self.send_json(admin_list_support_threads())
+                return self.send_json(admin_list_support_threads(filter_mode=fmode))
             except PermissionError as exc:
                 return self.send_json({"error": str(exc)}, status=403)
             except Exception as exc:
@@ -4777,8 +6372,9 @@ class AppHandler(SimpleHTTPRequestHandler):
         if path == "/api/support/admin/thread":
             uid = qs.get("uid", [""])[0]
             mark_read = qs.get("mark_read", ["1"])[0] != "0"
+            after_id = _safe_int(qs.get("after_id", ["0"])[0], 0, 0)
             try:
-                return self.send_json(admin_get_support_thread(uid, mark_read=mark_read))
+                return self.send_json(admin_get_support_thread(uid, mark_read=mark_read, after_id=after_id))
             except PermissionError as exc:
                 return self.send_json({"error": str(exc)}, status=403)
             except Exception as exc:
@@ -4786,8 +6382,8 @@ class AppHandler(SimpleHTTPRequestHandler):
 
         if path == "/api/comments":
             vkey = qs.get("vkey", [""])[0]
-            popular = int(qs.get("popular", ["1"])[0] or "1")
-            page = int(qs.get("page", ["1"])[0] or "1")
+            popular = _safe_int(qs.get("popular", ["1"])[0], 1, 0, 1)
+            page = _safe_int(qs.get("page", ["1"])[0], 1, 1)
             try:
                 return self.send_json(get_video_comments(vkey, popular=popular, page=page))
             except Exception as exc:
@@ -4799,6 +6395,27 @@ class AppHandler(SimpleHTTPRequestHandler):
                 return self.send_json(get_ph_subtitles(vkey))
             except Exception as exc:
                 return self.send_json({"available": False, "cues": [], "error": str(exc)}, status=502)
+
+        if path == "/api/subs/export_srt":
+            vkey = qs.get("vkey", [""])[0]
+            local_file = qs.get("file", [""])[0]
+            model = qs.get("model", ["base"])[0]
+            source = qs.get("source", ["auto"])[0]
+            try:
+                srt_txt, srt_name = export_subtitles_srt(vkey=vkey, local_file=local_file, model=model, source=source)
+                srt_bytes = srt_txt.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/x-subrip; charset=utf-8")
+                self.send_header("Content-Disposition", f'attachment; filename="{srt_name}"')
+                self.send_header("Content-Length", str(len(srt_bytes)))
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(srt_bytes)
+                return
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                return
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=404)
 
         if path == "/api/subs/ai":
             vkey = qs.get("vkey", [""])[0]
@@ -4832,6 +6449,7 @@ class AppHandler(SimpleHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 return
             except Exception as exc:
+                record_server_error(path, exc, 502)
                 return self.send_json({"error": str(exc)}, status=502)
 
         if path == "/api/downloads":
@@ -4856,7 +6474,8 @@ class AppHandler(SimpleHTTPRequestHandler):
                 self.send_header("Cache-Control", "public, max-age=86400")
                 self.send_header("Content-Length", str(len(img)))
                 self.end_headers()
-                self.wfile.write(img)
+                if self.command != "HEAD":
+                    self.wfile.write(img)
                 return
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 return
@@ -4891,7 +6510,8 @@ class AppHandler(SimpleHTTPRequestHandler):
                 self.send_header("Cache-Control", "public, max-age=3600")
                 self.send_header("Content-Length", str(len(img)))
                 self.end_headers()
-                self.wfile.write(img)
+                if self.command != "HEAD":
+                    self.wfile.write(img)
                 return
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 return
@@ -4901,44 +6521,99 @@ class AppHandler(SimpleHTTPRequestHandler):
         if path.startswith("/api/"):
             return self.send_json({"error": f"Unknown API endpoint: {path}"}, status=404)
 
+        if path == "/favicon.ico":
+            fav_svg = (
+                b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+                b'<rect width="64" height="64" rx="12" fill="#0f0f0f"/>'
+                b'<rect x="6" y="16" width="52" height="32" rx="6" fill="#ff9000"/>'
+                b'<text x="32" y="39" font-family="Arial,sans-serif" font-weight="900" font-size="22" text-anchor="middle" fill="#000">PH</text>'
+                b'</svg>'
+            )
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "image/svg+xml")
+                self.send_header("Cache-Control", "public, max-age=86400")
+                self.send_header("Content-Length", str(len(fav_svg)))
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(fav_svg)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass
+            return
+
         if path in ("/", "/index.html"):
             idx_path = os.path.join(BASE_DIR, "index.html")
             if os.path.isfile(idx_path):
-                st = os.stat(idx_path)
-                cache_key = f"{APP_VERSION}:{st.st_mtime}:{st.st_size}"
-                if _INDEX_HTML_CACHE.get("key") != cache_key:
-                    raw_html = open(idx_path, "rb").read()
-                    _INDEX_HTML_CACHE["key"] = cache_key
-                    _INDEX_HTML_CACHE["raw"] = raw_html
-                    _INDEX_HTML_CACHE["gz"] = gzip.compress(raw_html, compresslevel=5)
-                    _INDEX_HTML_CACHE["etag"] = f'W/"{APP_VERSION}-{int(st.st_mtime)}-{len(raw_html)}"'
-                etag = _INDEX_HTML_CACHE["etag"]
-                if self.headers.get("If-None-Match") == etag:
-                    self.send_response(304)
+                try:
+                    st = os.stat(idx_path)
+                    cache_key = f"{APP_VERSION}:{st.st_mtime}:{st.st_size}"
+                    if _INDEX_HTML_CACHE.get("key") != cache_key:
+                        raw_html = open(idx_path, "rb").read()
+                        _INDEX_HTML_CACHE["key"] = cache_key
+                        _INDEX_HTML_CACHE["raw"] = raw_html
+                        _INDEX_HTML_CACHE["gz"] = gzip.compress(raw_html, compresslevel=5)
+                        _INDEX_HTML_CACHE["etag"] = f'W/"{APP_VERSION}-{int(st.st_mtime)}-{len(raw_html)}"'
+                    etag = _INDEX_HTML_CACHE["etag"]
+                    if self.headers.get("If-None-Match") == etag:
+                        self.send_response(304)
+                        self.send_header("ETag", etag)
+                        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+                        self.end_headers()
+                        return
+                    use_gz = "gzip" in (self.headers.get("Accept-Encoding") or "").lower()
+                    payload = _INDEX_HTML_CACHE["gz"] if use_gz else _INDEX_HTML_CACHE["raw"]
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
                     self.send_header("ETag", etag)
                     self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+                    if use_gz:
+                        self.send_header("Content-Encoding", "gzip")
+                    self.send_header("Content-Length", str(len(payload)))
                     self.end_headers()
-                    return
-                use_gz = "gzip" in (self.headers.get("Accept-Encoding") or "").lower()
-                payload = _INDEX_HTML_CACHE["gz"] if use_gz else _INDEX_HTML_CACHE["raw"]
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("ETag", etag)
-                self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
-                if use_gz:
-                    self.send_header("Content-Encoding", "gzip")
-                self.send_header("Content-Length", str(len(payload)))
-                self.end_headers()
-                self.wfile.write(payload)
+                    if self.command != "HEAD":
+                        self.wfile.write(payload)
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                    pass
                 return
 
-        return super().do_GET()
+        # SEC1-B1 Security Lockdown: strictly whitelist only /assets/<basename> (never Downloads/* or tools/*!)
+        if path.startswith("/assets/"):
+            rel_asset = path[len("/assets/"):]
+            safe_asset = os.path.basename(rel_asset)
+            assets_dir = os.path.join(BASE_DIR, "assets")
+            asset_fp = os.path.join(assets_dir, safe_asset)
+            if safe_asset and safe_asset == rel_asset and os.path.isfile(asset_fp):
+                ext = os.path.splitext(safe_asset)[1].lower()
+                mime_map = {
+                    ".svg": "image/svg+xml",
+                    ".png": "image/png",
+                    ".jpg": "image/jpeg",
+                    ".jpeg": "image/jpeg",
+                    ".webp": "image/webp",
+                    ".ico": "image/x-icon",
+                }
+                ctype = mime_map.get(ext, "application/octet-stream")
+                try:
+                    data = open(asset_fp, "rb").read()
+                    self.send_response(200)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Cache-Control", "public, max-age=86400")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    if self.command != "HEAD":
+                        self.wfile.write(data)
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                    pass
+                return
+
+        return self.send_json({"error": "Not found"}, status=404)
 
     def log_message(self, fmt, *args):
         try:
             msg = fmt % args
             if (
                 "/api/hls" in msg
+                or "/api/stream" in msg
                 or "/api/thumb" in msg
                 or "/api/downloads" in msg
                 or "/api/support/status" in msg
@@ -4958,6 +6633,13 @@ class ExclusiveThreadingHTTPServer(ThreadingHTTPServer):
         if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         super().server_bind()
+
+    def handle_error(self, request, client_address):
+        # Silence normal browser abort / video-seek socket disconnects (WinError 10053 / 10054 / BrokenPipe)
+        _, exc, _ = sys.exc_info()
+        if isinstance(exc, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, socket.timeout)):
+            return
+        super().handle_error(request, client_address)
 
 
 _EMBEDDED_SERVER = None
@@ -5030,6 +6712,7 @@ def _reclaim_local_port(port):
 
 if __name__ == "__main__":
     os.chdir(BASE_DIR)
+    _cleanup_old_staging_files()
     _reclaim_local_port(PORT)
     server = None
     for _attempt in range(12):
@@ -5040,7 +6723,10 @@ if __name__ == "__main__":
             time.sleep(0.3)
     if server is None:
         server = ExclusiveThreadingHTTPServer(("127.0.0.1", PORT), AppHandler)
-    print(f"Serving PH-Explorer at http://127.0.0.1:{PORT}", flush=True)
+    url_str = f"http://127.0.0.1:{PORT}"
+    print(f"Serving PH-Explorer v{APP_VERSION} at {url_str}", flush=True)
+    if "--open-browser" in sys.argv:
+        threading.Timer(0.15, lambda: webbrowser.open(url_str)).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
