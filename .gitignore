@@ -1,5 +1,6 @@
 # Personal downloaded videos & index (never upload!)
 Downloads/
+downloads_config.json
 
 # Local AI subtitle binaries & models (~260 MB; downloaded via setup_ai.py)
 tools/

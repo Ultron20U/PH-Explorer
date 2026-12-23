@@ -184,8 +184,8 @@ class MainActivity : AppCompatActivity() {
             text = " Explorer "
             textSize = 25f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#09090B"))
-            setBackgroundColor(Color.parseColor("#FF9900"))
+            setTextColor(Color.parseColor("#000000"))
+            setBackgroundColor(Color.parseColor("#FF9000"))
             setPadding(18, 6, 18, 6)
         }
 
@@ -193,7 +193,7 @@ class MainActivity : AppCompatActivity() {
         badgeRow.addView(expText)
 
         val spinner = ProgressBar(this).apply {
-            indeterminateTintList = ColorStateList.valueOf(Color.parseColor("#FF9900"))
+            indeterminateTintList = ColorStateList.valueOf(Color.parseColor("#FF9000"))
             val pad = (24 * resources.displayMetrics.density).toInt()
             setPadding(0, pad, 0, pad / 2)
         }
@@ -201,7 +201,7 @@ class MainActivity : AppCompatActivity() {
         statusLabel = TextView(this).apply {
             text = "Starting local ad-free proxy..."
             textSize = 13.5f
-            setTextColor(Color.parseColor("#9E9EAE"))
+            setTextColor(Color.parseColor("#AAAAAA"))
         }
 
         wrap.addView(badgeRow)
@@ -523,7 +523,17 @@ class MainActivity : AppCompatActivity() {
                     var currentUrl = cleanUrl
                     var conn: HttpURLConnection? = null
                     for (hop in 0 until 6) {
-                        val c = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                        val parsedHop = URL(currentUrl)
+                        val hopHost = (parsedHop.host ?: "").lowercase()
+                        val allowedHost = hopHost == "github.com" ||
+                            hopHost.endsWith(".github.com") ||
+                            hopHost == "githubusercontent.com" ||
+                            hopHost.endsWith(".githubusercontent.com")
+                        if (parsedHop.protocol.lowercase() != "https" || !allowedHost) {
+                            postApkProgressToJs(0, "Blocked untrusted update redirect host")
+                            return@thread
+                        }
+                        val c = (parsedHop.openConnection() as HttpURLConnection).apply {
                             instanceFollowRedirects = false
                             connectTimeout = 15000
                             readTimeout = 30000
@@ -533,7 +543,7 @@ class MainActivity : AppCompatActivity() {
                         if (code in listOf(301, 302, 303, 307, 308)) {
                             val loc = c.getHeaderField("Location") ?: break
                             c.disconnect()
-                            currentUrl = URL(URL(currentUrl), loc).toString()
+                            currentUrl = URL(parsedHop, loc).toString()
                             continue
                         }
                         conn = c
@@ -573,8 +583,9 @@ class MainActivity : AppCompatActivity() {
                     }
                     conn.disconnect()
 
-                    if (outFile.length() < 1024 * 1024) {
-                        postApkProgressToJs(0, "Downloaded APK was incomplete")
+                    if ((totalBytes > 0L && outFile.length() != totalBytes) || outFile.length() < 1024 * 1024) {
+                        if (outFile.exists()) outFile.delete()
+                        postApkProgressToJs(0, "Downloaded APK was incomplete — please retry")
                         return@thread
                     }
                     launchApkInstallerIntent(outFile)

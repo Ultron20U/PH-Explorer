@@ -22,8 +22,8 @@ android {
         applicationId = "app.phexplorer"
         minSdk = 26
         targetSdk = 34
-        versionCode = 9
-        versionName = "1.7.1"
+        versionCode = 10
+        versionName = "1.8.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
@@ -35,9 +35,9 @@ android {
         if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
             create("release") {
                 storeFile = file(ksPath)
-                storePassword = System.getenv("PHE_KEYSTORE_PASSWORD") ?: "phexplorer123"
+                storePassword = System.getenv("PHE_KEYSTORE_PASSWORD") ?: "phexplorer-open-source-key"
                 keyAlias = System.getenv("PHE_KEY_ALIAS") ?: "phexplorer"
-                keyPassword = System.getenv("PHE_KEY_PASSWORD") ?: "phexplorer123"
+                keyPassword = System.getenv("PHE_KEY_PASSWORD") ?: "phexplorer-open-source-key"
             }
         }
     }

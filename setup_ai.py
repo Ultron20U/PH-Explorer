@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-One-step installer for optional Local Whisper AI Subtitles (v1.7.1).
+One-step installer for optional Local Whisper AI Subtitles (v1.8.0).
 Downloads:
   1. Standalone FFmpeg binary (via imageio-ffmpeg if system ffmpeg isn't installed)
   2. whisper.cpp binaries (OpenBLAS CPU or optional Vulkan GPU on Windows x64 / Linux x64)
@@ -242,7 +242,7 @@ def main():
     elif "--full" in args or "--all" in args:
         full_pack = True
     elif sys.stdin and sys.stdin.isatty():
-        print("=== PH-Explorer Local Whisper AI Subtitles Setup (v1.7.1) ===")
+        print("=== PH-Explorer Local Whisper AI Subtitles Setup (v1.8.0) ===")
         print("  [1] Recommended Fast English Pack (~90 MB — tiny.en + base.en + Silero VAD)")
         print("  [2] Full Ultra + 99-Language Pack (~580 MB — adds small.en + multi/translate)")
         choice = input("Choose model pack [1/2, default=2]: ").strip()

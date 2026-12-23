@@ -4,6 +4,7 @@ Local backend, media stream proxy, Turbo Downloader, and static server for PH Ex
 Endpoints:
   - GET  /api/health           : Health check
   - GET  /api/hottest          : Hottest videos in IP location or chosen country (?cc=...)
+  - GET  /api/shorties         : Vertical Shorties feed (?seen=...) with HLS streams & pre-warming
   - GET  /api/search           : Full Pornhub /video/search with relevance/views/rating/newest/longest
   - GET  /api/autocomplete     : Live search & performer autocomplete suggestions
   - GET  /api/performer        : Dedicated Pornstar / Model / Channel profile & video feed
@@ -24,6 +25,7 @@ import hashlib
 import html as html_lib
 import http.client
 import http.cookiejar
+import io
 import json
 import os
 import re
@@ -46,11 +48,12 @@ import uuid
 import webbrowser
 import zipfile
 import zlib
+from collections import OrderedDict, deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(os.environ.get("PORT", "8765"))
-APP_VERSION = "1.7.1"
+APP_VERSION = "1.8.0"
 GITHUB_REPO = "Ultron20U/PH-Explorer"
 GITHUB_LATEST_RELEASE_URL = f"https://github.com/{GITHUB_REPO}/releases/latest"
 SUPPORT_RELAY_URL = (
@@ -63,6 +66,8 @@ IS_ANDROID = bool(
     os.environ.get("PHE_DATA_DIR")
     or hasattr(sys, "getandroidapilevel")
     or "ANDROID_ROOT" in os.environ
+    or "chaquopy" in os.path.abspath(__file__).lower()
+    or any(m == "java" or m.startswith("com.chaquo") for m in sys.modules)
 )
 DOWNLOADS_DIR = os.path.join(DATA_DIR, "Downloads")
 DOWNLOADS_INDEX_PATH = os.path.join(DOWNLOADS_DIR, "downloads_index.json")
@@ -101,12 +106,17 @@ def _sanitize_diag_text(msg):
 def record_server_error(endpoint, exc, status=500):
     if isinstance(exc, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)):
         return
+    code = int(getattr(exc, "code", 0) or status or 500)
+    ep = str(endpoint or "server")[:80]
+    msg = _sanitize_diag_text(exc)
     entry = {
         "ts": int(time.time()),
-        "endpoint": str(endpoint or "")[:80],
-        "status": int(status or 500),
+        "endpoint": ep,
+        "where": ep,
+        "status": code,
         "type": exc.__class__.__name__,
-        "message": _sanitize_diag_text(exc),
+        "message": msg,
+        "error": msg,
     }
     with _RECENT_ERRORS_LOCK:
         _RECENT_SERVER_ERRORS.append(entry)
@@ -169,10 +179,13 @@ def _get_watch_session(vkey):
 
 
 def _parse_version_tuple(v_str):
-    nums = [int(x) for x in re.findall(r"\d+", str(v_str or "").strip())]
-    while len(nums) < 3:
+    raw = str(v_str or "").strip()
+    nums = [int(x) for x in re.findall(r"\d+", raw)]
+    while len(nums) < 4:
         nums.append(0)
-    return tuple(nums[:4])
+    is_prerelease = bool(re.search(r"-(?:alpha|beta|rc|dev|pre)", raw, re.I))
+    # Stable (1) sorts higher than pre-release (0) of the exact same numeric version (e.g. 1.8.0 > 1.8.0-beta)
+    return (nums[0], nums[1], nums[2], nums[3], 0 if is_prerelease else 1)
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -194,44 +207,69 @@ def check_github_latest_release(force=False):
     last_err = ""
 
     try:
-        req = urllib.request.Request(
+        raw_api, _ = ka_fetch_bytes(
             api_url,
             headers={
                 "Accept": "application/vnd.github+json",
                 "User-Agent": f"PH-Explorer/{APP_VERSION}",
+                "Accept-Encoding": "gzip, deflate",
             },
+            timeout=6,
+            retries=1,
         )
-        with urllib.request.urlopen(req, timeout=6) as resp:
-            data = json.loads(resp.read().decode("utf-8", errors="replace"))
-            tag_name = str(data.get("tag_name") or "").strip()
-            rel_name = str(data.get("name") or tag_name).strip()
-            tag_url = str(data.get("html_url") or GITHUB_LATEST_RELEASE_URL).strip()
-            published_at = str(data.get("published_at") or "").strip()
+        data = json.loads(raw_api.decode("utf-8", errors="replace"))
+        tag_name = str(data.get("tag_name") or "").strip()
+        rel_name = str(data.get("name") or tag_name).strip()
+        tag_url = str(data.get("html_url") or GITHUB_LATEST_RELEASE_URL).strip()
+        published_at = str(data.get("published_at") or "").strip()
     except Exception as exc:
         last_err = str(exc)
 
-    # Zero-rate-limit fallback via GitHub /releases/latest 302 redirect Location header
+    # Zero-rate-limit fallback via GitHub /releases/latest 302 redirect Location header (DoH-aware!)
     if not tag_name:
+        px_op = _get_system_proxy_opener(follow_redirects=False)
         try:
-            opener = urllib.request.build_opener(_NoRedirectHandler())
-            req = urllib.request.Request(
-                GITHUB_LATEST_RELEASE_URL,
-                headers={"User-Agent": f"PH-Explorer/{APP_VERSION}"},
-            )
-            try:
-                with opener.open(req, timeout=6) as resp:
-                    final_u = resp.geturl() or ""
-                    m = re.search(r"/releases/tag/([^/?#]+)", final_u)
+            if px_op is not None:
+                req = urllib.request.Request(
+                    GITHUB_LATEST_RELEASE_URL,
+                    headers={"User-Agent": f"PH-Explorer/{APP_VERSION}"},
+                )
+                try:
+                    with px_op.open(req, timeout=6) as resp:
+                        final_u = resp.geturl() or ""
+                        m = re.search(r"/releases/tag/([^/?#]+)", final_u)
+                        if m:
+                            tag_name = urllib.parse.unquote(m.group(1)).strip()
+                except urllib.error.HTTPError as he:
+                    loc = he.headers.get("Location") or ""
+                    m = re.search(r"/releases/tag/([^/?#]+)", loc)
                     if m:
                         tag_name = urllib.parse.unquote(m.group(1)).strip()
-            except urllib.error.HTTPError as he:
-                loc = he.headers.get("Location") or ""
-                m = re.search(r"/releases/tag/([^/?#]+)", loc)
-                if m:
-                    tag_name = urllib.parse.unquote(m.group(1)).strip()
-                    tag_url = urllib.parse.urljoin("https://github.com", loc)
-                else:
-                    last_err = f"HTTP {he.code}"
+                        tag_url = urllib.parse.urljoin("https://github.com", loc)
+                    else:
+                        last_err = f"HTTP {he.code}"
+            else:
+                conn, _ = _ka_checkout("https", "github.com", 443, 6)
+                try:
+                    conn.request(
+                        "GET",
+                        f"/{GITHUB_REPO}/releases/latest",
+                        headers={"User-Agent": f"PH-Explorer/{APP_VERSION}", "Connection": "close"},
+                    )
+                    resp = conn.getresponse()
+                    loc = resp.getheader("Location") or ""
+                    resp.read()
+                    m = re.search(r"/releases/tag/([^/?#]+)", loc)
+                    if m:
+                        tag_name = urllib.parse.unquote(m.group(1)).strip()
+                        tag_url = urllib.parse.urljoin("https://github.com", loc)
+                    elif resp.status >= 400:
+                        last_err = f"HTTP {resp.status}"
+                finally:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
         except Exception as exc:
             last_err = str(exc)
 
@@ -286,6 +324,33 @@ _NET_CFG_LOCK = threading.Lock()
 _NET_CFG_MEM = None
 _DOH_DNS_CACHE = {}  # host -> (ts, ip_str)
 _DOH_LOCK = threading.Lock()
+_PHNCDN_SYS_DNS_HOSTS = {}  # host -> expire_ts when DoH Geo-POP triggers CDN HTTP 474/403
+
+
+def _is_phncdn_host(host):
+    h = (host or "").strip().lower()
+    return h == "phncdn.com" or h.endswith(".phncdn.com")
+
+
+def _should_bypass_doh_for_cdn(host):
+    if not _is_phncdn_host(host):
+        return False
+    h = host.strip().lower()
+    now = time.time()
+    with _DOH_LOCK:
+        exp = _PHNCDN_SYS_DNS_HOSTS.get(h, 0.0)
+        if exp > now:
+            return True
+        if exp:
+            _PHNCDN_SYS_DNS_HOSTS.pop(h, None)
+    return False
+
+
+def _mark_cdn_prefer_system_dns(host, ttl=1200.0):
+    if not _is_phncdn_host(host):
+        return
+    with _DOH_LOCK:
+        _PHNCDN_SYS_DNS_HOSTS[host.strip().lower()] = time.time() + ttl
 
 
 def _net_config_path():
@@ -299,13 +364,24 @@ def get_net_config():
         if _NET_CFG_MEM is not None:
             return dict(_NET_CFG_MEM)
         p = _net_config_path()
-        cfg = {"doh_enabled": False, "doh_provider": "cloudflare", "swr_feed_cache": True}
+        cfg = {
+            "doh_enabled": False,
+            "dpi_bypass": False,
+            "custom_proxy": "",
+            "doh_provider": "cloudflare",
+            "swr_feed_cache": True,
+        }
         if os.path.isfile(p):
             try:
                 with open(p, "r", encoding="utf-8") as f:
                     d = json.load(f)
                 if isinstance(d, dict):
                     cfg["doh_enabled"] = bool(d.get("doh_enabled", False))
+                    cfg["dpi_bypass"] = bool(d.get("dpi_bypass", False))
+                    raw_px = str(d.get("custom_proxy") or "").strip()
+                    if raw_px and "://" not in raw_px:
+                        raw_px = "http://" + raw_px
+                    cfg["custom_proxy"] = raw_px if raw_px.lower().startswith(("http://", "https://")) else ""
                     prov = str(d.get("doh_provider") or "cloudflare").lower()
                     cfg["doh_provider"] = prov if prov in ("cloudflare", "google") else "cloudflare"
                     cfg["swr_feed_cache"] = bool(d.get("swr_feed_cache", True))
@@ -320,6 +396,16 @@ def set_net_config(updates):
     cur = get_net_config()
     if "doh_enabled" in updates:
         cur["doh_enabled"] = bool(updates["doh_enabled"])
+    if "dpi_bypass" in updates:
+        cur["dpi_bypass"] = bool(updates["dpi_bypass"])
+    if "custom_proxy" in updates:
+        raw_px = str(updates.get("custom_proxy") or "").strip()
+        if raw_px:
+            if "://" not in raw_px:
+                raw_px = "http://" + raw_px
+            if not raw_px.lower().startswith(("http://", "https://")):
+                raise ValueError("Custom proxy must be an http:// or https:// URL (e.g. http://127.0.0.1:10809)")
+        cur["custom_proxy"] = raw_px
     if "doh_provider" in updates:
         prov = str(updates["doh_provider"] or "cloudflare").lower()
         cur["doh_provider"] = prov if prov in ("cloudflare", "google") else "cloudflare"
@@ -336,6 +422,17 @@ def set_net_config(updates):
         os.replace(tmp, p)
     with _DOH_LOCK:
         _DOH_DNS_CACHE.clear()
+        _PHNCDN_SYS_DNS_HOSTS.clear()
+    _SYS_PROXY_CACHE["ts"] = 0.0
+    with _KA_POOL_LOCK:
+        old_buckets = list(_KA_POOL.values())
+        _KA_POOL.clear()
+    for b in old_buckets:
+        for _ts, c in b:
+            try:
+                c.close()
+            except Exception:
+                pass
     return dict(cur)
 
 
@@ -363,7 +460,14 @@ def _resolve_host_via_doh(host, timeout=5.0):
         tls_sock = None
         try:
             raw_sock = socket.create_connection((ip_addr, 443), timeout=timeout)
-            tls_sock = _SSL_CTX.wrap_socket(raw_sock, server_hostname=sni_host)
+            try:
+                raw_sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except Exception:
+                pass
+            if cfg.get("dpi_bypass"):
+                tls_sock = _BioDpiTlsSocket(raw_sock, _SSL_CTX, sni_host)
+            else:
+                tls_sock = _SSL_CTX.wrap_socket(raw_sock, server_hostname=sni_host)
             req_bytes = (
                 f"GET {path_q} HTTP/1.1\r\n"
                 f"Host: {sni_host}\r\n"
@@ -403,38 +507,233 @@ def _resolve_host_via_doh(host, timeout=5.0):
     return host
 
 
+class _BioSocketRawIO(io.RawIOBase):
+    """Non-closing RawIOBase view for HTTPResponse.fp so Keep-Alive sockets survive fp.close()."""
+    def __init__(self, bio_sock):
+        self._s = bio_sock
+
+    def readable(self):
+        return True
+
+    def readinto(self, b):
+        if self.closed or self._s is None:
+            return 0
+        return self._s.recv_into(b)
+
+    def close(self):
+        self._s = None
+        super().close()
+
+
+class _BioDpiTlsSocket:
+    """Pure-stdlib MemoryBIO TLS wrapper that splits TLS ClientHello SNI across fragmented records & TCP packets to defeat ISP DPI without a VPN."""
+    def __init__(self, raw_sock, context, server_hostname):
+        self._raw = raw_sock
+        self._in_bio = ssl.MemoryBIO()
+        self._out_bio = ssl.MemoryBIO()
+        self._ssl = context.wrap_bio(self._in_bio, self._out_bio, server_hostname=server_hostname)
+        self._closed = False
+        self._sent_client_hello = False
+        self._do_handshake(server_hostname)
+
+    def _send_fragmented_client_hello(self, data, server_hostname):
+        if len(data) > 9 and data[0] == 0x16 and data[1] == 0x03:
+            rec_ver = data[1:3]
+            rec_len = (data[3] << 8) | data[4]
+            if 6 < rec_len and (5 + rec_len) <= len(data):
+                payload = data[5 : 5 + rec_len]
+                tail = data[5 + rec_len :]
+                sni_b = (server_hostname or "").encode("ascii", "ignore")
+                sni_pos = payload.find(sni_b) if len(sni_b) >= 4 else -1
+                mid = (sni_pos + max(1, len(sni_b) // 2)) if sni_pos > 2 else min(max(3, rec_len // 2), 24)
+                parts = [payload[:2], payload[2:mid], payload[mid:]]
+                recs = [b"\x16" + rec_ver + struct.pack("!H", len(p)) + p for p in parts if p]
+                if len(recs) >= 2:
+                    self._raw.sendall(recs[0])
+                    time.sleep(0.002)
+                    self._raw.sendall(recs[1])
+                    rest = b"".join(recs[2:]) + tail
+                    if rest:
+                        self._raw.sendall(rest)
+                    return
+        self._raw.sendall(data[:2])
+        time.sleep(0.002)
+        self._raw.sendall(data[2:])
+
+    def _flush_out(self, server_hostname=""):
+        out = self._out_bio.read()
+        if not out:
+            return
+        if not self._sent_client_hello:
+            self._sent_client_hello = True
+            self._send_fragmented_client_hello(out, server_hostname)
+        else:
+            self._raw.sendall(out)
+
+    def _do_handshake(self, server_hostname):
+        while True:
+            try:
+                self._ssl.do_handshake()
+                self._flush_out(server_hostname)
+                break
+            except ssl.SSLWantReadError:
+                self._flush_out(server_hostname)
+                enc = self._raw.recv(32768)
+                if not enc:
+                    self._in_bio.write_eof()
+                    raise ssl.SSLEOFError("EOF during Anti-DPI TLS handshake")
+                self._in_bio.write(enc)
+            except ssl.SSLWantWriteError:
+                self._flush_out(server_hostname)
+
+    def sendall(self, data):
+        mv = memoryview(data)
+        total = len(mv)
+        pos = 0
+        while pos < total:
+            try:
+                pos += self._ssl.write(mv[pos:])
+                self._flush_out()
+            except ssl.SSLWantReadError:
+                self._flush_out()
+                enc = self._raw.recv(32768)
+                if not enc:
+                    self._in_bio.write_eof()
+                    raise ConnectionResetError("Peer closed TLS socket during write")
+                self._in_bio.write(enc)
+            except ssl.SSLWantWriteError:
+                self._flush_out()
+
+    def send(self, data):
+        self.sendall(data)
+        return len(data)
+
+    def recv(self, bufsize=16384):
+        while True:
+            if self._out_bio.pending:
+                self._raw.sendall(self._out_bio.read())
+            try:
+                return self._ssl.read(bufsize)
+            except ssl.SSLWantReadError:
+                if self._out_bio.pending:
+                    self._raw.sendall(self._out_bio.read())
+                if self._in_bio.eof:
+                    return b""
+                enc = self._raw.recv(max(16384, min(65536, bufsize)))
+                if not enc:
+                    self._in_bio.write_eof()
+                    try:
+                        return self._ssl.read(bufsize)
+                    except (ssl.SSLWantReadError, ssl.SSLEOFError, ssl.SSLZeroReturnError):
+                        return b""
+                self._in_bio.write(enc)
+            except ssl.SSLWantWriteError:
+                if self._out_bio.pending:
+                    self._raw.sendall(self._out_bio.read())
+            except ssl.SSLZeroReturnError:
+                return b""
+
+    def recv_into(self, buffer, nbytes=0):
+        mv = memoryview(buffer)
+        want = nbytes if (nbytes and nbytes < len(mv)) else len(mv)
+        if want <= 0:
+            return 0
+        chunk = self.recv(want)
+        n = len(chunk)
+        if n:
+            mv[:n] = chunk
+        return n
+
+    def makefile(self, mode="rb", buffering=-1):
+        buf_sz = buffering if (isinstance(buffering, int) and buffering > 1) else 65536
+        return io.BufferedReader(_BioSocketRawIO(self), buffer_size=buf_sz)
+
+    def settimeout(self, t):
+        self._raw.settimeout(t)
+
+    def gettimeout(self):
+        return self._raw.gettimeout()
+
+    def fileno(self):
+        return self._raw.fileno()
+
+    def close(self):
+        if not self._closed:
+            self._closed = True
+            try:
+                self._raw.close()
+            except Exception:
+                pass
+
+
 class _DohHTTPSConnection(http.client.HTTPSConnection):
-    """HTTPSConnection that connects TCP to a DoH-resolved IP while preserving TLS SNI & hostname verification."""
-    def __init__(self, host, port=443, resolved_ip="", timeout=12, context=None):
+    """HTTPSConnection supporting DoH IP resolution and/or Anti-DPI TLS ClientHello SNI fragmentation."""
+    def __init__(self, host, port=443, resolved_ip="", timeout=12, context=None, used_doh=True, dpi_bypass=False):
         super().__init__(host, port or 443, timeout=timeout, context=context)
         self._resolved_ip = resolved_ip or host
+        self._used_doh = bool(used_doh)
+        self._dpi_bypass = bool(dpi_bypass)
 
     def connect(self):
+        if self._dpi_bypass and not self._tunnel_host:
+            raw_sock = socket.create_connection((self._resolved_ip, self.port), self.timeout)
+            try:
+                try:
+                    raw_sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                except Exception:
+                    pass
+                self.sock = _BioDpiTlsSocket(raw_sock, self._context, self.host)
+                return
+            except ssl.SSLError:
+                try:
+                    raw_sock.close()
+                except Exception:
+                    pass
+                self.sock = None
+            except Exception:
+                try:
+                    raw_sock.close()
+                except Exception:
+                    pass
+                self.sock = None
+                raise
         raw_sock = socket.create_connection((self._resolved_ip, self.port), self.timeout)
         try:
-            raw_sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            try:
+                raw_sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except Exception:
+                pass
+            if self._tunnel_host:
+                self.sock = raw_sock
+                self._tunnel()
+                server_hostname = self._tunnel_host
+            else:
+                server_hostname = self.host
+            self.sock = self._context.wrap_socket(raw_sock, server_hostname=server_hostname)
         except Exception:
-            pass
-        if self._tunnel_host:
-            self.sock = raw_sock
-            self._tunnel()
-            server_hostname = self._tunnel_host
-        else:
-            server_hostname = self.host
-        self.sock = self._context.wrap_socket(raw_sock, server_hostname=server_hostname)
+            try:
+                raw_sock.close()
+            except Exception:
+                pass
+            self.sock = None
+            raise
 
 
 def _get_system_proxy_opener(follow_redirects=True):
-    """If the user has an OS HTTP/HTTPS proxy (e.g. Clash/v2ray/VPN proxy), route consistently through it so pornhub.com and phncdn.com share the same egress IP."""
-    if IS_ANDROID:
-        return None
+    """Route through user's custom in-app HTTP/HTTPS proxy (Android & Desktop) or OS HTTP/HTTPS proxy (Desktop)."""
     now = time.time()
     if now - _SYS_PROXY_CACHE["ts"] < 30.0:
         if not _SYS_PROXY_CACHE["active"]:
             return None
         return _SYS_PROXY_CACHE["opener"] if follow_redirects else _SYS_PROXY_CACHE["noredir_opener"]
     try:
-        px = urllib.request.getproxies() or {}
+        custom_px = (get_net_config().get("custom_proxy") or "").strip()
+        if custom_px:
+            px = {"http": custom_px, "https": custom_px}
+        elif IS_ANDROID:
+            px = {}
+        else:
+            px = urllib.request.getproxies() or {}
         has_px = bool(px.get("http") or px.get("https"))
         opener = (
             urllib.request.build_opener(
@@ -468,9 +767,15 @@ def _get_system_proxy_opener(follow_redirects=True):
         return None
 
 
-def _ka_checkout(scheme, host, port, timeout):
-    doh_on = bool(get_net_config().get("doh_enabled"))
-    key = (scheme, host, port, doh_on)
+def _ka_checkout(scheme, host, port, timeout, force_system_dns=False):
+    ncfg = get_net_config()
+    doh_on = (
+        False
+        if (force_system_dns or _should_bypass_doh_for_cdn(host))
+        else bool(ncfg.get("doh_enabled"))
+    )
+    dpi_on = bool(ncfg.get("dpi_bypass"))
+    key = (scheme, host, port, doh_on, dpi_on)
     now = time.time()
     with _KA_POOL_LOCK:
         bucket = _KA_POOL.get(key)
@@ -487,9 +792,17 @@ def _ka_checkout(scheme, host, port, timeout):
                     except Exception:
                         pass
     if scheme == "https":
-        if doh_on:
-            target_ip = _resolve_host_via_doh(host, timeout=min(5.0, timeout))
-            return _DohHTTPSConnection(host, port or 443, resolved_ip=target_ip, timeout=timeout, context=_SSL_CTX), False
+        if doh_on or dpi_on:
+            target_ip = _resolve_host_via_doh(host, timeout=min(5.0, timeout)) if doh_on else host
+            return _DohHTTPSConnection(
+                host,
+                port or 443,
+                resolved_ip=target_ip,
+                timeout=timeout,
+                context=_SSL_CTX,
+                used_doh=doh_on,
+                dpi_bypass=dpi_on,
+            ), False
         return http.client.HTTPSConnection(host, port or 443, timeout=timeout, context=_SSL_CTX), False
     return http.client.HTTPConnection(host, port or 80, timeout=timeout), False
 
@@ -497,8 +810,9 @@ def _ka_checkout(scheme, host, port, timeout):
 def _ka_checkin(scheme, host, port, conn):
     if getattr(conn, "sock", None) is None:
         return
-    doh_on = isinstance(conn, _DohHTTPSConnection)
-    key = (scheme, host, port, doh_on)
+    doh_on = bool(getattr(conn, "_used_doh", False))
+    dpi_on = bool(getattr(conn, "_dpi_bypass", False))
+    key = (scheme, host, port, doh_on, dpi_on)
     with _KA_POOL_LOCK:
         bucket = _KA_POOL.setdefault(key, [])
         if len(bucket) < 16:
@@ -608,8 +922,12 @@ def ka_fetch_bytes(url, headers=None, timeout=12, retries=2, cookie_session=None
         resp_headers = {}
         set_cookies = []
         body = b""
-        for attempt in range(retries + 1):
-            conn, was_reused = _ka_checkout(scheme, host, port, timeout)
+        fresh_attempt = 0
+        force_sys_dns = False
+        tried_sys_dns_fallback = False
+        for _iter in range(retries + 19):
+            conn, was_reused = _ka_checkout(scheme, host, port, timeout, force_system_dns=force_sys_dns)
+            used_doh_conn = bool(getattr(conn, "_used_doh", False))
             try:
                 conn.request("GET", path_q, headers=req_headers)
                 resp = conn.getresponse()
@@ -618,6 +936,30 @@ def ka_fetch_bytes(url, headers=None, timeout=12, retries=2, cookie_session=None
                 if cookie_session is not None and hasattr(resp, "msg") and resp.msg is not None:
                     set_cookies = resp.msg.get_all("Set-Cookie") or []
                 body = resp.read()
+                if resp_status == 408 and (was_reused or fresh_attempt < retries):
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+                    if not was_reused:
+                        fresh_attempt += 1
+                    continue
+                # If DoH Geo-DNS resolved a non-local phncdn.com POP that rejected the signed token with 474/403, retry via carrier DNS
+                if (
+                    resp_status in (474, 403)
+                    and used_doh_conn
+                    and _is_phncdn_host(host)
+                    and not tried_sys_dns_fallback
+                ):
+                    tried_sys_dns_fallback = True
+                    force_sys_dns = True
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+                    continue
+                if force_sys_dns and resp_status < 400 and _is_phncdn_host(host):
+                    _mark_cdn_prefer_system_dns(host)
                 conn_hdr = resp_headers.get("connection", "").lower()
                 if "close" not in conn_hdr and not resp.will_close:
                     _ka_checkin(scheme, host, port, conn)
@@ -626,15 +968,21 @@ def ka_fetch_bytes(url, headers=None, timeout=12, retries=2, cookie_session=None
                 last_exc = None
                 break
             except Exception as exc:
-                last_exc = exc
                 try:
                     conn.close()
                 except Exception:
                     pass
-                if not was_reused and attempt >= retries:
+                if force_sys_dns and tried_sys_dns_fallback and resp_status in (474, 403):
+                    # Carrier DNS also failed (e.g. ISP poisoned phncdn.com too); preserve original HTTP 474/403 status
+                    last_exc = None
                     break
-                if not was_reused:
-                    time.sleep(0.2 * (attempt + 1))
+                last_exc = exc
+                if was_reused:
+                    continue
+                if fresh_attempt >= retries:
+                    break
+                fresh_attempt += 1
+                time.sleep(0.2 * fresh_attempt)
 
         if last_exc is not None:
             raise last_exc
@@ -769,8 +1117,8 @@ def _get_cached_hd_thumb(vkey):
         return ent[1]
 
 
-def resolve_hd_thumbnails(vkeys):
-    """Concurrently fetch signed 640x360 / 960x540 HD poster thumbnails for visible video cards via lightweight /embed/<vkey>."""
+def resolve_hd_thumbnails(vkeys, force_refresh=False):
+    """Concurrently fetch fresh HD poster thumbnails for video cards & expired Watch History items."""
     clean_ids = []
     seen = set()
     for raw in vkeys or []:
@@ -778,33 +1126,52 @@ def resolve_hd_thumbnails(vkeys):
         if vk and not vk.startswith("local-") and vk not in seen:
             seen.add(vk)
             clean_ids.append(vk)
-        if len(clean_ids) >= 14:
+        if len(clean_ids) >= 16:
             break
 
     out = {}
     missing = []
     for vk in clean_ids:
-        hit = _get_cached_hd_thumb(vk)
+        hit = "" if force_refresh else _get_cached_hd_thumb(vk)
         if hit:
             out[vk] = hit
         else:
             missing.append(vk)
 
     def _fetch_one(vk):
+        # 1. Fast /embed/<vkey> HTML check (flashvars image_url or og:image or poster)
         try:
             e_html = http_get_text(f"https://www.pornhub.com/embed/{urllib.parse.quote(vk)}", timeout=7)
-            m = _EMBED_IMG_RE.search(e_html)
+            m = (
+                _EMBED_IMG_RE.search(e_html)
+                or re.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']', e_html, re.I)
+                or re.search(r'\bposter=["\'](https?://[^"\']+)["\']', e_html, re.I)
+            )
             if m:
-                hd_u = html_lib.unescape(m.group(1).replace("\\/", "/")).strip()
+                hd_u = html_lib.unescape(m.group(1).replace("\\/", "/").replace("\\u0026", "&")).strip()
                 if hd_u.startswith("http"):
                     _record_hd_thumb(vk, hd_u)
                     return vk, hd_u
         except Exception:
             pass
+        # 2. Fallback for embed-disabled videos: Webmasters video_by_id JSON
+        try:
+            wm = http_get_json(
+                f"https://www.pornhub.com/webmasters/video_by_id?id={urllib.parse.quote(vk)}",
+                timeout=6,
+            )
+            vobj = (wm or {}).get("video") if isinstance(wm, dict) else None
+            if isinstance(vobj, dict):
+                fb_u = html_lib.unescape(str(vobj.get("thumb") or vobj.get("default_thumb") or "")).strip()
+                if fb_u.startswith("http"):
+                    _record_hd_thumb(vk, fb_u)
+                    return vk, fb_u
+        except Exception:
+            pass
         return vk, ""
 
     if missing:
-        with ThreadPoolExecutor(max_workers=min(6, len(missing))) as pool:
+        with ThreadPoolExecutor(max_workers=min(3, len(missing))) as pool:
             for vk, hd_u in pool.map(_fetch_one, missing):
                 if hd_u:
                     out[vk] = hd_u
@@ -853,19 +1220,19 @@ def normalize_api_video(v, listing_hint=None):
 
     stars = []
     for p in v.get("pornstars") or []:
-        name = (p.get("pornstar_name") if isinstance(p, dict) else str(p)).strip()
+        name = str((p.get("pornstar_name") if isinstance(p, dict) else p) or "").strip()
         if name and name not in stars:
             stars.append(html_lib.unescape(name))
 
     tags = []
     for t in v.get("tags") or []:
-        tname = (t.get("tag_name") if isinstance(t, dict) else str(t)).strip()
+        tname = str((t.get("tag_name") if isinstance(t, dict) else t) or "").strip()
         if tname and tname not in tags:
             tags.append(html_lib.unescape(tname))
 
     categories = []
     for c in v.get("categories") or []:
-        cname = (c.get("category") if isinstance(c, dict) else str(c)).strip()
+        cname = str((c.get("category") if isinstance(c, dict) else c) or "").strip()
         if cname and cname not in categories:
             categories.append(html_lib.unescape(cname))
 
@@ -904,8 +1271,8 @@ def normalize_api_video(v, listing_hint=None):
 
 
 _LI_CARD_RE = re.compile(r'<li[^>]*data-video-vkey="([^"]+)"[^>]*>(.*?)</li>', re.S)
-_THUMB_M_RE = re.compile(r'data-mediumthumb="([^"]+)"')
-_IMG_SRC_RE = re.compile(r'<img[^>]+src="([^"]+)"')
+_THUMB_M_RE = re.compile(r'(?:data-mediumthumb|data-thumb_url|data-image|data-src)="(https?://[^"]+)"')
+_IMG_SRC_RE = re.compile(r'<img[^>]+src="(https?://[^"]+)"')
 _PREVIEW_RE = re.compile(r'data-mediabook="([^"]+)"')
 _A_TITLE_RE = re.compile(r'<a[^>]+title="([^"]+)"')
 _IMG_ALT_RE = re.compile(r'<img[^>]+alt="([^"]+)"')
@@ -968,6 +1335,46 @@ def extract_listing_items_from_ul(ul_html):
     return items
 
 
+def _strip_header_menu_uls(raw_html):
+    """Strip balanced header/dropdown <ul> blocks (which contain nested sub-menus) before scraping profile video cards."""
+    out = raw_html
+    ul_tag_re = re.compile(r"<(/?)ul\b[^>]*>", re.I)
+    for menu_id in ("headerMainMenu", "hottestMenuSection", "recommMenuSection", "playListHeaderSection"):
+        m = re.search(rf'<ul[^>]*\bid="{menu_id}"[^>]*>', out, re.I)
+        if not m:
+            continue
+        depth = 0
+        end_pos = None
+        for tm in ul_tag_re.finditer(out, m.start()):
+            if tm.group(1) == "/":
+                depth -= 1
+                if depth == 0:
+                    end_pos = tm.end()
+                    break
+            else:
+                depth += 1
+        if end_pos:
+            out = out[: m.start()] + out[end_pos:]
+    return out
+
+
+def _extract_balanced_ul_by_id(raw_html, ul_id):
+    """Extract full inner HTML of <ul id="...">...</ul> handling arbitrary nested <ul> tags (e.g. channel/user cards)."""
+    m = re.search(rf'<ul[^>]*\bid="{re.escape(ul_id)}"[^>]*>', raw_html, re.I)
+    if not m:
+        return None
+    ul_tag_re = re.compile(r"<(/?)ul\b[^>]*>", re.I)
+    depth = 0
+    for tm in ul_tag_re.finditer(raw_html, m.start()):
+        if tm.group(1) == "/":
+            depth -= 1
+            if depth == 0:
+                return raw_html[m.end() : tm.start()]
+        else:
+            depth += 1
+    return raw_html[m.end() :]
+
+
 def parse_hottest_listing_html(page_html):
     """Extract country info and video listing items from Pornhub's ?o=ht HTML."""
     country = None
@@ -982,8 +1389,8 @@ def parse_hottest_listing_html(page_html):
     cc_match = re.search(r"round-flag-([a-z]{2})", page_html, re.I)
     country_code = cc_match.group(1).upper() if cc_match else ""
 
-    ul_match = re.search(r'<ul[^>]*id="videoCategory"[^>]*>(.*?)</ul>', page_html, re.S)
-    search_scope = ul_match.group(1) if ul_match else page_html
+    balanced_ul = _extract_balanced_ul_by_id(page_html, "videoCategory")
+    search_scope = balanced_ul if balanced_ul is not None else page_html
 
     return {
         "country": country or "Worldwide",
@@ -1081,7 +1488,7 @@ def _fetch_and_cache_hottest(cc_clean, page, ck):
     if page == 1 and videos and get_net_config().get("swr_feed_cache", True):
         try:
             sp = _swr_hottest_path(cc_clean, page)
-            tmp = sp + ".tmp"
+            tmp = f"{sp}.{threading.get_ident()}.tmp"
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump({"saved_at": int(time.time()), "payload": result}, f, ensure_ascii=False)
             os.replace(tmp, sp)
@@ -1131,6 +1538,20 @@ def _safe_bg_refresh_hottest(cc_clean, page, ck):
         pass
 
 
+def _normalize_ph_search_query(raw_query, strip_all_punct=False):
+    """Sanitize dashes/underscores/file-extensions that trigger HTTP 404 on Pornhub's /video/search router."""
+    s = str(raw_query or "").strip()
+    if not s:
+        return ""
+    s = re.sub(r"\.(?:mp4|mkv|webm|mov|m4v|avi|ts)\s*$", " ", s, flags=re.I)
+    s = re.sub(r"[-_\u2010-\u2015\u2212|•·]+", " ", s)
+    if strip_all_punct:
+        s = re.sub(r"[^\w\s]", " ", s, flags=re.UNICODE)
+        s = s.replace("_", " ")
+    s = re.sub(r"\s+", " ", s).strip(" -_.,|")
+    return s
+
+
 def search_videos(query, ordering="relevant", period="alltime", page=1):
     page = max(1, int(page))
     q = (query or "").strip()
@@ -1148,60 +1569,84 @@ def search_videos(query, ordering="relevant", period="alltime", page=1):
         ordering = "relevant"
     o_code = order_map[ordering]
 
-    ck = f"search_v2:{q.lower()}:{ordering}:{period}:{page}"
-    cached = cache_get(ck)
-    if cached is not None:
-        return cached
+    if period not in ("daily", "weekly", "monthly", "alltime"):
+        period = "alltime"
 
-    vk_match = re.search(r"(?:viewkey=|/embed/)([a-zA-Z0-9]+)", q)
+    vk_match = (
+        re.search(r"(?:viewkey=|/embed/|/shorties/)([a-zA-Z0-9_-]+)", q)
+        or re.fullmatch(r"(ph[0-9a-f]{11,16}|[0-9a-f]{13})", q, re.I)
+    )
     if vk_match and page == 1:
         direct_vk = vk_match.group(1)
         api_v = fetch_video_by_id_cached(direct_vk)
         if api_v:
             norm = normalize_api_video(api_v)
             norm["rank"] = 1
-            res = {
+            return {
                 "mode": "search",
                 "query": q,
                 "ordering": ordering,
+                "period": period,
                 "page": 1,
                 "count": 1,
                 "related_searches": [],
                 "videos": [norm],
             }
-            cache_set(ck, res)
-            return res
 
-    params = {"search": q}
-    if o_code:
-        params["o"] = o_code
-        if o_code in ("mv", "tr") and period in ("daily", "weekly", "monthly", "alltime"):
-            t_map = {"daily": "t", "weekly": "w", "monthly": "m", "alltime": "a"}
-            if period != "alltime":
-                params["t"] = t_map[period]
-    if page > 1:
-        params["page"] = str(page)
+    ph_q = _normalize_ph_search_query(q, strip_all_punct=False) or q
+    ck = f"search_v3:{ph_q.lower()}:{ordering}:{period}:{page}"
+    cached = cache_get(ck)
+    if cached is not None:
+        return {**cached, "query": q}
 
-    url = "https://www.pornhub.com/video/search?" + urllib.parse.urlencode(params)
+    def _run_ph_search_fetch(term):
+        params = {"search": term}
+        eff_o = o_code
+        # Pornhub only applies t= (Today/Week/Month) when paired with o=mv or o=tr
+        if period != "alltime" and eff_o not in ("mv", "tr"):
+            eff_o = "mv"
+        if eff_o:
+            params["o"] = eff_o
+        if period != "alltime":
+            t_map = {"daily": "t", "weekly": "w", "monthly": "m"}
+            params["t"] = t_map[period]
+        if page > 1:
+            params["page"] = str(page)
+        url = "https://www.pornhub.com/video/search?" + urllib.parse.urlencode(params)
+        return http_get_text(url, timeout=14)
+
+    page_html = ""
+    fallback_q = _normalize_ph_search_query(q, strip_all_punct=True)
     try:
-        page_html = http_get_text(url, timeout=14)
+        page_html = _run_ph_search_fetch(ph_q)
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
-            return {
-                "mode": "search",
-                "query": q,
-                "ordering": ordering,
-                "page": page,
-                "count": 0,
-                "related_searches": [],
-                "videos": [],
-            }
-        raise
+            if fallback_q and fallback_q.lower() != ph_q.lower():
+                try:
+                    page_html = _run_ph_search_fetch(fallback_q)
+                except urllib.error.HTTPError as exc2:
+                    if exc2.code == 404:
+                        page_html = ""
+                    else:
+                        raise
+            else:
+                page_html = ""
+        else:
+            raise
 
-    ul_match = re.search(
-        r'<ul[^>]*id="videoSearchResult"[^>]*>(.*?)</ul>', page_html, re.S
-    )
-    items = extract_listing_items_from_ul(ul_match.group(1)) if ul_match else []
+    balanced_ul = _extract_balanced_ul_by_id(page_html, "videoSearchResult") if page_html else None
+    items = extract_listing_items_from_ul(balanced_ul) if balanced_ul else []
+
+    if not items and fallback_q and fallback_q.lower() != ph_q.lower():
+        try:
+            alt_html = _run_ph_search_fetch(fallback_q)
+            alt_ul = _extract_balanced_ul_by_id(alt_html, "videoSearchResult")
+            alt_items = extract_listing_items_from_ul(alt_ul) if alt_ul else []
+            if alt_items:
+                page_html = alt_html
+                items = alt_items
+        except Exception:
+            pass
 
     videos = []
     for idx, hint in enumerate(items, start=1):
@@ -1210,15 +1655,19 @@ def search_videos(query, ordering="relevant", period="alltime", page=1):
         norm["rank"] = (page - 1) * max(len(items), 30) + idx
         videos.append(norm)
 
+    if ordering == "longest" and period != "alltime":
+        videos.sort(key=lambda x: x.get("duration_seconds") or 0, reverse=True)
+
     rel_searches = []
-    rel_sec = re.search(
-        r'class="[^"]*relatedSearch[^"]*"[^>]*>(.*?)</ul>', page_html, re.S | re.I
-    )
-    if rel_sec:
-        for rm in re.finditer(r"<a[^>]*>(.*?)</a>", rel_sec.group(1), re.S):
-            term = html_lib.unescape(re.sub(r"<[^>]+>", "", rm.group(1))).strip()
-            if term and term.lower() != q.lower() and term not in rel_searches:
-                rel_searches.append(term)
+    if page_html:
+        rel_sec = re.search(
+            r'<ul[^>]*class="[^"]*relatedSearch[^"]*"[^>]*>(.*?)</ul>', page_html, re.S | re.I
+        )
+        if rel_sec:
+            for rm in re.finditer(r"<a[^>]*>(.*?)</a>", rel_sec.group(1), re.S):
+                term = html_lib.unescape(re.sub(r"<[^>]+>", "", rm.group(1))).strip()
+                if term and term.lower() != q.lower() and term not in rel_searches:
+                    rel_searches.append(term)
 
     result = {
         "mode": "search",
@@ -1234,8 +1683,11 @@ def search_videos(query, ordering="relevant", period="alltime", page=1):
     return result
 
 
+_AUTOCOMPLETE_LOCK = threading.Lock()
+
+
 def get_search_autocomplete(query):
-    q = (query or "").strip()
+    q = _normalize_ph_search_query(query, strip_all_punct=False)
     if len(q) < 2:
         return {"queries": [], "performers": [], "channels": []}
 
@@ -1244,44 +1696,51 @@ def get_search_autocomplete(query):
     if cached is not None:
         return cached
 
-    now = time.time()
-    if (
-        not _AUTOCOMPLETE_SESSION["opener"]
-        or not _AUTOCOMPLETE_SESSION["token"]
-        or now - _AUTOCOMPLETE_SESSION["ts"] > 600
-    ):
-        op = make_opener()
-        home_html = http_get_text("https://www.pornhub.com/", timeout=10, opener=op)
-        tok_m = re.search(r'data-token="([^"]+)"', home_html) or re.search(
-            r"token=([a-zA-Z0-9._-]+)", home_html
-        )
-        _AUTOCOMPLETE_SESSION["opener"] = op
-        _AUTOCOMPLETE_SESSION["token"] = tok_m.group(1) if tok_m else ""
-        _AUTOCOMPLETE_SESSION["ts"] = now
+    for _ac_try in range(2):
+        now = time.time()
+        with _AUTOCOMPLETE_LOCK:
+            need_init = (
+                not _AUTOCOMPLETE_SESSION["opener"]
+                or not _AUTOCOMPLETE_SESSION["token"]
+                or now - _AUTOCOMPLETE_SESSION["ts"] > 600
+            )
+            if need_init:
+                op = make_opener()
+                home_html = http_get_text("https://www.pornhub.com/", timeout=10, opener=op)
+                tok_m = re.search(r'data-token="([^"]+)"', home_html) or re.search(
+                    r"token=([a-zA-Z0-9._-]+)", home_html
+                )
+                _AUTOCOMPLETE_SESSION["opener"] = op
+                _AUTOCOMPLETE_SESSION["token"] = tok_m.group(1) if tok_m else ""
+                _AUTOCOMPLETE_SESSION["ts"] = now
+            sess_op = _AUTOCOMPLETE_SESSION["opener"]
+            sess_tok = _AUTOCOMPLETE_SESSION["token"]
 
-    params = {
-        "q": q,
-        "pornstars": "true",
-        "token": _AUTOCOMPLETE_SESSION["token"],
-        "alt": "0",
-    }
-    ac_url = "https://www.pornhub.com/api/v1/video/search_autocomplete?" + urllib.parse.urlencode(
-        params
-    )
-    try:
-        raw = http_get_json(
-            ac_url,
-            timeout=6,
-            opener=_AUTOCOMPLETE_SESSION["opener"],
-            extra_headers={
-                "Referer": "https://www.pornhub.com/",
-                "X-Requested-With": "XMLHttpRequest",
-            },
+        params = {
+            "q": q,
+            "pornstars": "true",
+            "token": sess_tok,
+            "alt": "0",
+        }
+        ac_url = "https://www.pornhub.com/api/v1/video/search_autocomplete?" + urllib.parse.urlencode(
+            params
         )
-    except Exception:
-        # Reset session once on failure
-        _AUTOCOMPLETE_SESSION["ts"] = 0
-        return {"queries": [], "performers": [], "channels": []}
+        try:
+            raw = http_get_json(
+                ac_url,
+                timeout=6,
+                opener=sess_op,
+                extra_headers={
+                    "Referer": "https://www.pornhub.com/",
+                    "X-Requested-With": "XMLHttpRequest",
+                },
+            )
+            break
+        except Exception:
+            with _AUTOCOMPLETE_LOCK:
+                _AUTOCOMPLETE_SESSION["ts"] = 0
+            if _ac_try == 1:
+                return {"queries": [], "performers": [], "channels": []}
 
     queries = [html_lib.unescape(str(x)) for x in (raw.get("queries") or [])[:8]]
     performers = []
@@ -1301,7 +1760,7 @@ def get_search_autocomplete(query):
                     }
                 )
 
-    res = {"queries": queries, "performers": performers[:8]}
+    res = {"queries": queries, "performers": performers[:8], "channels": []}
     cache_set(ck, res)
     return res
 
@@ -1359,12 +1818,7 @@ def get_performer_profile(path="", name="", sort="newest", page=1):
                 if fallback_html is None:
                     fallback_html = html_try
                     chosen_base = base
-                stripped_try = re.sub(
-                    r'<ul[^>]*id="(?:headerMainMenu|hottestMenuSection|recommMenuSection|playListHeaderSection)"[^>]*>.*?</ul>',
-                    "",
-                    html_try,
-                    flags=re.S,
-                )
+                stripped_try = _strip_header_menu_uls(html_try)
                 if extract_listing_items_from_ul(stripped_try):
                     chosen_base = base
                     page_html = html_try
@@ -1379,9 +1833,22 @@ def get_performer_profile(path="", name="", sort="newest", page=1):
             page_html = fallback_html
 
     if not page_html or not chosen_base:
-        # Graceful fallback to keyword search if performer has no dedicated page
+        if page > 1:
+            return {
+                "mode": "performer",
+                "name": name or (clean_path.split("/")[-1].replace("-", " ").title() if clean_path else "Performer"),
+                "path": clean_path or "",
+                "kind": "Performer",
+                "ph_url": f"https://www.pornhub.com{clean_path}" if clean_path else "https://www.pornhub.com",
+                "stats": [],
+                "sort": sort,
+                "page": page,
+                "count": 0,
+                "videos": [],
+            }
+        # Graceful fallback to keyword search on page 1 if performer has no dedicated page
         fallback_q = name or clean_path.split("/")[-1].replace("-", " ")
-        srch = search_videos(fallback_q, ordering="mostviewed" if sort == "mostviewed" else "relevant", page=page)
+        srch = search_videos(fallback_q, ordering="mostviewed" if sort == "mostviewed" else "relevant", page=1)
         return {
             "mode": "performer",
             "name": fallback_q.title(),
@@ -1390,7 +1857,7 @@ def get_performer_profile(path="", name="", sort="newest", page=1):
             "ph_url": f"https://www.pornhub.com/video/search?search={urllib.parse.quote(fallback_q)}",
             "stats": [],
             "sort": sort,
-            "page": page,
+            "page": 1,
             "count": srch["count"],
             "videos": srch["videos"],
         }
@@ -1433,16 +1900,11 @@ def get_performer_profile(path="", name="", sort="newest", page=1):
         if txt and len(txt) < 48 and txt not in stats:
             stats.append(txt)
 
-    # Strip header/menu ULs before extracting profile video cards
-    cleaned_html = re.sub(
-        r'<ul[^>]*id="(?:headerMainMenu|hottestMenuSection|recommMenuSection|playListHeaderSection)"[^>]*>.*?</ul>',
-        "",
-        page_html,
-        flags=re.S,
-    )
+    # Strip balanced header/menu ULs before extracting profile video cards
+    cleaned_html = _strip_header_menu_uls(page_html)
     items = extract_listing_items_from_ul(cleaned_html)
 
-    if not items and (disp_name or name):
+    if not items and page == 1 and (disp_name or name):
         fallback_q = disp_name or name
         srch = search_videos(
             fallback_q,
@@ -1603,10 +2065,34 @@ def _find_nested_reply_ranges(raw_html):
     return spans
 
 
+def _extract_more_replies_map(raw_html):
+    """Find all Pornhub viewRepliesBtn buttons and map parent comment_id -> total replies count."""
+    out = {}
+    for bm in re.finditer(r"(<button[^>]*\bviewRepliesBtn\b[^>]*>)(.*?)</button>", raw_html, re.S | re.I):
+        attrs, inner = bm.group(1), bm.group(2)
+        ck_m = re.search(r'data-comment-key="([^"]+)"', attrs, re.I)
+        if not ck_m:
+            ck_m = re.search(r"commentId=([a-zA-Z0-9_-]+)", html_lib.unescape(attrs), re.I)
+        if not ck_m:
+            continue
+        parent_cid = ck_m.group(1).strip()
+        lbl_txt = html_lib.unescape(re.sub(r"<[^>]+>", " ", inner)).strip()
+        lbl_txt = re.sub(r"\s+", " ", lbl_txt)
+        cnt_m = re.search(r"\((\d+)\)", lbl_txt)
+        total_rep = int(cnt_m.group(1)) if cnt_m else 0
+        out[parent_cid] = {
+            "total_replies": total_rep,
+            "label": lbl_txt or (f"View All Replies ({total_rep})" if total_rep else "View All Replies"),
+        }
+    return out
+
+
 def parse_comments_from_html(raw_html):
     comments = []
     seen_ids = set()
     nested_ranges = _find_nested_reply_ranges(raw_html)
+    more_replies_map = _extract_more_replies_map(raw_html)
+    last_top_cid = ""
 
     for m in re.finditer(
         r'<div[^>]*class="([^"]*commentBlock[^"]*)"[^>]*>(.*?)(?=<div[^>]*class="[^"]*commentBlock\b|<div[^>]*class="[^"]*moreComments|$)',
@@ -1658,13 +2144,17 @@ def parse_comments_from_html(raw_html):
 
         is_verified, badge_title = extract_verified_badge(user_scope)
 
-        prof_m = re.search(r'href="(/(?:pornstar|model|channels)/[a-zA-Z0-9._-]+)"', user_scope)
+        prof_m = re.search(r'href="(/(?:pornstar|model|channels|users)/[a-zA-Z0-9._-]+)"', user_scope)
         profile_path = sanitize_profile_path(prof_m.group(1)) if prof_m else ""
 
         date_m = re.search(r'<div[^>]*class="date"[^>]*>\s*([^<]+?)\s*</div>', block)
         date_str = html_lib.unescape(date_m.group(1)).strip() if date_m else ""
 
         msg_m = re.search(
+            r'<div[^>]*class="commentMessage"[^>]*>\s*<span>(.*?)</span>\s*(?:<div[^>]*class="actionButtonsBlock"|</div>)',
+            block,
+            re.S,
+        ) or re.search(
             r'<div[^>]*class="commentMessage"[^>]*>\s*<span>(.*?)</span>', block, re.S
         )
         if not msg_m:
@@ -1672,6 +2162,13 @@ def parse_comments_from_html(raw_html):
         msg_raw = msg_m.group(1)
         msg_raw = re.sub(r"<br\s*/?>", "\n", msg_raw, flags=re.I)
         msg_clean = html_lib.unescape(re.sub(r"<[^>]+>", "", msg_raw)).strip()
+        if "#*T" in msg_clean:
+            def _decode_ph_ts_token(ts_m):
+                secs = int(ts_m.group(1))
+                hh, rem = divmod(secs, 3600)
+                mm, ss = divmod(rem, 60)
+                return f"{hh}:{mm:02d}:{ss:02d}" if hh > 0 else f"{mm}:{ss:02d}"
+            msg_clean = re.sub(r"#\*T(\d+)\*#", _decode_ph_ts_token, msg_clean)
         if not msg_clean:
             continue
 
@@ -1694,7 +2191,12 @@ def parse_comments_from_html(raw_html):
             or "reply" in cls_attr.lower()
             or "closestComment" not in cls_attr
         )
+        if not is_reply:
+            last_top_cid = cid
+        elif not parent_id and last_top_cid:
+            parent_id = last_top_cid
 
+        more_info = more_replies_map.get(cid) if not is_reply else None
         comments.append(
             {
                 "id": cid,
@@ -1709,24 +2211,44 @@ def parse_comments_from_html(raw_html):
                 "downvotes": downvotes,
                 "is_reply": is_reply,
                 "parent_id": parent_id,
+                "has_more_replies": bool(more_info),
+                "total_replies": int(more_info["total_replies"]) if more_info else 0,
             }
         )
 
     return comments
 
 
-def get_video_watch_details(vkey, force_refresh=False):
+def _pick_preferred_raw_hls(raw_hls_map, pref_q=0):
+    if not raw_hls_map:
+        return ""
+    pq = _safe_int(pref_q, 0, 0)
+    if pq > 0:
+        if pq in raw_hls_map:
+            return raw_hls_map[pq]
+        below = [q for q in raw_hls_map.keys() if q <= pq]
+        if below:
+            return raw_hls_map[max(below)]
+    return raw_hls_map[max(raw_hls_map.keys())]
+
+
+def get_video_watch_details(vkey, force_refresh=False, pref_q=0):
     vkey = (vkey or "").strip()
     if not vkey:
         raise ValueError("Missing video id")
 
     ck = f"watch:{vkey}"
     if force_refresh:
-        _CACHE.pop(ck, None)
-        _M3U8_CACHE.clear()
+        with _CACHE_LOCK:
+            _CACHE.pop(ck, None)
+            _M3U8_CACHE.clear()
     else:
         cached = cache_get(ck, ttl=600)
         if cached is not None:
+            c_hls = (cached.get("streams") or {}).get("_raw_hls_map") or {}
+            target_m3u8 = _pick_preferred_raw_hls(c_hls, pref_q)
+            if target_m3u8:
+                threading.Thread(target=_prewarm_hls_manifest, args=(target_m3u8, 1, pref_q), daemon=True).start()
             return cached
 
     opener = make_opener()
@@ -1827,7 +2349,10 @@ def get_video_watch_details(vkey, force_refresh=False):
         "star_links": star_links,
     }
     if fv.get("video_duration") and not api_v.get("duration"):
-        secs = int(fv["video_duration"])
+        try:
+            secs = max(0, int(float(fv["video_duration"])))
+        except (TypeError, ValueError):
+            secs = 0
         m, s = divmod(secs, 60)
         h, m = divmod(m, 60)
         hint["duration"] = f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
@@ -1933,43 +2458,145 @@ def get_video_watch_details(vkey, force_refresh=False):
             except ValueError:
                 pass
 
-    for rm_url in remote_media_urls:
-        for attempt in range(2):
-            try:
-                rm_list = http_get_json(
-                    rm_url,
-                    timeout=9,
-                    opener=opener,
-                    extra_headers={
-                        "Referer": watch_url,
-                        "Accept": "application/json, text/javascript, */*; q=0.01",
-                        "X-Requested-With": "XMLHttpRequest",
-                    },
-                )
-                got_any = False
-                for item in rm_list or []:
-                    iu = item.get("videoUrl")
-                    if not iu or not isinstance(iu, str):
-                        continue
-                    iq_raw = item.get("quality") or item.get("height") or 0
-                    if isinstance(iq_raw, list):
-                        vqs = [int(x) for x in iq_raw if str(x).isdigit()]
-                        iq = max(vqs) if vqs else 0
-                    else:
-                        try:
-                            iq = int(iq_raw)
-                        except (TypeError, ValueError):
-                            iq = 0
-                    if item.get("format") == "mp4" and iq > 0:
-                        _record_mp4(iq, iu)
-                        got_any = True
-                    elif item.get("format") == "hls" and iq > 0:
-                        _record_hls(iq, iu)
-                        got_any = True
-                if got_any:
-                    break
-            except Exception:
-                time.sleep(0.25)
+    # Launch remote_media_urls (get_media) fetch in background so it overlaps with HTML parsing
+    remote_results = []
+    remote_done = threading.Event()
+    remote_lock = threading.Lock()
+
+    def _fetch_remote_media_bg():
+        try:
+            for rm_url in remote_media_urls:
+                for _attempt in range(2):
+                    try:
+                        rm_list = http_get_json(
+                            rm_url,
+                            timeout=9,
+                            opener=opener,
+                            extra_headers={
+                                "Referer": watch_url,
+                                "Accept": "application/json, text/javascript, */*; q=0.01",
+                                "X-Requested-With": "XMLHttpRequest",
+                            },
+                        )
+                        got_any = False
+                        for item in rm_list or []:
+                            iu = item.get("videoUrl")
+                            if not iu or not isinstance(iu, str):
+                                continue
+                            iq_raw = item.get("quality") or item.get("height") or 0
+                            if isinstance(iq_raw, list):
+                                vqs = [int(x) for x in iq_raw if str(x).isdigit()]
+                                iq = max(vqs) if vqs else 0
+                            else:
+                                try:
+                                    iq = int(iq_raw)
+                                except (TypeError, ValueError):
+                                    iq = 0
+                            fmt_i = item.get("format")
+                            if fmt_i in ("mp4", "hls") and iq > 0:
+                                with remote_lock:
+                                    remote_results.append((fmt_i, iq, iu))
+                                got_any = True
+                        if got_any:
+                            break
+                    except Exception:
+                        time.sleep(0.25)
+        finally:
+            remote_done.set()
+
+    if remote_media_urls:
+        threading.Thread(target=_fetch_remote_media_bg, daemon=True).start()
+    else:
+        remote_done.set()
+
+    raw_hotspots = fv.get("hotspots") or []
+    hotspots = []
+    for h in raw_hotspots:
+        try:
+            hotspots.append(int(h))
+        except (TypeError, ValueError):
+            pass
+
+    try:
+        fv_dur_int = max(0, int(float(fv.get("video_duration") or 0)))
+    except (TypeError, ValueError):
+        fv_dur_int = 0
+    dur_secs = video_info["duration_seconds"] or fv_dur_int
+    chapters = parse_action_tags_and_html(fv.get("actionTags") or "", whtml)
+    peak_moments = compute_hotspot_peaks(hotspots, dur_secs) if not chapters else []
+
+    rel_ul = _extract_balanced_ul_by_id(whtml, "relatedVideosListing")
+    rec_ul = _extract_balanced_ul_by_id(whtml, "recommendedVideosListing")
+
+    rel_hints = extract_listing_items_from_ul(rel_ul) if rel_ul else []
+    rec_hints = extract_listing_items_from_ul(rec_ul) if rec_ul else []
+
+    related_videos = [
+        normalize_api_video(cache_get(f"vid:{hint_item['id']}", ttl=600) or {}, listing_hint=hint_item)
+        for hint_item in rel_hints
+    ]
+
+    recommended_videos = [
+        normalize_api_video(cache_get(f"vid:{hint_item['id']}", ttl=600) or {}, listing_hint=hint_item)
+        for hint_item in rec_hints[:20]
+    ]
+
+    total_cmt_m = re.search(r"All Comments\s*<span>\((\d+)\)</span>", whtml, re.I)
+    total_comments = int(total_cmt_m.group(1)) if total_cmt_m else 0
+    comments = parse_comments_from_html(whtml)
+    has_more_comments = bool(re.search(r"\bshowMoreCommentsBtn\b", whtml))
+    if not total_comments:
+        total_comments = len(comments)
+
+    un_whtml = whtml.replace("\\/", "/")
+    tok_m = (
+        re.search(r'/comment/show\?id=(\d+)[^"\']*?[&;]token=([^"\'&\s]+)', un_whtml)
+        or re.search(r'/comment/show\?[^"\']*?token=([^"\'&\s]+)[^"\']*?[&;]id=(\d+)', un_whtml)
+    )
+    can_sort_comments = False
+    if tok_m:
+        if tok_m.group(1).isdigit():
+            numeric_id, comment_token = tok_m.group(1), html_lib.unescape(tok_m.group(2))
+        else:
+            comment_token, numeric_id = html_lib.unescape(tok_m.group(1)), tok_m.group(2)
+        _set_watch_session(
+            vkey,
+            {
+                "ts": time.time(),
+                "opener": opener,
+                "numeric_id": numeric_id,
+                "token": comment_token,
+                "watch_url": watch_url,
+            },
+        )
+        can_sort_comments = True
+
+    # Extract flashvars.thumbs sprite-sheet timeline for instant 0ms canvas hover scrubbing
+    thumbs_timeline = None
+    fv_thumbs = fv.get("thumbs")
+    if isinstance(fv_thumbs, dict) and fv_thumbs.get("urlPattern"):
+        up = str(fv_thumbs.get("urlPattern") or "").strip()
+        if up and is_allowed_media_host(up.replace("{0}", "0").replace("S{0}", "S0")):
+            thumbs_timeline = {
+                "url_pattern": up,
+                "sampling": max(1, _safe_int(fv_thumbs.get("samplingFrequency"), 5, 1, 120)),
+                "thumb_w": _safe_int(fv_thumbs.get("thumbWidth"), 160, 40, 640),
+                "thumb_h": _safe_int(fv_thumbs.get("thumbHeight"), 90, 30, 360),
+                "cols": 5,
+                "rows": 5,
+            }
+
+    # Wait briefly for remote_media_urls if still in flight (tighter budget when HLS is already available)
+    if not remote_done.is_set():
+        has_hls_now = bool(hls_streams or hls_master_fallbacks)
+        remote_done.wait(timeout=2.5 if has_hls_now else 8.0)
+
+    with remote_lock:
+        for fmt_i, iq, iu in remote_results:
+            if fmt_i == "mp4":
+                _record_mp4(iq, iu)
+            elif fmt_i == "hls":
+                _record_hls(iq, iu)
 
     if not hls_streams and hls_master_fallbacks:
         for bq, bu in hls_master_fallbacks:
@@ -2003,71 +2630,6 @@ def get_video_watch_details(vkey, force_refresh=False):
             for x in dedup_hls
         ]
 
-    raw_hotspots = fv.get("hotspots") or []
-    hotspots = []
-    for h in raw_hotspots:
-        try:
-            hotspots.append(int(h))
-        except (TypeError, ValueError):
-            pass
-
-    dur_secs = video_info["duration_seconds"] or int(fv.get("video_duration") or 0)
-    chapters = parse_action_tags_and_html(fv.get("actionTags") or "", whtml)
-    peak_moments = compute_hotspot_peaks(hotspots, dur_secs) if not chapters else []
-
-    rel_ul = re.search(r'<ul[^>]*id="relatedVideosListing"[^>]*>(.*?)</ul>', whtml, re.S)
-    rec_ul = re.search(r'<ul[^>]*id="recommendedVideosListing"[^>]*>(.*?)</ul>', whtml, re.S)
-
-    rel_hints = extract_listing_items_from_ul(rel_ul.group(1)) if rel_ul else []
-    rec_hints = extract_listing_items_from_ul(rec_ul.group(1)) if rec_ul else []
-
-    related_videos = [
-        normalize_api_video(cache_get(f"vid:{hint_item['id']}", ttl=600) or {}, listing_hint=hint_item)
-        for hint_item in rel_hints
-    ]
-
-    recommended_videos = [
-        normalize_api_video(cache_get(f"vid:{hint_item['id']}", ttl=600) or {}, listing_hint=hint_item)
-        for hint_item in rec_hints[:20]
-    ]
-
-    total_cmt_m = re.search(r"All Comments\s*<span>\((\d+)\)</span>", whtml, re.I)
-    total_comments = int(total_cmt_m.group(1)) if total_cmt_m else 0
-    comments = parse_comments_from_html(whtml)
-    if not total_comments:
-        total_comments = len(comments)
-
-    tok_m = re.search(r'/comment/show\?id=(\d+)[^"\']*?[&;]token=([^"\'&\s]+)', whtml)
-    can_sort_comments = False
-    if tok_m:
-        numeric_id, comment_token = tok_m.group(1), html_lib.unescape(tok_m.group(2))
-        _set_watch_session(
-            vkey,
-            {
-                "ts": time.time(),
-                "opener": opener,
-                "numeric_id": numeric_id,
-                "token": comment_token,
-                "watch_url": watch_url,
-            },
-        )
-        can_sort_comments = True
-
-    # Extract flashvars.thumbs sprite-sheet timeline for instant 0ms canvas hover scrubbing
-    thumbs_timeline = None
-    fv_thumbs = fv.get("thumbs")
-    if isinstance(fv_thumbs, dict) and fv_thumbs.get("urlPattern"):
-        up = str(fv_thumbs.get("urlPattern") or "").strip()
-        if up and is_allowed_media_host(up.replace("{0}", "0").replace("S{0}", "S0")):
-            thumbs_timeline = {
-                "url_pattern": up,
-                "sampling": max(1, _safe_int(fv_thumbs.get("samplingFrequency"), 5, 1, 120)),
-                "thumb_w": _safe_int(fv_thumbs.get("thumbWidth"), 160, 40, 640),
-                "thumb_h": _safe_int(fv_thumbs.get("thumbHeight"), 90, 30, 360),
-                "cols": 5,
-                "rows": 5,
-            }
-
     cc_path = fv.get("closedCaptionsFile") or ""
     result = {
         "_cc_path": cc_path if isinstance(cc_path, str) else "",
@@ -2082,6 +2644,11 @@ def get_video_watch_details(vkey, force_refresh=False):
             "download_options": download_options,
             "_raw_mp4_map": raw_mp4_map,
             "_raw_hls_map": raw_hls_map,
+            "_cdn_headers": {
+                "Referer": watch_url,
+                "Origin": "https://www.pornhub.com",
+                "Cookie": opener.header_value(),
+            },
             "scrub_preview_mp4": preview_scrub_url,
             "thumbs_timeline": thumbs_timeline,
             "embed_url": f"https://www.pornhub.com/embed/{urllib.parse.quote(vkey)}",
@@ -2094,6 +2661,8 @@ def get_video_watch_details(vkey, force_refresh=False):
         "comments": {
             "total": total_comments,
             "can_sort": can_sort_comments,
+            "has_more": has_more_comments,
+            "page": 1,
             "downvotes_public": False,
             "items": comments,
         },
@@ -2105,12 +2674,161 @@ def get_video_watch_details(vkey, force_refresh=False):
                 _CACHE[ck] = (time.time() - 570, result)  # expire in 30s so MP4s can retry soon
         else:
             cache_set(ck, result)
-    # Pre-warm top HLS .m3u8 manifest in background so hls.js hits RAM (<1ms) immediately on play
+    # Pre-warm preferred HLS .m3u8 manifest + first media segment in background so hls.js hits RAM (<1ms) immediately on play
     if raw_hls_map:
-        top_q = max(raw_hls_map.keys())
-        top_m3u8 = raw_hls_map[top_q]
-        threading.Thread(target=_prewarm_hls_manifest, args=(top_m3u8,), daemon=True).start()
+        target_m3u8 = _pick_preferred_raw_hls(raw_hls_map, pref_q)
+        if target_m3u8:
+            threading.Thread(target=_prewarm_hls_manifest, args=(target_m3u8, 1, pref_q), daemon=True).start()
     return result
+
+
+def get_shorties_feed(seen_ids=None, count=10, pref_q=0):
+    """Fetch Pornhub Shorties vertical feed (2 parallel fetches -> ~10 unique Shorties) & pre-warm top 3 streams."""
+    seen = set(x.strip() for x in (seen_ids or []) if x and x.strip())
+
+    def _fetch_shorties_batch():
+        nonce = secrets.token_hex(4)
+        raw, _ = ka_fetch_bytes(
+            f"https://www.pornhub.com/shorties?_={nonce}",
+            headers={
+                "Cookie": "accessAgeDisclaimerPH=1; age_verified=1",
+                "Referer": "https://www.pornhub.com/",
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                "Cache-Control": "no-cache",
+            },
+            timeout=12,
+            retries=2,
+        )
+        text = raw.decode("utf-8", "ignore")
+        jm = re.search(r"JSON_SHORTIES\s*=\s*\[", text)
+        if jm:
+            lb = text.find("[", jm.start())
+        else:
+            idx = text.find("JSON_SHORTIES")
+            lb = text.find("[", idx) if idx != -1 else -1
+        if lb == -1:
+            return []
+        try:
+            arr, _ = json.JSONDecoder().raw_decode(text, lb)
+            return arr if isinstance(arr, list) else []
+        except Exception:
+            return []
+
+    raw_items = []
+    last_err = None
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futs = [pool.submit(_fetch_shorties_batch) for _ in range(2)]
+        for fut in as_completed(futs):
+            try:
+                raw_items.extend(fut.result() or [])
+            except Exception as exc:
+                last_err = exc
+
+    if not raw_items and last_err is not None:
+        raise last_err
+
+    results = []
+    prewarm_targets = []
+    local_seen = set(seen)
+
+    for item in raw_items:
+        if not isinstance(item, dict):
+            continue
+        vkey = str(item.get("vkey") or "").strip()
+        if not vkey or vkey in local_seen:
+            continue
+        local_seen.add(vkey)
+
+        hls_list = []
+        raw_hls_map = {}
+        for md in item.get("mediaDefinitions") or []:
+            if not isinstance(md, dict):
+                continue
+            fmt = (md.get("format") or "").lower()
+            vurl = md.get("videoUrl")
+            if fmt != "hls" or not vurl or not isinstance(vurl, str) or md.get("remote") or "get_media" in vurl:
+                continue
+            q_raw = md.get("quality")
+            if isinstance(q_raw, (str, int)):
+                try:
+                    q_int = int(q_raw)
+                except ValueError:
+                    continue
+            elif isinstance(q_raw, list):
+                vqs = [int(x) for x in q_raw if str(x).isdigit()]
+                q_int = max(vqs) if vqs else 720
+            else:
+                continue
+            if q_int > 0 and q_int not in raw_hls_map:
+                raw_hls_map[q_int] = vurl
+                hls_list.append(
+                    {
+                        "quality": q_int,
+                        "label": f"{q_int}p" + (" HD" if q_int >= 720 else ""),
+                        "url": f"/api/hls?url={urllib.parse.quote(vurl, safe='')}",
+                    }
+                )
+
+        if not hls_list:
+            continue
+        hls_list.sort(key=lambda x: x["quality"], reverse=True)
+
+        # Pre-warm the exact rendition matching the user's preferred quality setting (0 = highest available)
+        chosen_m3u8 = _pick_preferred_raw_hls(raw_hls_map, pref_q)
+        if chosen_m3u8 and len(prewarm_targets) < 3:
+            prewarm_targets.append(chosen_m3u8)
+
+        link_url = str(item.get("linkUrl") or "").strip()
+        ph_url = (
+            f"https://www.pornhub.com{link_url}"
+            if link_url.startswith("/")
+            else (link_url or f"https://www.pornhub.com/view_video.php?viewkey={urllib.parse.quote(vkey)}")
+        )
+        uploader = html_lib.unescape(str(item.get("name") or "")).strip() or "Creator"
+        uploader_path = sanitize_profile_path(str(item.get("profileUrl") or ""))
+        poster = str(item.get("imageUrl") or "").strip()
+        if poster:
+            _record_hd_thumb(vkey, poster)
+
+        likes_num = _safe_int(item.get("likeNumber"), 0, 0)
+        likes_text = str(item.get("likeInfo") or "").strip() or (f"{likes_num:,}" if likes_num else "")
+
+        results.append(
+            {
+                "id": vkey,
+                "vkey": vkey,
+                "title": html_lib.unescape(str(item.get("videoTitle") or "")).strip() or "Shortie",
+                "poster": poster,
+                "thumbnail": poster,
+                "likes": likes_num,
+                "likes_text": likes_text,
+                "dislikes": _safe_int(item.get("dislikeNumber"), 0, 0),
+                "favorites_text": str(item.get("favoriteInfo") or "").strip(),
+                "comments_count": _safe_int(item.get("commentCount"), 0, 0),
+                "uploader": uploader,
+                "uploader_avatar": str(item.get("avatar") or "").strip(),
+                "uploader_path": uploader_path,
+                "uploader_verified": bool(item.get("badges")),
+                "is_hd": bool(item.get("isHD")),
+                "ph_url": ph_url,
+                "shortie_url": str(item.get("shortieUrl") or "").strip(),
+                "streams": {
+                    "hls": hls_list,
+                    "mp4": [],
+                },
+            }
+        )
+        if len(results) >= max(4, min(20, int(count or 10))):
+            break
+
+    # Background pre-warm manifests + first 2 .ts segments for the first 3 Shorties so playback starts in <50ms
+    for target_m3u8 in prewarm_targets:
+        threading.Thread(target=_prewarm_hls_manifest, args=(target_m3u8, 2, pref_q), daemon=True).start()
+
+    return {
+        "items": results,
+        "count": len(results),
+    }
 
 
 def get_video_comments(vkey, popular=1, page=1):
@@ -2118,7 +2836,7 @@ def get_video_comments(vkey, popular=1, page=1):
     popular = 1 if str(popular) in ("1", "true", "True") else 0
     page = max(1, _safe_int(page, 1, 1))
 
-    ck = f"cmts:{vkey}:{popular}:{page}"
+    ck = f"cmts_v2:{vkey}:{popular}:{page}"
     cached = cache_get(ck, ttl=180)
     if cached is not None:
         return cached
@@ -2131,15 +2849,18 @@ def get_video_comments(vkey, popular=1, page=1):
         sess = _get_watch_session(vkey)
 
     if not sess:
-        return {"items": [], "popular": popular, "page": page}
+        return {"items": [], "popular": popular, "page": page, "has_more": False}
 
     params = {
         "id": sess["numeric_id"],
+        "limit": "10",
         "popular": str(popular),
         "page": str(page),
         "what": "video",
         "token": sess["token"],
     }
+    if page > 1:
+        params["isLoadMoreAjax"] = "1"
     curl = "https://www.pornhub.com/comment/show?" + urllib.parse.urlencode(params)
     body = http_get_text(
         curl,
@@ -2151,7 +2872,61 @@ def get_video_comments(vkey, popular=1, page=1):
         },
     )
     items = parse_comments_from_html(body)
-    res = {"items": items, "popular": popular, "page": page}
+    top_count = sum(1 for x in items if not x.get("is_reply"))
+    has_more = bool(re.search(r"\bshowMoreCommentsBtn\b", body)) or (page > 1 and top_count >= 10)
+    res = {"items": items, "popular": popular, "page": page, "has_more": has_more}
+    cache_set(ck, res)
+    return res
+
+
+def get_comment_replies(vkey, comment_id):
+    """Fetch all nested replies for a Pornhub comment (>2 replies 'View All Replies' expansion)."""
+    vkey = (vkey or "").strip()
+    comment_id = re.sub(r"[^a-zA-Z0-9_-]", "", str(comment_id or "").strip())
+    if not vkey or not comment_id:
+        return {"comment_id": comment_id, "items": [], "count": 0}
+
+    ck = f"cmt_rep:{vkey}:{comment_id}"
+    cached = cache_get(ck, ttl=180)
+    if cached is not None:
+        return cached
+
+    sess = _get_watch_session(vkey)
+    if not sess or time.time() - sess["ts"] > 900:
+        with _CACHE_LOCK:
+            _CACHE.pop(f"watch:{vkey}", None)
+        get_video_watch_details(vkey)
+        sess = _get_watch_session(vkey)
+
+    if not sess:
+        return {"comment_id": comment_id, "items": [], "count": 0}
+
+    params = {
+        "id": sess["numeric_id"],
+        "commentId": comment_id,
+        "what": "video",
+        "token": sess["token"],
+        "isLoadMoreAjax": "1",
+    }
+    curl = "https://www.pornhub.com/comment/show?" + urllib.parse.urlencode(params)
+    body = http_get_text(
+        curl,
+        timeout=10,
+        opener=sess["opener"],
+        extra_headers={
+            "Referer": sess["watch_url"],
+            "X-Requested-With": "XMLHttpRequest",
+        },
+    )
+    raw_items = parse_comments_from_html(body)
+    items = []
+    for it in raw_items:
+        if it.get("id") == comment_id:
+            continue
+        it["is_reply"] = True
+        it["parent_id"] = comment_id
+        items.append(it)
+    res = {"comment_id": comment_id, "items": items, "count": len(items)}
     cache_set(ck, res)
     return res
 
@@ -2173,6 +2948,53 @@ def _staging_dir():
     d = os.path.join(DOWNLOADS_DIR, ".staging")
     os.makedirs(d, exist_ok=True)
     return d
+
+
+def _is_mpegts_file(fpath):
+    """Detect raw MPEG-TS container (.ts bytes saved without FFmpeg remux on Android) via 188-byte 0x47 sync bytes."""
+    try:
+        with open(fpath, "rb") as f:
+            head = f.read(377)
+        if len(head) >= 189 and head[0] == 0x47 and head[188] == 0x47:
+            return True
+        if len(head) == 188 and head[0] == 0x47:
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _build_local_mpegts_vod_m3u8(fname, fpath, duration_sec=0):
+    """Build a virtual #EXT-X-BYTERANGE VOD HLS playlist so hls.js can play & seek MPEG-TS files natively without FFmpeg."""
+    total_size = os.path.getsize(fpath)
+    if total_size <= 0:
+        return "#EXTM3U\n#EXT-X-ENDLIST\n"
+    seg_bytes = 20000 * 188
+    n_segs = max(1, (total_size + seg_bytes - 1) // seg_bytes)
+    est_total_dur = float(duration_sec) if duration_sec and duration_sec > 0 else max(8.0, total_size / 320000.0)
+    per_seg_dur = max(1.0, est_total_dur / n_segs)
+    target_dur = max(2, int(round(per_seg_dur)) + 2)
+    q_file = urllib.parse.quote(fname, safe="")
+    stream_uri = f"/api/local_video?file={q_file}"
+
+    lines = [
+        "#EXTM3U",
+        "#EXT-X-VERSION:4",
+        "#EXT-X-PLAYLIST-TYPE:VOD",
+        f"#EXT-X-TARGETDURATION:{target_dur}",
+        "#EXT-X-MEDIA-SEQUENCE:0",
+    ]
+    offset = 0
+    while offset < total_size:
+        rem = total_size - offset
+        length = min(seg_bytes, rem)
+        dur = per_seg_dur * (length / seg_bytes) if length < seg_bytes else per_seg_dur
+        lines.append(f"#EXTINF:{max(0.5, dur):.3f},")
+        lines.append(f"#EXT-X-BYTERANGE:{length}@{offset}")
+        lines.append(stream_uri)
+        offset += length
+    lines.append("#EXT-X-ENDLIST")
+    return "\n".join(lines) + "\n"
 
 
 def _thumb_filename_for_video(video_filename):
@@ -2333,6 +3155,8 @@ def list_downloads_and_jobs():
                 continue
             st = os.stat(fpath)
             meta = by_file.get(fname) or by_file_lower.get(fname.lower()) or {}
+            is_ts = _is_mpegts_file(fpath)
+            q_fname = urllib.parse.quote(fname, safe="")
             completed.append(
                 {
                     "filename": fname,
@@ -2350,7 +3174,9 @@ def list_downloads_and_jobs():
                     "progress_sec": int(meta.get("progress_sec") or 0),
                     "duration_seconds": int(meta.get("duration_seconds") or 0),
                     "has_index_meta": bool(meta),
-                    "local_stream_url": f"/api/local_video?file={urllib.parse.quote(fname, safe='')}",
+                    "is_mpegts": is_ts,
+                    "local_stream_url": f"/api/local_video?file={q_fname}",
+                    "local_hls_url": f"/api/local_hls_m3u8?file={q_fname}" if is_ts else "",
                 }
             )
 
@@ -2367,7 +3193,99 @@ def list_downloads_and_jobs():
         "folder": DOWNLOADS_DIR,
         "index_valid": idx_info["valid"],
         "index_error": idx_info["error"],
+        "config": get_download_config(),
     }
+
+
+_DL_CONFIG_LOCK = threading.Lock()
+_DL_CONFIG_CACHE = None
+_DL_THROTTLE_LOCK = threading.Lock()
+_DL_NEXT_ALLOWED_TS = 0.0
+
+
+def _dl_config_path():
+    return os.path.join(DATA_DIR, "downloads_config.json")
+
+
+def get_download_config():
+    global _DL_CONFIG_CACHE
+    with _DL_CONFIG_LOCK:
+        if _DL_CONFIG_CACHE is not None:
+            return dict(_DL_CONFIG_CACHE)
+        cfg = {"preset": "turbo", "speed_limit_bps": 0}
+        p = _dl_config_path()
+        if os.path.isfile(p):
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    raw = json.load(f)
+                if isinstance(raw, dict):
+                    if raw.get("preset") in ("normal", "turbo"):
+                        cfg["preset"] = raw["preset"]
+                    cfg["speed_limit_bps"] = max(0, _safe_int(raw.get("speed_limit_bps"), 0, 0))
+            except Exception:
+                pass
+        cfg["workers"] = (10 if IS_ANDROID else 16) if cfg["preset"] == "turbo" else (6 if IS_ANDROID else 8)
+        _DL_CONFIG_CACHE = cfg
+        return dict(cfg)
+
+
+def update_download_config(payload):
+    global _DL_CONFIG_CACHE
+    cur = get_download_config()
+    preset = str(payload.get("preset") or cur["preset"]).strip().lower()
+    if preset not in ("normal", "turbo"):
+        preset = "turbo"
+    limit_bps = max(0, _safe_int(payload.get("speed_limit_bps"), cur["speed_limit_bps"], 0))
+    workers = (10 if IS_ANDROID else 16) if preset == "turbo" else (6 if IS_ANDROID else 8)
+    new_cfg = {"preset": preset, "speed_limit_bps": limit_bps, "workers": workers}
+    with _DL_CONFIG_LOCK:
+        _DL_CONFIG_CACHE = new_cfg
+        try:
+            os.makedirs(DATA_DIR, exist_ok=True)
+            tmp = _dl_config_path() + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"preset": preset, "speed_limit_bps": limit_bps}, f)
+            os.replace(tmp, _dl_config_path())
+        except Exception:
+            pass
+    return dict(new_cfg)
+
+
+def _dl_throttle_bytes(n_bytes):
+    global _DL_NEXT_ALLOWED_TS
+    if n_bytes <= 0:
+        return
+    cfg = _DL_CONFIG_CACHE
+    limit = int(cfg.get("speed_limit_bps") or 0) if cfg else 0
+    if limit <= 0:
+        return
+    dur = float(n_bytes) / float(limit)
+    with _DL_THROTTLE_LOCK:
+        now = time.perf_counter()
+        if _DL_NEXT_ALLOWED_TS < now:
+            _DL_NEXT_ALLOWED_TS = now
+        wait_s = _DL_NEXT_ALLOWED_TS - now
+        _DL_NEXT_ALLOWED_TS += dur
+    if wait_s > 0.004:
+        time.sleep(min(wait_s, 2.5))
+
+
+def _update_job_rolling_speed(job, added_bytes):
+    now = time.perf_counter()
+    samples = job.get("_speed_samples")
+    if samples is None:
+        samples = deque()
+        job["_speed_samples"] = samples
+    samples.append((now, added_bytes))
+    cutoff = now - 3.5
+    while len(samples) > 1 and samples[0][0] < cutoff:
+        samples.popleft()
+    win_bytes = sum(b for _, b in samples)
+    span = max(0.25, now - samples[0][0]) if len(samples) > 1 else max(0.25, time.time() - job.get("_active_started_at", time.time()))
+    spd = int(win_bytes / span)
+    job["speed_bps"] = spd
+    rem = max(0, int(job.get("total_bytes") or 0) - int(job.get("downloaded_bytes") or 0))
+    job["eta_seconds"] = int(rem / spd) if (spd > 0 and rem > 0) else 0
 
 
 def update_offline_video_progress(filename, progress_sec, duration_seconds=0):
@@ -2456,6 +3374,7 @@ def start_turbo_download(payload):
     vinfo = w["video"]
     raw_map = w["streams"].get("_raw_mp4_map") or {}
     raw_hls = w["streams"].get("_raw_hls_map") or {}
+    cdn_headers = dict(w["streams"].get("_cdn_headers") or {"Referer": f"https://www.pornhub.com/view_video.php?viewkey={vid}"})
     if not raw_map and not raw_hls:
         raise RuntimeError("No downloadable stream found for this video")
 
@@ -2473,14 +3392,64 @@ def start_turbo_download(payload):
     filename = f"{safe_title} ({chosen_q}p).mp4"
     final_path = os.path.join(DOWNLOADS_DIR, filename)
 
-    # Check duplicate AFTER resolving chosen_q and filename so fallback qualities never double-spawn!
+    # Check if already completed on disk (exact filename or indexed by video_id + quality) to prevent wasteful re-download/overwrite
     with _DOWNLOAD_LOCK:
+        existing_file = ""
+        if os.path.isfile(final_path) and os.path.getsize(final_path) > 0:
+            existing_file = filename
+        else:
+            for idx_ent in load_downloads_index():
+                efn = str(idx_ent.get("filename") or "")
+                if (
+                    efn
+                    and str(idx_ent.get("id") or "") == vid
+                    and int(idx_ent.get("quality") or 0) == chosen_q
+                    and os.path.isfile(os.path.join(DOWNLOADS_DIR, efn))
+                ):
+                    existing_file = efn
+                    break
+        if existing_file:
+            ex_fp = os.path.join(DOWNLOADS_DIR, existing_file)
+            ex_sz = os.path.getsize(ex_fp)
+            return {
+                "_already_exists": True,
+                "job_id": f"done-{vid}",
+                "video_id": vid,
+                "title": vinfo["title"],
+                "quality": chosen_q,
+                "filename": existing_file,
+                "thumbnail": vinfo.get("thumbnail") or "",
+                "duration": vinfo.get("duration") or "",
+                "status": "completed",
+                "downloaded_bytes": ex_sz,
+                "total_bytes": ex_sz,
+                "percent": 100.0,
+                "speed_bps": 0,
+                "eta_seconds": 0,
+                "watch_ready": True,
+                "error": "",
+            }
+
+        # Check duplicate active/paused job AFTER resolving chosen_q and filename so fallback qualities never double-spawn!
         for existing in _DOWNLOAD_JOBS.values():
-            if existing["status"] in ("queued", "starting", "downloading") and (
+            if existing["status"] in ("queued", "starting", "downloading", "paused") and (
                 (existing["video_id"] == vid and existing["quality"] == chosen_q)
                 or existing["filename"] == filename
             ):
-                return {k: v for k, v in existing.items() if not k.startswith("_")}
+                if existing["status"] == "paused":
+                    existing["_pause"] = False
+                    existing["_cancel"] = False
+                    existing["status"] = "queued"
+                    existing["_cdn_url"] = cdn_url
+                    existing["_worker_args"] = (existing, cdn_url, existing["_part_path"], existing["_final_path"], vinfo)
+                else:
+                    return {k: v for k, v in existing.items() if not k.startswith("_")}
+                break
+        else:
+            existing = None
+    if existing is not None:
+        _pump_download_queue()
+        return {k: v for k, v in existing.items() if not k.startswith("_")}
 
     job_id = uuid.uuid4().hex[:10]
     # Resumable .part path keyed by video_id + chosen_q (safe across restarts & deduplicated against concurrent writers)
@@ -2501,9 +3470,22 @@ def start_turbo_download(payload):
         "total_bytes": 0,
         "percent": 0.0,
         "speed_bps": 0,
+        "eta_seconds": 0,
+        "watch_ready": False,
+        "part_stream_url": f"/api/local_part_video?job_id={job_id}",
         "error": "",
         "started_at": time.time(),
+        "_active_started_at": time.time(),
         "_cancel": False,
+        "_pause": False,
+        "_use_hls_dl": use_hls_dl,
+        "_cdn_url": cdn_url,
+        "_cdn_headers": cdn_headers,
+        "_url_fetched_at": time.time(),
+        "_part_path": part_path,
+        "_final_path": final_path,
+        "_vinfo": vinfo,
+        "_speed_samples": deque(),
         "_worker_fn": worker_fn,
         "_worker_args": None,
     }
@@ -2512,11 +3494,193 @@ def start_turbo_download(payload):
     with _DOWNLOAD_LOCK:
         _DOWNLOAD_JOBS[job_id] = job
 
+    _write_job_sidecar_meta(part_path, job, vinfo)
     _pump_download_queue()
     return {k: v for k, v in job.items() if not k.startswith("_")}
 
 
+def _write_job_sidecar_meta(part_path, job, vinfo):
+    try:
+        meta_file = part_path + ".jobmeta.json"
+        tmp = meta_file + ".tmp"
+        payload = {
+            "job_id": job["job_id"],
+            "video_id": job["video_id"],
+            "title": job["title"],
+            "quality": job["quality"],
+            "filename": job["filename"],
+            "thumbnail": job.get("thumbnail") or "",
+            "duration": job.get("duration") or "",
+            "use_hls_dl": bool(job.get("_use_hls_dl")),
+            "started_at": job.get("started_at") or time.time(),
+            "vinfo": vinfo or {},
+        }
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False)
+        os.replace(tmp, meta_file)
+    except Exception:
+        pass
+
+
+def _remove_job_sidecars(part_path, remove_part=False):
+    if not part_path:
+        return
+    targets = [
+        part_path + ".resume.json",
+        part_path + ".hls_resume.json",
+        part_path + ".jobmeta.json",
+    ]
+    if remove_part:
+        targets.insert(0, part_path)
+    for p in targets:
+        try:
+            if os.path.exists(p):
+                os.remove(p)
+        except OSError:
+            pass
+
+
+def _restore_unfinished_downloads_on_boot():
+    """Scan Downloads/ on startup for unfinished .turbo_*.part files & restore them as Paused jobs."""
+    try:
+        os.makedirs(DOWNLOADS_DIR, exist_ok=True)
+        names = os.listdir(DOWNLOADS_DIR)
+    except Exception:
+        return 0
+
+    part_files = sorted(
+        fn for fn in names
+        if fn.startswith(".turbo_") and fn.endswith(".mp4.part")
+    )
+    for fn in names:
+        if fn.startswith(".turbo_") and fn.endswith(".mp4.part.jobmeta.json"):
+            base_part = fn[: -len(".jobmeta.json")]
+            if base_part not in part_files:
+                part_files.append(base_part)
+
+    restored = 0
+    for part_fn in part_files:
+        part_path = os.path.join(DOWNLOADS_DIR, part_fn)
+        jm_path = part_path + ".jobmeta.json"
+        mp4_res_path = part_path + ".resume.json"
+        hls_res_path = part_path + ".hls_resume.json"
+
+        jm = {}
+        if os.path.isfile(jm_path):
+            try:
+                with open(jm_path, "r", encoding="utf-8") as f:
+                    jm = json.load(f) or {}
+            except Exception:
+                jm = {}
+
+        m_fn = re.match(r"^\.turbo_(.+)_(\d+)p\.mp4\.part$", part_fn)
+        vid = str(jm.get("video_id") or (m_fn.group(1) if m_fn else "")).strip()
+        chosen_q = int(jm.get("quality") or (m_fn.group(2) if m_fn else 1080))
+        if not vid:
+            continue
+
+        title = str(jm.get("title") or f"Unfinished Video ({vid})").strip()
+        safe_title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", title).strip(" .")[:85] or vid
+        filename = str(jm.get("filename") or f"{safe_title} ({chosen_q}p).mp4")
+        final_path = os.path.join(DOWNLOADS_DIR, filename)
+
+        if os.path.isfile(final_path) and os.path.getsize(final_path) > 0 and not os.path.isfile(part_path):
+            _remove_job_sidecars(part_path, remove_part=False)
+            continue
+
+        use_hls_dl = bool(jm.get("use_hls_dl") or os.path.isfile(hls_res_path))
+        dl_bytes = 0
+        tot_bytes = 0
+        pct = 0.0
+        watch_ready = False
+
+        if not use_hls_dl and os.path.isfile(mp4_res_path):
+            try:
+                with open(mp4_res_path, "r", encoding="utf-8") as f:
+                    rm = json.load(f) or {}
+                tot_bytes = int(rm.get("total_bytes") or 0)
+                c_sz = int(rm.get("chunk_size") or 1_400_000)
+                done_list = [int(i) for i in (rm.get("done") or [])]
+                if tot_bytes > 0 and c_sz > 0:
+                    n_chunks = (tot_bytes + c_sz - 1) // c_sz
+                    done_set = {i for i in done_list if 0 <= i < n_chunks}
+                    for i in done_set:
+                        s_b = i * c_sz
+                        e_b = min(tot_bytes - 1, s_b + c_sz - 1)
+                        dl_bytes += (e_b - s_b + 1)
+                    pct = round(min(99.9, (dl_bytes / tot_bytes) * 100.0), 1)
+                    watch_ready = bool(
+                        0 in done_set and (n_chunks == 1 or 1 in done_set) and (n_chunks - 1) in done_set and pct >= 5.0
+                    )
+            except Exception:
+                pass
+        elif use_hls_dl and os.path.isfile(hls_res_path):
+            try:
+                with open(hls_res_path, "r", encoding="utf-8") as f:
+                    hm = json.load(f) or {}
+                n_parts = max(1, int(hm.get("n_parts") or 1))
+                w_idx = max(0, min(n_parts, int(hm.get("written_idx") or 0)))
+                dl_bytes = int(hm.get("written_bytes") or (os.path.getsize(part_path) if os.path.isfile(part_path) else 0))
+                pct = round(min(99.5, (w_idx / n_parts) * 100.0), 1)
+                if w_idx > 0:
+                    tot_bytes = int(dl_bytes * (n_parts / w_idx))
+                watch_ready = w_idx >= max(3, int(n_parts * 0.06))
+            except Exception:
+                pass
+        elif os.path.isfile(part_path):
+            dl_bytes = os.path.getsize(part_path)
+
+        job_id = str(jm.get("job_id") or uuid.uuid4().hex[:10])
+        vinfo = jm.get("vinfo") if isinstance(jm.get("vinfo"), dict) and jm["vinfo"].get("id") else {
+            "id": vid,
+            "title": title,
+            "thumbnail": jm.get("thumbnail") or "",
+            "duration": jm.get("duration") or "",
+        }
+        worker_fn = _run_hls_turbo_download_worker if use_hls_dl else _run_turbo_download_worker
+
+        with _DOWNLOAD_LOCK:
+            if any(ex.get("video_id") == vid and ex.get("quality") == chosen_q for ex in _DOWNLOAD_JOBS.values()):
+                continue
+            job = {
+                "job_id": job_id,
+                "video_id": vid,
+                "title": title,
+                "quality": chosen_q,
+                "filename": filename,
+                "thumbnail": jm.get("thumbnail") or vinfo.get("thumbnail") or "",
+                "duration": jm.get("duration") or vinfo.get("duration") or "",
+                "status": "paused",
+                "downloaded_bytes": dl_bytes,
+                "total_bytes": tot_bytes,
+                "percent": pct,
+                "speed_bps": 0,
+                "eta_seconds": 0,
+                "watch_ready": watch_ready,
+                "part_stream_url": f"/api/local_part_video?job_id={job_id}",
+                "error": "",
+                "started_at": float(jm.get("started_at") or time.time()),
+                "_active_started_at": time.time(),
+                "_cancel": False,
+                "_pause": True,
+                "_use_hls_dl": use_hls_dl,
+                "_cdn_url": "",
+                "_url_fetched_at": 0.0,
+                "_part_path": part_path,
+                "_final_path": final_path,
+                "_vinfo": vinfo,
+                "_speed_samples": deque(),
+                "_worker_fn": worker_fn,
+                "_worker_args": None,
+            }
+            job["_worker_args"] = (job, "", part_path, final_path, vinfo)
+            _DOWNLOAD_JOBS[job_id] = job
+            restored += 1
+    return restored
+
+
 def _finalize_completed_download(job, final_path, vinfo):
+    _remove_job_sidecars(job.get("_part_path") or "", remove_part=False)
     total_bytes = os.path.getsize(final_path)
     with _DOWNLOAD_LOCK:
         job["status"] = "completed"
@@ -2550,84 +3714,283 @@ def _finalize_completed_download(job, final_path, vinfo):
         save_downloads_index(entries)
 
 
-def _run_hls_turbo_download_worker(job, master_or_media_url, part_path, final_path, vinfo):
-    WORKERS = 10
+def _pick_hls_child_playlist_url(master_txt, master_url, target_q=1080):
+    """Select the child .m3u8 rendition matching target_q from an HLS master playlist."""
+    candidates = []
+    pending_h = 0
+    pending_bw = 0
+    for raw_ln in master_txt.splitlines():
+        ln = raw_ln.strip()
+        if not ln:
+            continue
+        if ln.startswith("#EXT-X-STREAM-INF:"):
+            res_m = re.search(r"RESOLUTION=(\d+)x(\d+)", ln, re.I)
+            bw_m = re.search(r"BANDWIDTH=(\d+)", ln, re.I)
+            pending_h = min(int(res_m.group(1)), int(res_m.group(2))) if res_m else 0
+            if res_m and int(res_m.group(2)) in (2160, 1440, 1080, 720, 480, 360, 240):
+                pending_h = int(res_m.group(2))
+            pending_bw = int(bw_m.group(1)) if bw_m else 0
+        elif not ln.startswith("#"):
+            u = urllib.parse.urljoin(master_url, ln)
+            if not pending_h:
+                qm = re.search(r"(2160|1440|1080|720|480|360|240)[pP]", ln)
+                if qm:
+                    pending_h = int(qm.group(1))
+            candidates.append((pending_h, pending_bw, u))
+            pending_h = 0
+            pending_bw = 0
+    if not candidates:
+        return ""
+    tq = int(target_q or 1080)
+    with_h = [c for c in candidates if c[0] > 0]
+    if with_h:
+        at_or_below = [c for c in with_h if c[0] <= tq]
+        chosen = max(at_or_below, key=lambda x: (x[0], x[1])) if at_or_below else max(with_h, key=lambda x: (x[0], x[1]))
+        return chosen[2]
+    return max(candidates, key=lambda x: x[1])[2]
+
+
+def _is_recoverable_cdn_http_error(exc):
+    code = int(getattr(exc, "code", 0) or 0)
+    if code in (401, 403, 410, 429, 474, 503):
+        return True
+    s = str(exc or "")
+    return bool(re.search(r"\bHTTP(?:\s+Error)?\s+(?:401|403|410|429|474|503)\b", s, re.I))
+
+
+def _refresh_job_stream_source(job, prefer_hls=False):
+    """Re-scrape fresh signed CDN tokens + session cookies for an active/resuming download job."""
+    vid = (job.get("video_id") or "").strip()
+    if not vid:
+        return "", False
+    chosen_q = int(job.get("quality") or 1080)
+    with _CACHE_LOCK:
+        _CACHE.pop(f"watch:{vid}", None)
+    w = get_video_watch_details(vid, force_refresh=True, pref_q=chosen_q)
+    raw_hls = w["streams"].get("_raw_hls_map") or {}
+    raw_mp4 = w["streams"].get("_raw_mp4_map") or {}
+    cdn_hdrs = dict(
+        w["streams"].get("_cdn_headers")
+        or {"Referer": f"https://www.pornhub.com/view_video.php?viewkey={vid}"}
+    )
+    want_hls = bool(prefer_hls or job.get("_use_hls_dl"))
+    if want_hls and raw_hls:
+        src_map = raw_hls
+        use_hls = True
+    elif (not want_hls) and raw_mp4:
+        src_map = raw_mp4
+        use_hls = False
+    elif raw_hls:
+        src_map = raw_hls
+        use_hls = True
+    elif raw_mp4:
+        src_map = raw_mp4
+        use_hls = False
+    else:
+        return "", bool(job.get("_use_hls_dl"))
+
+    below = [q for q in src_map.keys() if q <= chosen_q]
+    q_key = chosen_q if chosen_q in src_map else (max(below) if below else max(src_map.keys()))
+    new_url = src_map[q_key]
+    worker_fn = _run_hls_turbo_download_worker if use_hls else _run_turbo_download_worker
+    with _DOWNLOAD_LOCK:
+        job["_use_hls_dl"] = use_hls
+        job["_cdn_url"] = new_url
+        job["_cdn_headers"] = cdn_hdrs
+        job["_url_fetched_at"] = time.time()
+        if not job.get("thumbnail") and w["video"].get("thumbnail"):
+            job["thumbnail"] = w["video"]["thumbnail"]
+        job["_vinfo"] = w["video"]
+        job["_worker_fn"] = worker_fn
+        job["_worker_args"] = (job, new_url, job["_part_path"], job["_final_path"], job["_vinfo"])
+    _write_job_sidecar_meta(job["_part_path"], job, w["video"])
+    return new_url, use_hls
+
+
+def _run_hls_turbo_download_worker(job, master_or_media_url, part_path, final_path, vinfo, _skip_queue_pump=False):
+    dl_cfg = get_download_config()
+    WORKERS = dl_cfg["workers"]
+    hls_meta_path = part_path + ".hls_resume.json"
+    part_fh = None
+    cur_master_url = master_or_media_url or job.get("_cdn_url") or ""
     try:
-        hdrs = {"Referer": "https://www.pornhub.com/"}
-        mt = http_get_text(master_or_media_url, timeout=12, extra_headers=hdrs)
-        child_url, ct = master_or_media_url, mt
-        if "#EXTINF" not in mt:
-            rel = [l.strip() for l in mt.splitlines() if l.strip() and not l.startswith("#")]
-            if not rel:
-                raise RuntimeError("Empty HLS playlist")
-            child_url = urllib.parse.urljoin(master_or_media_url, rel[0])
-            ct = http_get_text(child_url, timeout=12, extra_headers=hdrs)
+        for heal_pass in range(2):
+            hdrs = {"Referer": "https://www.pornhub.com/"}
+            if isinstance(job.get("_cdn_headers"), dict):
+                hdrs.update(job["_cdn_headers"])
+            if not cur_master_url:
+                cur_master_url, _ = _refresh_job_stream_source(job, prefer_hls=True)
+                if isinstance(job.get("_cdn_headers"), dict):
+                    hdrs.update(job["_cdn_headers"])
+            if not cur_master_url:
+                raise RuntimeError("No HLS stream URL available")
 
-        init_m = re.search(r'#EXT-X-MAP:URI="([^"]+)"', ct)
-        init_url = urllib.parse.urljoin(child_url, init_m.group(1)) if init_m else None
-        seg_urls = [
-            urllib.parse.urljoin(child_url, ln.strip())
-            for ln in ct.splitlines()
-            if ln.strip() and not ln.strip().startswith("#")
-        ]
-        if not seg_urls:
-            raise RuntimeError("No HLS media segments found")
+            try:
+                mt = http_get_text(cur_master_url, timeout=12, extra_headers=hdrs)
+                child_url, ct = cur_master_url, mt
+                if "#EXTINF" not in mt:
+                    picked = _pick_hls_child_playlist_url(mt, cur_master_url, job.get("quality") or 1080)
+                    if not picked:
+                        raise RuntimeError("Empty HLS playlist")
+                    child_url = picked
+                    ct = http_get_text(child_url, timeout=12, extra_headers=hdrs)
 
-        all_urls = ([init_url] if init_url else []) + seg_urls
-        n_parts = len(all_urls)
-        seg_dir = part_path + "_segs"
-        os.makedirs(seg_dir, exist_ok=True)
+                init_m = re.search(r'#EXT-X-MAP:[^\n]*URI="([^"]+)"', ct)
+                init_url = urllib.parse.urljoin(child_url, init_m.group(1)) if init_m else None
+                seg_urls = [
+                    urllib.parse.urljoin(child_url, ln.strip())
+                    for ln in ct.splitlines()
+                    if ln.strip() and not ln.strip().startswith("#")
+                ]
+                if not seg_urls:
+                    raise RuntimeError("No HLS media segments found")
 
-        with _DOWNLOAD_LOCK:
-            job["status"] = "downloading"
+                all_urls = ([init_url] if init_url else []) + seg_urls
+                n_parts = len(all_urls)
 
-        t_start = time.time()
-        done_count = [0]
+                written_idx = 0
+                already_bytes = 0
+                if os.path.isfile(part_path) and os.path.isfile(hls_meta_path):
+                    try:
+                        with open(hls_meta_path, "r", encoding="utf-8") as mf:
+                            hm = json.load(mf)
+                        if hm.get("n_parts") == n_parts and int(hm.get("written_bytes") or 0) == os.path.getsize(part_path):
+                            written_idx = max(0, min(n_parts, int(hm.get("written_idx") or 0)))
+                            already_bytes = int(hm.get("written_bytes") or 0)
+                    except Exception:
+                        written_idx = 0
+                        already_bytes = 0
 
-        def fetch_idx(idx_url):
-            idx, u = idx_url
-            if job.get("_cancel"):
-                return 0
-            seg_file = os.path.join(seg_dir, f"{idx:06d}.seg")
-            if os.path.isfile(seg_file) and os.path.getsize(seg_file) > 0:
-                sz = os.path.getsize(seg_file)
-            else:
-                data, _ = ka_fetch_bytes(u, headers=hdrs, timeout=20, retries=3)
-                if job.get("_cancel"):
-                    return 0
-                with open(seg_file, "wb") as sf:
-                    sf.write(data)
-                sz = len(data)
-            with _DOWNLOAD_LOCK:
-                done_count[0] += 1
-                job["downloaded_bytes"] += sz
-                elapsed = max(0.15, time.time() - t_start)
-                job["speed_bps"] = int(job["downloaded_bytes"] / elapsed)
-                job["percent"] = round(min(99.5, (done_count[0] / n_parts) * 100.0), 1)
-                if done_count[0] > 0:
-                    job["total_bytes"] = int(job["downloaded_bytes"] * (n_parts / done_count[0]))
-            return sz
+                part_fh = open(part_path, "ab" if written_idx > 0 else "wb")
 
-        with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-            futs = [pool.submit(fetch_idx, (i, u)) for i, u in enumerate(all_urls)]
-            for fut in as_completed(futs):
-                fut.result()
-                if job.get("_cancel"):
-                    break
+                with _DOWNLOAD_LOCK:
+                    job["status"] = "downloading"
+                    job["downloaded_bytes"] = already_bytes
+                    job["percent"] = round(min(99.5, (written_idx / n_parts) * 100.0), 1)
+                    job["_active_started_at"] = time.time()
+                    job["_speed_samples"] = deque()
+
+                write_lock = threading.Lock()
+                ready_bufs = {}
+                next_write = [written_idx]
+                done_count = [written_idx]
+                cur_workers = min(WORKERS, 2) if heal_pass > 0 else WORKERS
+                backpressure = threading.Semaphore(cur_workers * 2)
+
+                def _save_hls_resume():
+                    try:
+                        tmp_m = hls_meta_path + ".tmp"
+                        with open(tmp_m, "w", encoding="utf-8") as mf:
+                            json.dump(
+                                {"n_parts": n_parts, "written_idx": next_write[0], "written_bytes": part_fh.tell()},
+                                mf,
+                            )
+                        os.replace(tmp_m, hls_meta_path)
+                    except Exception:
+                        pass
+
+                def fetch_idx(idx_url):
+                    idx, u = idx_url
+                    if job.get("_cancel") or job.get("_pause"):
+                        return 0
+                    backpressure.acquire()
+                    release_here = True
+                    try:
+                        if job.get("_cancel") or job.get("_pause"):
+                            return 0
+                        data, _ = ka_fetch_bytes(u, headers=hdrs, timeout=20, retries=3)
+                        sz = len(data)
+                        _dl_throttle_bytes(sz)
+                        if job.get("_cancel") or job.get("_pause"):
+                            return 0
+                        flushed_count = 0
+                        cur_written_idx = 0
+                        cur_written_bytes = 0
+                        with write_lock:
+                            ready_bufs[idx] = data
+                            release_here = False
+                            while next_write[0] in ready_bufs:
+                                chunk_bytes = ready_bufs.pop(next_write[0])
+                                part_fh.write(chunk_bytes)
+                                next_write[0] += 1
+                                flushed_count += 1
+                            cur_written_idx = next_write[0]
+                            cur_written_bytes = part_fh.tell()
+                            if flushed_count > 0 and (next_write[0] % 8 == 0 or next_write[0] == n_parts):
+                                part_fh.flush()
+                                _save_hls_resume()
+                        for _ in range(flushed_count):
+                            backpressure.release()
+                        with _DOWNLOAD_LOCK:
+                            done_count[0] += 1
+                            job["downloaded_bytes"] = cur_written_bytes
+                            _update_job_rolling_speed(job, sz)
+                            job["percent"] = round(min(99.5, (cur_written_idx / n_parts) * 100.0), 1)
+                            if cur_written_idx > 0:
+                                job["total_bytes"] = int(cur_written_bytes * (n_parts / cur_written_idx))
+                                job["_contiguous_bytes"] = cur_written_bytes
+                            if init_url and cur_written_idx >= max(3, int(n_parts * 0.06)):
+                                job["watch_ready"] = True
+                        return sz
+                    finally:
+                        if release_here:
+                            backpressure.release()
+
+                pending_segs = [(i, all_urls[i]) for i in range(written_idx, n_parts)]
+                if pending_segs:
+                    with ThreadPoolExecutor(max_workers=cur_workers) as pool:
+                        futs = [pool.submit(fetch_idx, item) for item in pending_segs]
+                        for fut in as_completed(futs):
+                            fut.result()
+                            if job.get("_cancel") or job.get("_pause"):
+                                break
+
+                if part_fh is not None:
+                    try:
+                        part_fh.flush()
+                        with write_lock:
+                            _save_hls_resume()
+                        part_fh.close()
+                    except Exception:
+                        pass
+                    part_fh = None
+                break
+            except Exception as hls_exc:
+                if part_fh is not None:
+                    try:
+                        part_fh.flush()
+                        _save_hls_resume()
+                        part_fh.close()
+                    except Exception:
+                        pass
+                    part_fh = None
+                if (
+                    heal_pass == 0
+                    and not job.get("_cancel")
+                    and not job.get("_pause")
+                    and _is_recoverable_cdn_http_error(hls_exc)
+                ):
+                    refreshed_u, _ = _refresh_job_stream_source(job, prefer_hls=True)
+                    if refreshed_u:
+                        cur_master_url = refreshed_u
+                        time.sleep(0.35)
+                        continue
+                raise
 
         if job.get("_cancel"):
             with _DOWNLOAD_LOCK:
                 job["status"] = "cancelled"
                 job["speed_bps"] = 0
-            shutil.rmtree(seg_dir, ignore_errors=True)
+                job["eta_seconds"] = 0
+            _remove_job_sidecars(part_path, remove_part=True)
             return
 
-        with open(part_path, "wb") as out_f:
-            for i in range(n_parts):
-                sf_path = os.path.join(seg_dir, f"{i:06d}.seg")
-                with open(sf_path, "rb") as sf:
-                    shutil.copyfileobj(sf, out_f)
-        shutil.rmtree(seg_dir, ignore_errors=True)
+        if job.get("_pause"):
+            with _DOWNLOAD_LOCK:
+                job["status"] = "paused"
+                job["speed_bps"] = 0
+                job["eta_seconds"] = 0
+            return
 
         # If MPEG-TS (no EXT-X-MAP) and FFmpeg is available on Desktop, losslessly remux to MP4
         ff = _resolve_ffmpeg() if not IS_ANDROID else ""
@@ -2644,139 +4007,261 @@ def _run_hls_turbo_download_worker(job, master_or_media_url, part_path, final_pa
                 os.remove(remux_path)
 
         os.replace(part_path, final_path)
+        if os.path.exists(hls_meta_path):
+            try:
+                os.remove(hls_meta_path)
+            except OSError:
+                pass
         _finalize_completed_download(job, final_path, vinfo)
 
     except Exception as exc:
+        if part_fh is not None:
+            try:
+                part_fh.close()
+            except Exception:
+                pass
         with _DOWNLOAD_LOCK:
             job["status"] = "error"
-            job["error"] = str(exc)
+            job["error"] = f"{exc} (Click Resume to retry with fresh link)"
             job["speed_bps"] = 0
+            job["eta_seconds"] = 0
         record_server_error("hls_turbo_dl", exc)
     finally:
-        _pump_download_queue()
+        if part_fh is not None:
+            try:
+                part_fh.close()
+            except Exception:
+                pass
+        if not _skip_queue_pump:
+            _pump_download_queue()
 
 
 def _run_turbo_download_worker(job, cdn_url, part_path, final_path, vinfo):
-    # 1.4 MB chunks stay inside CDN burst window while reusing Keep-Alive TLS connections from _KA_POOL
-    CHUNK_SIZE = 1_400_000
-    WORKERS = 10
+    dl_cfg = get_download_config()
+    WORKERS = dl_cfg["workers"]
     meta_path = part_path + ".resume.json"
+    part_fh = None
+    delegated_to_hls = False
+    cur_cdn_url = cdn_url or job.get("_cdn_url") or ""
 
     try:
-        _, pr_hdrs = ka_fetch_bytes(
-            cdn_url,
-            headers={
+        for heal_pass in range(2):
+            base_hdrs = {
                 "Referer": "https://www.pornhub.com/",
-                "Range": "bytes=0-0",
                 "Accept-Encoding": "identity",
-            },
-            timeout=14,
-            retries=2,
-        )
-        cr = pr_hdrs.get("content-range") or ""
-        m = re.search(r"/(\d+)$", cr)
-        total_bytes = int(m.group(1)) if m else int(pr_hdrs.get("content-length") or 0)
+            }
+            if isinstance(job.get("_cdn_headers"), dict):
+                base_hdrs.update(job["_cdn_headers"])
+            if not cur_cdn_url:
+                cur_cdn_url, switched_hls = _refresh_job_stream_source(job, prefer_hls=False)
+                if switched_hls and cur_cdn_url:
+                    delegated_to_hls = True
+                    _run_hls_turbo_download_worker(job, cur_cdn_url, part_path, final_path, job.get("_vinfo") or vinfo, _skip_queue_pump=True)
+                    return
+                if isinstance(job.get("_cdn_headers"), dict):
+                    base_hdrs.update(job["_cdn_headers"])
 
-        if total_bytes <= 0:
-            raise RuntimeError("Could not determine video byte size from CDN")
-
-        ranges = []
-        offset = 0
-        while offset < total_bytes:
-            end = min(total_bytes - 1, offset + CHUNK_SIZE - 1)
-            ranges.append((offset, end))
-            offset = end + 1
-
-        # Check resumable .part + .resume.json bitmap
-        done_indices = set()
-        if os.path.isfile(part_path) and os.path.getsize(part_path) == total_bytes and os.path.isfile(meta_path):
             try:
-                with open(meta_path, "r", encoding="utf-8") as mf:
-                    mdata = json.load(mf)
-                if mdata.get("total_bytes") == total_bytes and mdata.get("chunk_size") == CHUNK_SIZE:
-                    done_indices = {int(i) for i in (mdata.get("done") or []) if 0 <= int(i) < len(ranges)}
-            except Exception:
-                done_indices = set()
-
-        if not done_indices:
-            with open(part_path, "wb") as fp:
-                fp.truncate(total_bytes)
-
-        already_bytes = sum((ranges[i][1] - ranges[i][0] + 1) for i in done_indices)
-        with _DOWNLOAD_LOCK:
-            job["total_bytes"] = total_bytes
-            job["downloaded_bytes"] = already_bytes
-            job["percent"] = round(min(99.9, (already_bytes / total_bytes) * 100.0), 1)
-            job["status"] = "downloading"
-
-        file_lock = threading.Lock()
-        t_start = time.time()
-        session_dl_bytes = [0]
-
-        def _persist_resume_bitmap():
-            try:
-                tmp_m = meta_path + ".tmp"
-                with open(tmp_m, "w", encoding="utf-8") as mf:
-                    json.dump(
-                        {"total_bytes": total_bytes, "chunk_size": CHUNK_SIZE, "done": sorted(done_indices)},
-                        mf,
-                    )
-                os.replace(tmp_m, meta_path)
-            except Exception:
-                pass
-
-        def download_range(idx_and_range):
-            c_idx, (start_b, end_b) = idx_and_range
-            if job.get("_cancel"):
-                return 0
-            data, _ = ka_fetch_bytes(
-                cdn_url,
-                headers={
-                    "Referer": "https://www.pornhub.com/",
-                    "Range": f"bytes={start_b}-{end_b}",
-                    "Accept-Encoding": "identity",
-                },
-                timeout=20,
-                retries=3,
-            )
-            if job.get("_cancel"):
-                return 0
-            with file_lock:
-                with open(part_path, "r+b") as out_f:
-                    out_f.seek(start_b)
-                    out_f.write(data)
-                done_indices.add(c_idx)
-                if len(done_indices) % 6 == 0:
-                    _persist_resume_bitmap()
-            with _DOWNLOAD_LOCK:
-                session_dl_bytes[0] += len(data)
-                job["downloaded_bytes"] += len(data)
-                elapsed = max(0.15, time.time() - t_start)
-                job["speed_bps"] = int(session_dl_bytes[0] / elapsed)
-                job["percent"] = round(
-                    min(99.9, (job["downloaded_bytes"] / total_bytes) * 100.0), 1
+                probe_hdrs = dict(base_hdrs)
+                probe_hdrs["Range"] = "bytes=0-0"
+                _, pr_hdrs = ka_fetch_bytes(
+                    cur_cdn_url,
+                    headers=probe_hdrs,
+                    timeout=14,
+                    retries=2,
                 )
-            return len(data)
+                cr = pr_hdrs.get("content-range") or ""
+                m = re.search(r"/(\d+)$", cr)
+                total_bytes = int(m.group(1)) if m else int(pr_hdrs.get("content-length") or 0)
 
-        pending_work = [(i, r) for i, r in enumerate(ranges) if i not in done_indices]
-        if pending_work:
-            with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-                futs = [pool.submit(download_range, item) for item in pending_work]
-                for fut in as_completed(futs):
-                    fut.result()
-                    if job.get("_cancel"):
-                        break
+                if total_bytes <= 0:
+                    raise RuntimeError("Could not determine video byte size from CDN")
+
+                if IS_ANDROID:
+                    CHUNK_SIZE = 1_200_000
+                elif total_bytes >= 150_000_000 and dl_cfg["preset"] == "turbo":
+                    CHUNK_SIZE = 2_600_000
+                elif total_bytes >= 50_000_000:
+                    CHUNK_SIZE = 1_800_000
+                else:
+                    CHUNK_SIZE = 1_200_000
+
+                saved_done_raw = None
+                if os.path.isfile(part_path) and os.path.getsize(part_path) == total_bytes and os.path.isfile(meta_path):
+                    try:
+                        with open(meta_path, "r", encoding="utf-8") as mf:
+                            mdata = json.load(mf)
+                        if mdata.get("total_bytes") == total_bytes and int(mdata.get("chunk_size") or 0) >= 256_000:
+                            CHUNK_SIZE = int(mdata["chunk_size"])
+                            saved_done_raw = mdata.get("done") or []
+                    except Exception:
+                        saved_done_raw = None
+
+                ranges = []
+                offset = 0
+                while offset < total_bytes:
+                    end = min(total_bytes - 1, offset + CHUNK_SIZE - 1)
+                    ranges.append((offset, end))
+                    offset = end + 1
+
+                n_chunks = len(ranges)
+                done_indices = set()
+                if saved_done_raw is not None:
+                    done_indices = {int(i) for i in saved_done_raw if 0 <= int(i) < n_chunks}
+
+                if not done_indices:
+                    with open(part_path, "wb") as fp:
+                        fp.truncate(total_bytes)
+
+                part_fh = open(part_path, "r+b")
+
+                already_bytes = sum((ranges[i][1] - ranges[i][0] + 1) for i in done_indices)
+                with _DOWNLOAD_LOCK:
+                    job["total_bytes"] = total_bytes
+                    job["downloaded_bytes"] = already_bytes
+                    job["percent"] = round(min(99.9, (already_bytes / total_bytes) * 100.0), 1)
+                    job["status"] = "downloading"
+                    job["_active_started_at"] = time.time()
+                    job["_speed_samples"] = deque()
+
+                file_lock = threading.Lock()
+
+                def _persist_resume_bitmap():
+                    try:
+                        part_fh.flush()
+                        tmp_m = meta_path + ".tmp"
+                        with open(tmp_m, "w", encoding="utf-8") as mf:
+                            json.dump(
+                                {"total_bytes": total_bytes, "chunk_size": CHUNK_SIZE, "done": sorted(done_indices)},
+                                mf,
+                            )
+                        os.replace(tmp_m, meta_path)
+                    except Exception:
+                        pass
+
+                def download_range(idx_and_range):
+                    c_idx, (start_b, end_b) = idx_and_range
+                    if job.get("_cancel") or job.get("_pause"):
+                        return 0
+                    rng_hdrs = dict(base_hdrs)
+                    rng_hdrs["Range"] = f"bytes={start_b}-{end_b}"
+                    data, _ = ka_fetch_bytes(
+                        cur_cdn_url,
+                        headers=rng_hdrs,
+                        timeout=20,
+                        retries=3,
+                    )
+                    _dl_throttle_bytes(len(data))
+                    if job.get("_cancel") or job.get("_pause"):
+                        return 0
+                    with file_lock:
+                        part_fh.seek(start_b)
+                        part_fh.write(data)
+                        done_indices.add(c_idx)
+                        if len(done_indices) % 6 == 0:
+                            _persist_resume_bitmap()
+                        contig_idx = 0
+                        while contig_idx in done_indices:
+                            contig_idx += 1
+                        contig_bytes = ranges[contig_idx - 1][1] + 1 if contig_idx > 0 else 0
+                        head_ok = contig_idx >= min(n_chunks, 2)
+                        tail_ok = (n_chunks - 1) in done_indices
+                    with _DOWNLOAD_LOCK:
+                        job["downloaded_bytes"] += len(data)
+                        job["_contiguous_bytes"] = contig_bytes
+                        _update_job_rolling_speed(job, len(data))
+                        pct = round(min(99.9, (job["downloaded_bytes"] / total_bytes) * 100.0), 1)
+                        job["percent"] = pct
+                        if head_ok and tail_ok and pct >= 5.0:
+                            job["watch_ready"] = True
+                    return len(data)
+
+                priority_order = []
+                seen_order = set()
+                for pidx in [0, 1, 2, 3, max(0, n_chunks - 2), max(0, n_chunks - 1)] + list(range(n_chunks)):
+                    if pidx not in seen_order and pidx not in done_indices:
+                        seen_order.add(pidx)
+                        priority_order.append((pidx, ranges[pidx]))
+
+                cur_workers = min(WORKERS, 2) if heal_pass > 0 else WORKERS
+                if priority_order:
+                    with ThreadPoolExecutor(max_workers=cur_workers) as pool:
+                        futs = [pool.submit(download_range, item) for item in priority_order]
+                        for fut in as_completed(futs):
+                            fut.result()
+                            if job.get("_cancel") or job.get("_pause"):
+                                break
+
+                if part_fh is not None:
+                    try:
+                        with file_lock:
+                            _persist_resume_bitmap()
+                        part_fh.close()
+                    except Exception:
+                        pass
+                    part_fh = None
+                break
+            except Exception as mp4_exc:
+                if part_fh is not None:
+                    try:
+                        with file_lock:
+                            _persist_resume_bitmap()
+                        part_fh.close()
+                    except Exception:
+                        pass
+                    part_fh = None
+                if job.get("_cancel") or job.get("_pause"):
+                    break
+                if _is_recoverable_cdn_http_error(mp4_exc):
+                    if heal_pass == 0:
+                        refreshed_u, switched_hls = _refresh_job_stream_source(job, prefer_hls=False)
+                        if switched_hls and refreshed_u:
+                            for p_rm in (meta_path, part_path):
+                                try:
+                                    if os.path.exists(p_rm):
+                                        os.remove(p_rm)
+                                except OSError:
+                                    pass
+                            delegated_to_hls = True
+                            _run_hls_turbo_download_worker(job, refreshed_u, part_path, final_path, job.get("_vinfo") or vinfo, _skip_queue_pump=True)
+                            return
+                        if refreshed_u:
+                            cur_cdn_url = refreshed_u
+                            time.sleep(0.35)
+                            continue
+                    # Direct MP4 edge (ev.phncdn.com) still rejecting with HTTP 474/403/410 -> auto-switch to HLS stream!
+                    hls_u, is_hls_now = _refresh_job_stream_source(job, prefer_hls=True)
+                    if is_hls_now and hls_u:
+                        for p_rm in (meta_path, part_path):
+                            try:
+                                if os.path.exists(p_rm):
+                                    os.remove(p_rm)
+                            except OSError:
+                                pass
+                        with _DOWNLOAD_LOCK:
+                            job["downloaded_bytes"] = 0
+                            job["total_bytes"] = 0
+                            job["percent"] = 0.0
+                            job["watch_ready"] = False
+                            job["_contiguous_bytes"] = 0
+                        delegated_to_hls = True
+                        _run_hls_turbo_download_worker(job, hls_u, part_path, final_path, job.get("_vinfo") or vinfo, _skip_queue_pump=True)
+                        return
+                raise
 
         if job.get("_cancel"):
             with _DOWNLOAD_LOCK:
                 job["status"] = "cancelled"
                 job["speed_bps"] = 0
-            for p in (part_path, meta_path):
-                try:
-                    if os.path.exists(p):
-                        os.remove(p)
-                except OSError:
-                    pass
+                job["eta_seconds"] = 0
+            _remove_job_sidecars(part_path, remove_part=True)
+            return
+
+        if job.get("_pause"):
+            with _DOWNLOAD_LOCK:
+                job["status"] = "paused"
+                job["speed_bps"] = 0
+                job["eta_seconds"] = 0
             return
 
         os.replace(part_path, final_path)
@@ -2788,25 +4273,108 @@ def _run_turbo_download_worker(job, cdn_url, part_path, final_path, vinfo):
         _finalize_completed_download(job, final_path, vinfo)
 
     except Exception as exc:
-        # Keep .part + .resume.json intact on network errors so user can retry & resume seamlessly!
+        if part_fh is not None:
+            try:
+                part_fh.close()
+            except Exception:
+                pass
         with _DOWNLOAD_LOCK:
             job["status"] = "error"
-            job["error"] = f"{exc} (Click Turbo DL again to resume)"
+            job["error"] = f"{exc} (Click Resume to continue)"
             job["speed_bps"] = 0
+            job["eta_seconds"] = 0
         record_server_error("mp4_turbo_dl", exc)
     finally:
-        _pump_download_queue()
+        if part_fh is not None:
+            try:
+                part_fh.close()
+            except Exception:
+                pass
+        if not delegated_to_hls:
+            _pump_download_queue()
 
 
-def cancel_turbo_download(job_id):
+def pause_turbo_download(job_id):
     with _DOWNLOAD_LOCK:
         job = _DOWNLOAD_JOBS.get(job_id)
         if not job:
             return {"ok": False, "error": "Job not found"}
+        if job.get("status") not in ("queued", "starting", "downloading"):
+            return {"ok": False, "error": f"Cannot pause job in state {job.get('status')}"}
         was_queued = job.get("status") == "queued"
+        job["_pause"] = True
+        job["status"] = "paused"
+        job["speed_bps"] = 0
+        job["eta_seconds"] = 0
+    if was_queued:
+        _pump_download_queue()
+    return {"ok": True}
+
+
+def resume_turbo_download(job_id):
+    with _DOWNLOAD_LOCK:
+        job = _DOWNLOAD_JOBS.get(job_id)
+        if not job:
+            return {"ok": False, "error": "Job not found"}
+        if job.get("status") not in ("paused", "error"):
+            return {"ok": True}
+        vid = job.get("video_id") or ""
+        prev_status = job.get("status") or ""
+        prev_err = str(job.get("error") or "")
+        dl_so_far = int(job.get("downloaded_bytes") or 0)
+        was_mp4 = not bool(job.get("_use_hls_dl"))
+        err_needs_fresh = bool(re.search(r"\b(?:401|403|404|410|416|429|474|503)\b", prev_err))
+        need_refresh = (
+            not job.get("_cdn_url")
+            or prev_status == "error"
+            or err_needs_fresh
+            or (time.time() - float(job.get("_url_fetched_at") or 0)) > 900
+        )
+        prefer_hls_on_resume = bool(
+            was_mp4 and dl_so_far == 0 and re.search(r"\b(?:474|403|410)\b", prev_err)
+        )
+
+    if need_refresh and vid:
+        try:
+            _refresh_job_stream_source(job, prefer_hls=prefer_hls_on_resume)
+        except Exception as exc:
+            with _DOWNLOAD_LOCK:
+                if not job.get("_cdn_url"):
+                    job["status"] = "error"
+                    job["error"] = f"Could not refresh stream link: {exc}"
+                    return {"ok": False, "error": job["error"]}
+
+    with _DOWNLOAD_LOCK:
+        if not job.get("_cdn_url"):
+            job["status"] = "error"
+            job["error"] = "Stream link unavailable — retry Resume when online"
+            return {"ok": False, "error": job["error"]}
+        job["_pause"] = False
+        job["_cancel"] = False
+        job["error"] = ""
+        job["status"] = "queued"
+        job["_speed_samples"] = deque()
+    _pump_download_queue()
+    return {"ok": True}
+
+
+def cancel_turbo_download(job_id):
+    cleanup_part = ""
+    with _DOWNLOAD_LOCK:
+        job = _DOWNLOAD_JOBS.get(job_id)
+        if not job:
+            return {"ok": False, "error": "Job not found"}
+        prev_st = job.get("status")
+        was_queued = prev_st == "queued"
+        was_idle = prev_st in ("queued", "paused", "error")
         job["_cancel"] = True
-        if job["status"] not in ("completed", "error"):
+        job["_pause"] = False
+        if prev_st != "completed":
             job["status"] = "cancelled"
+        if was_idle:
+            cleanup_part = job.get("_part_path") or ""
+    if cleanup_part:
+        _remove_job_sidecars(cleanup_part, remove_part=True)
     if was_queued:
         _pump_download_queue()
     return {"ok": True}
@@ -2842,9 +4410,17 @@ def delete_downloaded_file(filename):
 # ============================================================================
 # MANUAL DOWNLOADS MANAGEMENT (MDM / LIBRARY MANAGER) & "I FUCKED UP" REPAIR
 # ============================================================================
-_VIEWKEY_URL_RE = re.compile(r"(?:viewkey=|/embed/)([a-zA-Z0-9_-]{8,24})", re.I)
-_VIEWKEY_FILENAME_RE = re.compile(r"(?<![a-zA-Z0-9])(ph[0-9a-f]{11,16})(?![a-zA-Z0-9])", re.I)
+_VIEWKEY_URL_RE = re.compile(r"(?:viewkey=|/embed/|/shorties/)([a-zA-Z0-9_-]{8,24})", re.I)
+_VIEWKEY_FILENAME_RE = re.compile(
+    r"(?:(?<![a-zA-Z0-9])(ph[0-9a-f]{11,16})(?![a-zA-Z0-9])|[\[\(\{]([0-9a-f]{13})[\]\)\}])",
+    re.I,
+)
 _RES_TAG_RE = re.compile(r"(?<![0-9])(2160|1440|1080|720|480|360|240)[pP](?![a-zA-Z0-9])")
+
+
+def _match_filename_viewkey(text):
+    m = _VIEWKEY_FILENAME_RE.search(str(text or ""))
+    return (m.group(1) or m.group(2) or "") if m else ""
 
 
 def _extract_viewkey_any(val):
@@ -2911,9 +4487,13 @@ def _clean_title_from_filename(fname):
     s = re.sub(r"[\(\[\{]\s*(?:2160|1440|1080|720|480|360|240)[pP]?\s*[\)\]\}]", " ", stem)
     s = re.sub(r"(?:^|[\s._-])(?:2160|1440|1080|720|480|360|240)[pP](?=$|[\s._-])", " ", s)
     s = re.sub(r"(?:^|[\s._-])ph[0-9a-f]{11,16}(?=$|[\s._-])", " ", s, flags=re.I)
+    s = re.sub(r"[\[\(\{]\s*[0-9a-f]{13}\s*[\]\)\}]", " ", s, flags=re.I)
     s = re.sub(r"(?:^|[\s._-])(?:x264|x265|h264|hevc|aac|mp4|webrip|web-dl)(?=$|[\s._-])", " ", s, flags=re.I)
-    if "_" in s and s.count(" ") <= s.count("_"):
-        s = s.replace("_", " ")
+    s = s.replace("_", " ")
+    if "-" in s and s.count(" ") <= s.count("-"):
+        s = re.sub(r"[-]+", " ", s)
+    else:
+        s = re.sub(r"\s*[-–—]+\s*", " ", s)
     if "." in s and " " not in s:
         s = s.replace(".", " ")
     s = re.sub(r"\s+", " ", s).strip(" -_.")
@@ -3059,8 +4639,7 @@ def _probe_video_file(fpath):
             width, height = atom["width"], atom["height"]
 
     quality = _dims_to_quality(width, height, filename_hint=fname)
-    vk_m = _VIEWKEY_FILENAME_RE.search(fname)
-    guessed_vk = vk_m.group(1) if vk_m else ""
+    guessed_vk = _match_filename_viewkey(fname)
 
     return {
         "filename": fname,
@@ -3104,10 +4683,21 @@ def _extract_local_video_thumb(fpath, video_filename, duration_sec=0.0):
     return ""
 
 
-def _cleanup_old_staging_files(force_all=False):
+def _cleanup_old_staging_files(force_all=False, target_path=""):
     removed = 0
     try:
-        st_dir = _staging_dir()
+        st_dir = os.path.abspath(_staging_dir())
+        if target_path:
+            abs_t = os.path.abspath(str(target_path).strip())
+            if (
+                os.path.normcase(os.path.dirname(abs_t)) == os.path.normcase(st_dir)
+                and os.path.isfile(abs_t)
+            ):
+                try:
+                    os.remove(abs_t)
+                    removed += 1
+                except OSError:
+                    pass
         now = time.time()
         for fn in os.listdir(st_dir):
             fp = os.path.join(st_dir, fn)
@@ -3237,6 +4827,7 @@ def scan_local_video_folder(folder_path):
         "folder": abs_dir,
         "count": len(items),
         "items": items,
+        "files": items,
     }
 
 
@@ -3245,8 +4836,16 @@ def batch_import_folder_videos(payload):
     if not isinstance(paths, list) or not paths:
         raise ValueError("Select at least one video file to import")
     transfer_mode = "move" if str(payload.get("transfer_mode") or "copy").lower() == "move" else "copy"
-    gen_thumbs = bool(payload.get("generate_local_thumb", True))
-    fetch_ph = bool(payload.get("auto_fetch_ph", True))
+    gen_thumbs = bool(
+        payload["generate_thumbs"]
+        if "generate_thumbs" in payload
+        else payload.get("generate_local_thumb", True)
+    )
+    fetch_ph = bool(
+        payload["fetch_ph_meta"]
+        if "fetch_ph_meta" in payload
+        else payload.get("auto_fetch_ph", True)
+    )
 
     imported = 0
     errors = []
@@ -3575,12 +5174,21 @@ def import_or_update_library_video(payload):
         existing_entries = load_downloads_index()
         prev_entry = next((e for e in existing_entries if e.get("filename") == dest_fname), None)
         completed_ts = int((prev_entry or {}).get("completed_at") or time.time())
+        prev_prog_sec = int((prev_entry or {}).get("progress_sec") or 0)
+        dur_secs_val = int(
+            probe.get("duration_seconds")
+            or _parse_duration_str_to_sec(dur_val)
+            or (prev_entry or {}).get("duration_seconds")
+            or 0
+        )
         record = {
             "filename": dest_fname,
             "id": final_id,
             "title": title_val,
             "quality": quality_val,
             "duration": dur_val,
+            "duration_seconds": dur_secs_val,
+            "progress_sec": prev_prog_sec,
             "thumbnail": thumb_val,
             "uploader": uploader_val,
             "uploader_path": uploader_path_val,
@@ -3593,12 +5201,16 @@ def import_or_update_library_video(payload):
         updated_entries.insert(0, record)
         save_downloads_index(updated_entries)
 
+    is_ts = _is_mpegts_file(dest_path)
+    q_dest = urllib.parse.quote(dest_fname, safe="")
     return {
         "ok": True,
         "item": {
             **record,
             "has_index_meta": True,
-            "local_stream_url": f"/api/local_video?file={urllib.parse.quote(dest_fname, safe='')}",
+            "is_mpegts": is_ts,
+            "local_stream_url": f"/api/local_video?file={q_dest}",
+            "local_hls_url": f"/api/local_hls_m3u8?file={q_dest}" if is_ts else "",
         },
     }
 
@@ -3686,9 +5298,7 @@ def diagnose_offline_library():
             thumb_bad = _is_thumb_broken_or_empty(meta.get("thumbnail"))
             title_raw = _looks_like_raw_filename_title(meta.get("title"), fn)
             no_tech = not meta.get("duration") or not meta.get("quality")
-            vk = _extract_viewkey_any(meta.get("id") or "") or (
-                _VIEWKEY_FILENAME_RE.search(fn).group(1) if _VIEWKEY_FILENAME_RE.search(fn) else ""
-            )
+            vk = _extract_viewkey_any(meta.get("id") or "") or _match_filename_viewkey(fn)
 
             if thumb_bad:
                 missing_thumbs += 1
@@ -3791,6 +5401,8 @@ def repair_offline_library(options=None):
             "title": str(prev.get("title") or ""),
             "quality": int(prev.get("quality") or 0) if str(prev.get("quality") or "").isdigit() else 0,
             "duration": str(prev.get("duration") or ""),
+            "duration_seconds": int(prev.get("duration_seconds") or 0),
+            "progress_sec": int(prev.get("progress_sec") or 0),
             "thumbnail": "" if _is_thumb_broken_or_empty(prev.get("thumbnail")) else str(prev.get("thumbnail") or ""),
             "uploader": str(prev.get("uploader") or "Offline Library"),
             "uploader_path": str(prev.get("uploader_path") or ""),
@@ -3803,12 +5415,12 @@ def repair_offline_library(options=None):
         # Recover viewkey from filename if missing
         vk = _extract_viewkey_any(rec["id"])
         if not vk:
-            m_vk = _VIEWKEY_FILENAME_RE.search(fn)
-            if m_vk:
-                vk = m_vk.group(1)
+            fn_vk = _match_filename_viewkey(fn)
+            if fn_vk:
+                vk = fn_vk
                 rec["id"] = vk
 
-        need_probe = do_probe and (not rec["duration"] or rec["quality"] <= 0)
+        need_probe = do_probe and (not rec["duration"] or rec["quality"] <= 0 or rec["duration_seconds"] <= 0)
         if need_probe or (do_gen_thumbs and not rec["thumbnail"]):
             try:
                 pr = _probe_video_file(fpath)
@@ -3816,11 +5428,15 @@ def repair_offline_library(options=None):
                 if need_probe:
                     if not rec["duration"] and pr["duration"]:
                         rec["duration"] = pr["duration"]
+                    if rec["duration_seconds"] <= 0 and pr.get("duration_seconds"):
+                        rec["duration_seconds"] = int(round(pr["duration_seconds"]))
                     if rec["quality"] <= 0 and pr["quality"] > 0:
                         rec["quality"] = pr["quality"]
                     stats["probed_files"] += 1
             except Exception:
                 pass
+        if rec["duration_seconds"] <= 0 and rec["duration"]:
+            rec["duration_seconds"] = _parse_duration_str_to_sec(rec["duration"])
 
         if do_clean_titles and _looks_like_raw_filename_title(rec["title"], fn):
             cleaned = _clean_title_from_filename(fn)
@@ -4167,24 +5783,66 @@ def _relay_json(method, rel_path, body=None, extra_headers=None, timeout=10, cfg
     if extra_headers:
         hdrs.update(extra_headers)
 
-    req = urllib.request.Request(url, data=data_bytes, headers=hdrs, method=method)
     px_op = _get_system_proxy_opener()
-    try:
-        if px_op is not None:
+    if px_op is not None:
+        req = urllib.request.Request(url, data=data_bytes, headers=hdrs, method=method)
+        try:
             with px_op.open(req, timeout=timeout) as resp:
                 raw = resp.read().decode("utf-8", "ignore")
                 return json.loads(raw) if raw else {}, resp.status
-        with urllib.request.urlopen(req, timeout=timeout, context=_SSL_CTX) as resp:
-            raw = resp.read().decode("utf-8", "ignore")
-            return json.loads(raw) if raw else {}, resp.status
-    except urllib.error.HTTPError as exc:
-        err_body = ""
+        except urllib.error.HTTPError as exc:
+            err_body = ""
+            try:
+                err_body = exc.read().decode("utf-8", "ignore")
+                return json.loads(err_body), exc.code
+            except Exception:
+                return {"error": err_body or f"Relay HTTP {exc.code}"}, exc.code
+
+    # DoH-aware HTTPS/HTTP request so Support Chat & Broadcasts work even when ISP DNS blocks *.workers.dev
+    sp = urllib.parse.urlsplit(url)
+    scheme = (sp.scheme or "https").lower()
+    host = sp.hostname or ""
+    port = sp.port or (443 if scheme == "https" else 80)
+    path_q = (sp.path or "/") + (f"?{sp.query}" if sp.query else "")
+    req_hdrs = dict(hdrs)
+    if data_bytes is not None:
+        req_hdrs["Content-Length"] = str(len(data_bytes))
+    conn, was_reused = _ka_checkout(scheme, host, port, timeout)
+    try:
+        conn.request(method, path_q, body=data_bytes, headers=req_hdrs)
+        resp = conn.getresponse()
+        st_code = resp.status
+        rhdrs = {k.lower(): v for k, v in resp.getheaders()}
+        raw_b = _decompress_http_body(resp.read(), rhdrs.get("content-encoding", ""))
+        if "close" not in rhdrs.get("connection", "").lower() and not resp.will_close:
+            _ka_checkin(scheme, host, port, conn)
+        else:
+            conn.close()
+    except Exception:
         try:
-            err_body = exc.read().decode("utf-8", "ignore")
-            parsed = json.loads(err_body)
-            return parsed, exc.code
+            conn.close()
         except Exception:
-            return {"error": err_body or f"Relay HTTP {exc.code}"}, exc.code
+            pass
+        if not was_reused:
+            raise
+        conn2, _ = _ka_checkout(scheme, host, port, timeout)
+        try:
+            conn2.request(method, path_q, body=data_bytes, headers=req_hdrs)
+            resp = conn2.getresponse()
+            st_code = resp.status
+            rhdrs = {k.lower(): v for k, v in resp.getheaders()}
+            raw_b = _decompress_http_body(resp.read(), rhdrs.get("content-encoding", ""))
+        finally:
+            try:
+                conn2.close()
+            except Exception:
+                pass
+    raw_txt = raw_b.decode("utf-8", "ignore")
+    try:
+        parsed_json = json.loads(raw_txt) if raw_txt else {}
+    except Exception:
+        parsed_json = {"error": raw_txt or f"Relay HTTP {st_code}"} if st_code >= 400 else {}
+    return parsed_json, st_code
 
 
 def _try_burn_or_queue_unlocked(cfg, uid_to_burn, sec_to_burn):
@@ -4531,6 +6189,11 @@ def admin_list_support_threads(filter_mode="open"):
     for t in all_threads:
         if isinstance(t, dict) and "note" not in t:
             t["note"] = t.get("admin_note") or ""
+    res["total_unread"] = sum(
+        int(t.get("unread_count") or 0)
+        for t in all_threads
+        if isinstance(t, dict) and not bool(t.get("archived"))
+    )
     fmode = str(filter_mode or "open").strip().lower()
     if fmode == "unread":
         res["threads"] = [t for t in all_threads if int(t.get("unread_count") or 0) > 0]
@@ -4636,24 +6299,23 @@ def get_support_broadcast_image(ts_key=""):
     if not base:
         raise FileNotFoundError("Support relay not configured")
     clean_ts = str(ts_key or "").strip()
-    if clean_ts and _BROADCAST_IMG_CACHE.get("ts_key") == clean_ts and _BROADCAST_IMG_CACHE.get("bytes"):
-        return _BROADCAST_IMG_CACHE["bytes"], _BROADCAST_IMG_CACHE["ctype"]
+    with _SUPPORT_LOCK:
+        if clean_ts and _BROADCAST_IMG_CACHE.get("ts_key") == clean_ts and _BROADCAST_IMG_CACHE.get("bytes"):
+            return _BROADCAST_IMG_CACHE["bytes"], _BROADCAST_IMG_CACHE["ctype"]
 
     url = f"{base}/v1/broadcast/image" + (f"?t={urllib.parse.quote(clean_ts)}" if clean_ts else "")
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT}, method="GET")
-    px_op = _get_system_proxy_opener()
-    if px_op is not None:
-        with px_op.open(req, timeout=12) as resp:
-            raw = resp.read()
-            ctype = resp.headers.get("Content-Type") or "image/jpeg"
-    else:
-        with urllib.request.urlopen(req, timeout=12, context=_SSL_CTX) as resp:
-            raw = resp.read()
-            ctype = resp.headers.get("Content-Type") or "image/jpeg"
+    raw, rhdrs = ka_fetch_bytes(
+        url,
+        headers={"Accept-Encoding": "identity"},
+        timeout=12,
+        retries=1,
+    )
+    ctype = rhdrs.get("content-type") or "image/jpeg"
     if clean_ts and len(raw) <= 1024 * 1024:
-        _BROADCAST_IMG_CACHE["ts_key"] = clean_ts
-        _BROADCAST_IMG_CACHE["ctype"] = ctype
-        _BROADCAST_IMG_CACHE["bytes"] = raw
+        with _SUPPORT_LOCK:
+            _BROADCAST_IMG_CACHE["ts_key"] = clean_ts
+            _BROADCAST_IMG_CACHE["ctype"] = ctype
+            _BROADCAST_IMG_CACHE["bytes"] = raw
     return raw, ctype
 
 
@@ -4679,8 +6341,9 @@ def admin_set_broadcast(payload):
         raise PermissionError(res.get("error") or "Forbidden")
     if st >= 400:
         raise RuntimeError(res.get("error") or f"Relay error {st}")
-    _BROADCAST_IMG_CACHE["ts_key"] = ""
-    _BROADCAST_IMG_CACHE["bytes"] = b""
+    with _SUPPORT_LOCK:
+        _BROADCAST_IMG_CACHE["ts_key"] = ""
+        _BROADCAST_IMG_CACHE["bytes"] = b""
     cache_set("support_public_broadcast", {"broadcast": res.get("broadcast")})
     return res
 
@@ -4688,6 +6351,8 @@ def admin_set_broadcast(payload):
 def admin_delete_support_thread(uid):
     cfg = _load_support_config()
     clean_uid = str(uid or "").strip().upper()
+    if not _UID_VALID_RE.match(clean_uid):
+        raise ValueError("Invalid UID format (expected PHE-XXXX-XXXX)")
     res, st = _relay_json(
         "POST",
         "/v1/admin/delete_thread",
@@ -4896,11 +6561,13 @@ def _fetch_media_bytes(url, retries=2):
 
 def get_hls_audio_plan(vkey, force=False):
     """Lowest-quality HLS rendition -> list of timed segments (audio is identical across qualities)."""
-    ent = _HLS_PLAN_CACHE.get(vkey)
+    with _CACHE_LOCK:
+        ent = _HLS_PLAN_CACHE.get(vkey)
     if ent and not force and time.time() - ent["ts"] < 1200:
         return ent
     if force:
-        _CACHE.pop(f"watch:{vkey}", None)
+        with _CACHE_LOCK:
+            _CACHE.pop(f"watch:{vkey}", None)
 
     w = get_video_watch_details(vkey)
     hls = w["streams"].get("hls") or []
@@ -4918,7 +6585,7 @@ def get_hls_audio_plan(vkey, force=False):
         child = urllib.parse.urljoin(master, rel[0])
         ct = http_get_text(child, timeout=12, extra_headers=hdrs)
 
-    init_m = re.search(r'#EXT-X-MAP:URI="([^"]+)"', ct)
+    init_m = re.search(r'#EXT-X-MAP:[^\n]*URI="([^"]+)"', ct)
     init_url = urllib.parse.urljoin(child, init_m.group(1)) if init_m else None
 
     segs, t, pending = [], 0.0, None
@@ -4937,7 +6604,10 @@ def get_hls_audio_plan(vkey, force=False):
     if not segs:
         raise RuntimeError("No HLS segments found")
     ent = {"ts": time.time(), "init": init_url, "segments": segs, "duration": t}
-    _HLS_PLAN_CACHE[vkey] = ent
+    with _CACHE_LOCK:
+        if len(_HLS_PLAN_CACHE) > 120:
+            _HLS_PLAN_CACHE.clear()
+        _HLS_PLAN_CACHE[vkey] = ent
     return ent
 
 
@@ -5429,18 +7099,31 @@ def perform_desktop_self_update():
     if IS_ANDROID:
         raise RuntimeError("Use the Android APK in-app updater on mobile")
     rel = check_github_latest_release(force=True)
-    tag = rel.get("latest_tag") or ""
-    zip_url = f"https://github.com/{GITHUB_REPO}/releases/download/{urllib.parse.quote(tag)}/PH-Explorer-Desktop.zip" if tag else f"https://github.com/{GITHUB_REPO}/releases/latest/download/PH-Explorer-Desktop.zip"
-    req = urllib.request.Request(zip_url, headers={"User-Agent": f"PH-Explorer/{APP_VERSION}"})
-    px_op = _get_system_proxy_opener()
+    if not rel.get("ok") or not rel.get("latest_tag"):
+        raise RuntimeError(rel.get("error") or "Could not verify latest GitHub release")
+    if not rel.get("update_available"):
+        cur_tag = rel.get("latest_tag") or f"v{rel.get('current_version') or APP_VERSION}"
+        return {
+            "ok": True,
+            "already_up_to_date": True,
+            "latest_tag": cur_tag,
+            "updated_to": rel.get("current_version") or APP_VERSION,
+            "updated_files": [],
+            "updated_count": 0,
+            "restart_recommended": False,
+        }
+    tag = rel["latest_tag"]
+    zip_url = f"https://github.com/{GITHUB_REPO}/releases/download/{urllib.parse.quote(tag)}/PH-Explorer-Desktop.zip"
+    zip_bytes, _ = ka_fetch_bytes(
+        zip_url,
+        headers={"User-Agent": f"PH-Explorer/{APP_VERSION}", "Accept-Encoding": "identity"},
+        timeout=45,
+        retries=2,
+    )
     with tempfile.TemporaryDirectory() as td:
         zpath = os.path.join(td, "update.zip")
-        if px_op is not None:
-            with px_op.open(req, timeout=45) as resp, open(zpath, "wb") as out_f:
-                shutil.copyfileobj(resp, out_f)
-        else:
-            with urllib.request.urlopen(req, timeout=45, context=_SSL_CTX) as resp, open(zpath, "wb") as out_f:
-                shutil.copyfileobj(resp, out_f)
+        with open(zpath, "wb") as out_f:
+            out_f.write(zip_bytes)
         updatable = {"index.html", "server.py", "setup_ai.py", "start_server.bat", "start.sh"}
         updated_files = []
         with zipfile.ZipFile(zpath, "r") as zf:
@@ -5454,16 +7137,24 @@ def perform_desktop_self_update():
                     if os.path.getsize(tmp_dest) > 0:
                         os.replace(tmp_dest, dest)
                         updated_files.append(base)
-        _INDEX_HTML_CACHE.clear()
+        with _CACHE_LOCK:
+            _INDEX_HTML_CACHE.clear()
+        need_restart = "server.py" in updated_files
         return {
             "ok": True,
+            "already_up_to_date": len(updated_files) == 0,
+            "latest_tag": tag or f"v{rel.get('latest_version') or APP_VERSION}",
             "updated_to": tag or rel.get("latest_version") or "latest",
             "updated_files": updated_files,
-            "restart_recommended": "server.py" in updated_files,
+            "updated_count": len(updated_files),
+            "restart_recommended": need_restart,
         }
 
 
 def rewrite_m3u8_manifest(manifest_text, base_url, api_prefix):
+    if "#EXTINF" in manifest_text:
+        _register_hls_playlist_sequence(manifest_text, base_url)
+
     def wrap(u):
         resolved = urllib.parse.urljoin(base_url, u.strip())
         return f"{api_prefix}/api/hls?url={urllib.parse.quote(resolved, safe='')}"
@@ -5489,6 +7180,130 @@ def rewrite_m3u8_manifest(manifest_text, base_url, api_prefix):
 _M3U8_CACHE = {}  # url -> (ts, raw_text)
 _INDEX_HTML_CACHE = {"mtime": 0.0, "raw": b"", "gz": b"", "etag": ""}
 
+# RAM LRU cache for pre-warmed & rolling N+1 look-ahead HLS .ts/.m4s segments
+_HLS_SEG_CACHE = OrderedDict()  # url -> (ts, content_type, bytes_data)
+_HLS_SEG_CACHE_BYTES = 0
+_HLS_SEG_CACHE_MAX_BYTES = (28 if IS_ANDROID else 96) * 1024 * 1024
+_HLS_SEG_SINGLE_MAX_BYTES = (12 if IS_ANDROID else 24) * 1024 * 1024
+_HLS_SEG_CACHE_TTL = 600.0
+_HLS_SEG_LOCK = threading.Lock()
+_HLS_NEXT_SEG_MAP = OrderedDict()  # seg_url -> next_seg_url
+_HLS_INFLIGHT = {}  # seg_url -> threading.Event
+_HLS_LOOKAHEAD_POOL = ThreadPoolExecutor(max_workers=3)
+
+
+def _register_hls_playlist_sequence(media_txt, base_url):
+    segs = []
+    map_m = re.search(r'#EXT-X-MAP:[^\n]*URI="([^"]+)"', media_txt)
+    if map_m:
+        segs.append(urllib.parse.urljoin(base_url, map_m.group(1)))
+    for line in media_txt.splitlines():
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        segs.append(urllib.parse.urljoin(base_url, s))
+    if len(segs) < 2:
+        return
+    with _HLS_SEG_LOCK:
+        for i in range(len(segs) - 1):
+            _HLS_NEXT_SEG_MAP[segs[i]] = segs[i + 1]
+            _HLS_NEXT_SEG_MAP.move_to_end(segs[i])
+        while len(_HLS_NEXT_SEG_MAP) > 5000:
+            _HLS_NEXT_SEG_MAP.popitem(last=False)
+
+
+def _fetch_and_cache_hls_seg_coalesced(seg_url, timeout=10, retries=1):
+    """Fetch a segment into _HLS_SEG_CACHE with in-flight coalescing so pre-warm, look-ahead, and player never duplicate-download."""
+    hit = _hls_seg_cache_get(seg_url)
+    if hit is not None:
+        return hit
+    wait_ev = None
+    own_ev = None
+    with _HLS_SEG_LOCK:
+        ent = _HLS_SEG_CACHE.get(seg_url)
+        if ent and (time.time() - ent[0] <= _HLS_SEG_CACHE_TTL):
+            _HLS_SEG_CACHE.move_to_end(seg_url)
+            return ent[1], ent[2]
+        wait_ev = _HLS_INFLIGHT.get(seg_url)
+        if wait_ev is None:
+            own_ev = threading.Event()
+            _HLS_INFLIGHT[seg_url] = own_ev
+    if wait_ev is not None:
+        wait_ev.wait(timeout=timeout)
+        return _hls_seg_cache_get(seg_url)
+    try:
+        data, rhdrs = ka_fetch_bytes(
+            seg_url,
+            headers={"Referer": "https://www.pornhub.com/", "Accept-Encoding": "identity"},
+            timeout=timeout,
+            retries=retries,
+        )
+        ctype = (rhdrs.get("content-type") or "video/mp2t").lower()
+        _hls_seg_cache_put(seg_url, ctype, data)
+        return ctype, data
+    finally:
+        with _HLS_SEG_LOCK:
+            ev = _HLS_INFLIGHT.pop(seg_url, None)
+            if ev is not None:
+                ev.set()
+
+
+def _prefetch_one_hls_seg(seg_url):
+    try:
+        _fetch_and_cache_hls_seg_coalesced(seg_url, timeout=10, retries=1)
+    except Exception:
+        pass
+
+
+def _schedule_hls_lookahead(cur_seg_url, depth=2):
+    to_fetch = []
+    with _HLS_SEG_LOCK:
+        cur = cur_seg_url
+        for _ in range(depth):
+            nxt = _HLS_NEXT_SEG_MAP.get(cur)
+            if not nxt:
+                break
+            cur = nxt
+            if nxt not in _HLS_SEG_CACHE and nxt not in _HLS_INFLIGHT:
+                to_fetch.append(nxt)
+    for u in to_fetch:
+        try:
+            _HLS_LOOKAHEAD_POOL.submit(_prefetch_one_hls_seg, u)
+        except Exception:
+            pass
+
+
+def _hls_seg_cache_get(url):
+    global _HLS_SEG_CACHE_BYTES
+    now = time.time()
+    with _HLS_SEG_LOCK:
+        ent = _HLS_SEG_CACHE.get(url)
+        if not ent:
+            return None
+        ts, ctype, data = ent
+        if now - ts > _HLS_SEG_CACHE_TTL:
+            _HLS_SEG_CACHE.pop(url, None)
+            _HLS_SEG_CACHE_BYTES = max(0, _HLS_SEG_CACHE_BYTES - len(data))
+            return None
+        _HLS_SEG_CACHE.move_to_end(url)
+        return ctype, data
+
+
+def _hls_seg_cache_put(url, ctype, data):
+    global _HLS_SEG_CACHE_BYTES
+    if not data or len(data) > _HLS_SEG_SINGLE_MAX_BYTES:
+        return
+    now = time.time()
+    with _HLS_SEG_LOCK:
+        old = _HLS_SEG_CACHE.pop(url, None)
+        if old:
+            _HLS_SEG_CACHE_BYTES = max(0, _HLS_SEG_CACHE_BYTES - len(old[2]))
+        while _HLS_SEG_CACHE and (_HLS_SEG_CACHE_BYTES + len(data) > _HLS_SEG_CACHE_MAX_BYTES):
+            _, evicted = _HLS_SEG_CACHE.popitem(last=False)
+            _HLS_SEG_CACHE_BYTES = max(0, _HLS_SEG_CACHE_BYTES - len(evicted[2]))
+        _HLS_SEG_CACHE[url] = (now, ctype or "video/mp2t", data)
+        _HLS_SEG_CACHE_BYTES += len(data)
+
 
 def _fetch_m3u8_cached(url, ttl=45.0):
     now = time.time()
@@ -5510,30 +7325,69 @@ def _fetch_m3u8_cached(url, ttl=45.0):
     return txt
 
 
-def _prewarm_hls_manifest(master_url):
+def _prewarm_hls_manifest(master_url, prewarm_segments=1, pref_q=0):
     try:
         mt = _fetch_m3u8_cached(master_url)
+        media_txt = mt
+        base_url = master_url
         if "#EXTINF" not in mt:
-            rel = [l.strip() for l in mt.splitlines() if l.strip() and not l.startswith("#")]
-            if rel:
-                child = urllib.parse.urljoin(master_url, rel[0])
-                _fetch_m3u8_cached(child)
+            child = _pick_hls_child_playlist_url(mt, master_url, pref_q or 1080)
+            if child:
+                media_txt = _fetch_m3u8_cached(child)
+                base_url = child
+        if prewarm_segments > 0 and media_txt:
+            if "#EXTINF" in media_txt:
+                _register_hls_playlist_sequence(media_txt, base_url)
+            seg_urls = []
+            # Also capture fMP4 init segment (#EXT-X-MAP:URI="...") if present
+            map_m = re.search(r'#EXT-X-MAP:[^\n]*URI="([^"]+)"', media_txt)
+            if map_m:
+                seg_urls.append(urllib.parse.urljoin(base_url, map_m.group(1)))
+            for line in media_txt.splitlines():
+                s = line.strip()
+                if not s or s.startswith("#"):
+                    continue
+                seg_urls.append(urllib.parse.urljoin(base_url, s))
+                if len(seg_urls) >= prewarm_segments + (1 if map_m else 0):
+                    break
+            for su in seg_urls:
+                try:
+                    _fetch_and_cache_hls_seg_coalesced(su, timeout=10, retries=1)
+                except Exception:
+                    break
     except Exception:
         pass
 
 
-_ALLOWED_ORIGINS_RE = re.compile(r"^(?:null|https?://(?:127\.0\.0\.1|localhost)(?::\d+)?)$", re.I)
+def _prewarm_origin_tls():
+    """Pre-warm a persistent TLS keep-alive socket to www.pornhub.com via a complete lightweight request."""
+    try:
+        ka_fetch_bytes("https://www.pornhub.com/robots.txt", timeout=6, retries=0)
+    except Exception:
+        pass
+
+
+_ALLOWED_ORIGINS_RE = re.compile(r"^https?://(?:127\.0\.0\.1|localhost)(?::\d+)?$", re.I)
 
 
 class AppHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+
+    def _is_trusted_local_request(self):
+        origin = (self.headers.get("Origin") or "").strip()
+        if origin and not _ALLOWED_ORIGINS_RE.match(origin):
+            return False
+        sec_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if sec_site == "cross-site":
+            return False
+        return True
 
     def end_headers(self):
         origin = (self.headers.get("Origin") or "").strip()
         if origin and _ALLOWED_ORIGINS_RE.match(origin):
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Vary", "Origin")
-        else:
+        elif not origin:
             self.send_header("Access-Control-Allow-Origin", f"http://127.0.0.1:{PORT}")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, HEAD, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Range, X-Filename")
@@ -5573,19 +7427,26 @@ class AppHandler(BaseHTTPRequestHandler):
             return
 
     def read_json_body(self):
-        clen = _safe_int(self.headers.get("Content-Length"), 0, 0)
+        clen = _safe_int(self.headers.get("Content-Length"), 0, 0, 4 * 1024 * 1024)
         if clen <= 0:
             return {}
         raw = self.rfile.read(clen).decode("utf-8", "ignore")
         return json.loads(raw) if raw else {}
 
-    def handle_local_video_stream(self, filename):
-        safe = os.path.basename(filename or "")
-        fpath = os.path.join(DOWNLOADS_DIR, safe)
-        if not safe or not os.path.isfile(fpath):
+    def handle_local_video_stream(self, filename, direct_path=None, max_readable_bytes=0):
+        if direct_path:
+            fpath = direct_path
+        else:
+            safe = os.path.basename(filename or "")
+            fpath = os.path.join(DOWNLOADS_DIR, safe)
+            if not safe:
+                return self.send_json({"error": "Local file not found"}, status=404)
+        if not os.path.isfile(fpath):
             return self.send_json({"error": "Local file not found"}, status=404)
 
         total = os.path.getsize(fpath)
+        if max_readable_bytes and 0 < max_readable_bytes < total:
+            total = max_readable_bytes
         if total <= 0:
             return self.send_json({"error": "Local video file is empty (0 bytes)"}, status=416)
 
@@ -5618,9 +7479,10 @@ class AppHandler(BaseHTTPRequestHandler):
                     status = 206
 
         length = (end_b - start_b) + 1
+        local_mime = "video/mp2t" if _is_mpegts_file(fpath) else "video/mp4"
         try:
             self.send_response(status)
-            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Content-Type", local_mime)
             self.send_header("Accept-Ranges", "bytes")
             self.send_header("Content-Length", str(length))
             if status == 206:
@@ -5664,32 +7526,66 @@ class AppHandler(BaseHTTPRequestHandler):
                 self.send_header("Cache-Control", "no-cache")
                 self.send_header("Content-Length", str(len(rewritten)))
                 self.end_headers()
-                self.wfile.write(rewritten)
+                if self.command != "HEAD":
+                    self.wfile.write(rewritten)
                 return
+
+            range_hdr = self.headers.get("Range")
+
+            # Wait on any in-flight pre-warm / look-ahead download for this exact segment (eliminates duplicate Segment-0 download)
+            if not range_hdr:
+                inflight_ev = None
+                with _HLS_SEG_LOCK:
+                    inflight_ev = _HLS_INFLIGHT.get(target)
+                if inflight_ev is not None:
+                    inflight_ev.wait(timeout=10)
+
+            # Instant RAM cache hit for pre-warmed & rolling N+1 look-ahead HLS segments (<1ms)
+            cached_seg = _hls_seg_cache_get(target) if not range_hdr else None
+            if cached_seg is not None:
+                _schedule_hls_lookahead(target, 2)
+                c_ctype, c_data = cached_seg
+                self.send_response(200)
+                self.send_header("Content-Type", c_ctype)
+                self.send_header("Cache-Control", "public, max-age=600")
+                self.send_header("X-Cache", "HIT")
+                self.send_header("Content-Length", str(len(c_data)))
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(c_data)
+                return
+
+            # Kick off N+1 / N+2 rolling look-ahead immediately even on a cold segment!
+            _schedule_hls_lookahead(target, 2)
 
             # If an OS HTTP/HTTPS proxy is active, stream through it so phncdn.com sees the same IP as pornhub.com
             px_op = _get_system_proxy_opener()
             if px_op is not None:
-                px_req = urllib.request.Request(
-                    target,
-                    headers={
-                        "User-Agent": USER_AGENT,
-                        "Referer": "https://www.pornhub.com/",
-                        "Accept-Encoding": "identity",
-                    },
-                )
+                px_hdrs = {
+                    "User-Agent": USER_AGENT,
+                    "Referer": "https://www.pornhub.com/",
+                    "Accept-Encoding": "identity",
+                }
+                if range_hdr:
+                    px_hdrs["Range"] = range_hdr
+                px_req = urllib.request.Request(target, headers=px_hdrs)
                 with px_op.open(px_req, timeout=16) as resp:
                     ctype = (resp.headers.get("Content-Type") or "video/mp2t").lower()
                     clen = resp.headers.get("Content-Length")
-                    self.send_response(200)
+                    crange = resp.headers.get("Content-Range")
+                    self.send_response(resp.status or 200)
                     self.send_header("Content-Type", ctype)
                     self.send_header("Cache-Control", "public, max-age=600")
+                    if crange:
+                        self.send_header("Content-Range", crange)
                     if clen:
                         self.send_header("Content-Length", clen)
                     else:
                         self.send_header("Connection", "close")
                         self.close_connection = True
                     self.end_headers()
+                    if self.command == "HEAD":
+                        return
                     while True:
                         chunk = resp.read(65536)
                         if not chunk:
@@ -5699,6 +7595,7 @@ class AppHandler(BaseHTTPRequestHandler):
 
             # Stream HLS .ts / .m4s media segments in 64 KB chunks directly off warm Keep-Alive sockets
             cur_url = target
+            headers_sent = False
             for _hop in range(4):
                 sp = urllib.parse.urlsplit(cur_url)
                 scheme = (sp.scheme or "https").lower()
@@ -5708,29 +7605,56 @@ class AppHandler(BaseHTTPRequestHandler):
 
                 last_exc = None
                 redirect_to = None
-                for attempt in range(3):
-                    conn, was_reused = _ka_checkout(scheme, host, port, 14)
+                fresh_attempt = 0
+                force_sys_dns = False
+                tried_sys_dns_fallback = False
+                for _iter in range(19):
+                    conn, was_reused = _ka_checkout(scheme, host, port, 14, force_system_dns=force_sys_dns)
+                    used_doh_conn = bool(getattr(conn, "_used_doh", False))
                     try:
-                        conn.request(
-                            "GET",
-                            path_q,
-                            headers={
-                                "User-Agent": USER_AGENT,
-                                "Referer": "https://www.pornhub.com/",
-                                "Accept-Encoding": "identity",
-                                "Connection": "keep-alive",
-                            },
-                        )
+                        seg_req_hdrs = {
+                            "User-Agent": USER_AGENT,
+                            "Referer": "https://www.pornhub.com/",
+                            "Accept-Encoding": "identity",
+                            "Connection": "keep-alive",
+                        }
+                        if range_hdr:
+                            seg_req_hdrs["Range"] = range_hdr
+                        conn.request("GET", path_q, headers=seg_req_hdrs)
                         resp = conn.getresponse()
                         status = resp.status
                         rhdrs = {k.lower(): v for k, v in resp.getheaders()}
+                        if status == 408 and (was_reused or fresh_attempt < 2):
+                            try:
+                                conn.close()
+                            except Exception:
+                                pass
+                            if not was_reused:
+                                fresh_attempt += 1
+                            continue
+                        if (
+                            status in (474, 403)
+                            and used_doh_conn
+                            and _is_phncdn_host(host)
+                            and not tried_sys_dns_fallback
+                        ):
+                            resp.read()
+                            conn.close()
+                            tried_sys_dns_fallback = True
+                            force_sys_dns = True
+                            continue
+                        if force_sys_dns and status < 400 and _is_phncdn_host(host):
+                            _mark_cdn_prefer_system_dns(host)
                         if status in (301, 302, 303, 307, 308) and rhdrs.get("location"):
                             resp.read()
                             if "close" not in rhdrs.get("connection", "").lower() and not resp.will_close:
                                 _ka_checkin(scheme, host, port, conn)
                             else:
                                 conn.close()
-                            redirect_to = urllib.parse.urljoin(cur_url, rhdrs["location"])
+                            nxt_u = urllib.parse.urljoin(cur_url, rhdrs["location"])
+                            if not is_allowed_media_host(nxt_u):
+                                return self.send_json({"error": "Disallowed redirect host"}, status=400)
+                            redirect_to = nxt_u
                             last_exc = None
                             break
                         if status >= 400:
@@ -5740,25 +7664,42 @@ class AppHandler(BaseHTTPRequestHandler):
 
                         ctype = (rhdrs.get("content-type") or "video/mp2t").lower()
                         clen = rhdrs.get("content-length")
-                        self.send_response(200)
+                        crange = rhdrs.get("content-range")
+                        self.send_response(status)
                         self.send_header("Content-Type", ctype)
                         self.send_header("Cache-Control", "public, max-age=600")
+                        if crange:
+                            self.send_header("Content-Range", crange)
                         if clen:
                             self.send_header("Content-Length", clen)
                         else:
                             self.send_header("Connection", "close")
                             self.close_connection = True
                         self.end_headers()
+                        headers_sent = True
+
+                        if self.command == "HEAD":
+                            conn.close()
+                            return
 
                         stream_completed = False
+                        buf_chunks = []
+                        buf_size = 0
                         try:
                             while True:
                                 chunk = resp.read(65536)
                                 if not chunk:
                                     stream_completed = True
                                     break
+                                if not range_hdr and buf_size <= _HLS_SEG_SINGLE_MAX_BYTES:
+                                    buf_chunks.append(chunk)
+                                    buf_size += len(chunk)
                                 self.wfile.write(chunk)
                         finally:
+                            if not stream_completed:
+                                self.close_connection = True
+                            if stream_completed and not range_hdr and buf_chunks and buf_size <= _HLS_SEG_SINGLE_MAX_BYTES:
+                                _hls_seg_cache_put(target, ctype, b"".join(buf_chunks))
                             if stream_completed and "close" not in rhdrs.get("connection", "").lower() and not resp.will_close:
                                 _ka_checkin(scheme, host, port, conn)
                             else:
@@ -5768,6 +7709,7 @@ class AppHandler(BaseHTTPRequestHandler):
                                     pass
                         return
                     except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                        self.close_connection = True
                         try:
                             conn.close()
                         except Exception:
@@ -5779,10 +7721,15 @@ class AppHandler(BaseHTTPRequestHandler):
                             conn.close()
                         except Exception:
                             pass
-                        if not was_reused and attempt >= 2:
+                        if headers_sent:
+                            self.close_connection = True
+                            return
+                        if was_reused:
+                            continue
+                        if fresh_attempt >= 2:
                             break
-                        if not was_reused:
-                            time.sleep(0.2 * (attempt + 1))
+                        fresh_attempt += 1
+                        time.sleep(0.2 * fresh_attempt)
 
                 if redirect_to:
                     cur_url = redirect_to
@@ -5854,6 +7801,7 @@ class AppHandler(BaseHTTPRequestHandler):
 
         # Direct Keep-Alive pooled streaming (instant card hover previews & rapid MP4 Range seeks!)
         cur_url = target
+        headers_sent = False
         try:
             for _hop in range(4):
                 sp = urllib.parse.urlsplit(cur_url)
@@ -5873,20 +7821,48 @@ class AppHandler(BaseHTTPRequestHandler):
 
                 last_exc = None
                 redirect_to = None
-                for attempt in range(3):
-                    conn, was_reused = _ka_checkout(scheme, host, port, 16)
+                fresh_attempt = 0
+                force_sys_dns = False
+                tried_sys_dns_fallback = False
+                for _iter in range(19):
+                    conn, was_reused = _ka_checkout(scheme, host, port, 16, force_system_dns=force_sys_dns)
+                    used_doh_conn = bool(getattr(conn, "_used_doh", False))
                     try:
                         conn.request("GET", path_q, headers=req_hdrs)
                         resp = conn.getresponse()
                         status = resp.status
                         rhdrs = {k.lower(): v for k, v in resp.getheaders()}
+                        if status == 408 and (was_reused or fresh_attempt < 2):
+                            try:
+                                conn.close()
+                            except Exception:
+                                pass
+                            if not was_reused:
+                                fresh_attempt += 1
+                            continue
+                        if (
+                            status in (474, 403)
+                            and used_doh_conn
+                            and _is_phncdn_host(host)
+                            and not tried_sys_dns_fallback
+                        ):
+                            resp.read()
+                            conn.close()
+                            tried_sys_dns_fallback = True
+                            force_sys_dns = True
+                            continue
+                        if force_sys_dns and status < 400 and _is_phncdn_host(host):
+                            _mark_cdn_prefer_system_dns(host)
                         if status in (301, 302, 303, 307, 308) and rhdrs.get("location"):
                             resp.read()
                             if "close" not in rhdrs.get("connection", "").lower() and not resp.will_close:
                                 _ka_checkin(scheme, host, port, conn)
                             else:
                                 conn.close()
-                            redirect_to = urllib.parse.urljoin(cur_url, rhdrs["location"])
+                            nxt_u = urllib.parse.urljoin(cur_url, rhdrs["location"])
+                            if not is_allowed_media_host(nxt_u):
+                                return self.send_json({"error": "Disallowed redirect host"}, status=400)
+                            redirect_to = nxt_u
                             last_exc = None
                             break
                         if status >= 400:
@@ -5914,6 +7890,7 @@ class AppHandler(BaseHTTPRequestHandler):
                             safe_name = re.sub(r'[^a-zA-Z0-9._ ()-]', "_", download_name)[:95]
                             self.send_header("Content-Disposition", f'attachment; filename="{safe_name}.mp4"')
                         self.end_headers()
+                        headers_sent = True
 
                         if self.command == "HEAD":
                             conn.close()
@@ -5928,6 +7905,8 @@ class AppHandler(BaseHTTPRequestHandler):
                                     break
                                 self.wfile.write(chunk)
                         finally:
+                            if not stream_completed:
+                                self.close_connection = True
                             if stream_completed and "close" not in rhdrs.get("connection", "").lower() and not resp.will_close:
                                 _ka_checkin(scheme, host, port, conn)
                             else:
@@ -5937,6 +7916,7 @@ class AppHandler(BaseHTTPRequestHandler):
                                     pass
                         return
                     except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                        self.close_connection = True
                         try:
                             conn.close()
                         except Exception:
@@ -5948,10 +7928,15 @@ class AppHandler(BaseHTTPRequestHandler):
                             conn.close()
                         except Exception:
                             pass
-                        if not was_reused and attempt >= 2:
+                        if headers_sent:
+                            self.close_connection = True
+                            return
+                        if was_reused:
+                            continue
+                        if fresh_attempt >= 2:
                             break
-                        if not was_reused:
-                            time.sleep(0.2 * (attempt + 1))
+                        fresh_attempt += 1
+                        time.sleep(0.2 * fresh_attempt)
 
                 if redirect_to:
                     cur_url = redirect_to
@@ -5989,12 +7974,19 @@ class AppHandler(BaseHTTPRequestHandler):
                     out_f.write(chunk)
                     remaining -= len(chunk)
 
+            if remaining > 0:
+                try:
+                    os.remove(staged_path)
+                except OSError:
+                    pass
+                return self.send_json({"error": "Upload interrupted before completion"}, status=400)
+
             probe = _probe_video_file(staged_path)
             probe["filename"] = orig_base
             probe["suggested_title"] = _clean_title_from_filename(orig_base)
-            vk_m = _VIEWKEY_FILENAME_RE.search(orig_base)
-            if vk_m:
-                probe["guessed_viewkey"] = vk_m.group(1)
+            vk_str = _match_filename_viewkey(orig_base)
+            if vk_str:
+                probe["guessed_viewkey"] = vk_str
 
             return self.send_json({
                 "ok": True,
@@ -6008,10 +8000,16 @@ class AppHandler(BaseHTTPRequestHandler):
             return self.send_json({"error": str(exc)}, status=500)
 
     def do_POST(self):
+        if not self._is_trusted_local_request():
+            return self.send_json({"error": "Cross-site POST request blocked"}, status=403)
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
         if path == "/api/library/upload_temp":
             return self.handle_library_upload_temp(urllib.parse.parse_qs(parsed.query))
+
+        ctype_hdr = (self.headers.get("Content-Type") or "").lower()
+        if ctype_hdr and "application/json" not in ctype_hdr:
+            return self.send_json({"error": "Content-Type must be application/json"}, status=415)
 
         try:
             payload = self.read_json_body()
@@ -6021,13 +8019,26 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/downloads/start":
             try:
                 job = start_turbo_download(payload)
-                return self.send_json({"ok": True, "job": job})
+                already = bool(job.pop("_already_exists", False)) if isinstance(job, dict) else False
+                return self.send_json({"ok": True, "already_exists": already, "job": job})
             except Exception as exc:
+                record_server_error(path, exc, 500)
                 return self.send_json({"error": str(exc)}, status=500)
 
         if path == "/api/downloads/cancel":
             jid = str(payload.get("job_id") or "")
             return self.send_json(cancel_turbo_download(jid))
+
+        if path == "/api/downloads/pause":
+            jid = str(payload.get("job_id") or "")
+            return self.send_json(pause_turbo_download(jid))
+
+        if path == "/api/downloads/resume":
+            jid = str(payload.get("job_id") or "")
+            return self.send_json(resume_turbo_download(jid))
+
+        if path == "/api/downloads/config":
+            return self.send_json({"ok": True, "config": update_download_config(payload)})
 
         if path == "/api/downloads/delete":
             fname = str(payload.get("filename") or "")
@@ -6077,6 +8088,8 @@ class AppHandler(BaseHTTPRequestHandler):
                 return self.send_json({
                     "ok": True,
                     "doh_enabled": bool(cfg.get("doh_enabled")),
+                    "dpi_bypass": bool(cfg.get("dpi_bypass")),
+                    "custom_proxy": str(cfg.get("custom_proxy") or ""),
                     "swr_enabled": bool(cfg.get("swr_feed_cache", True)),
                     "config": cfg,
                 })
@@ -6085,7 +8098,33 @@ class AppHandler(BaseHTTPRequestHandler):
 
         if path == "/api/self_update":
             try:
-                return self.send_json(perform_desktop_self_update())
+                res = perform_desktop_self_update()
+                self.send_json(res)
+                if res.get("restart_recommended") and not IS_ANDROID:
+                    def _hot_restart_proc():
+                        time.sleep(0.35)
+                        try:
+                            self.server.shutdown()
+                            self.server.server_close()
+                        except Exception:
+                            pass
+                        try:
+                            spawn_kw = {}
+                            if os.name == "nt":
+                                spawn_kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+                            subprocess.Popen(
+                                [sys.executable, os.path.join(BASE_DIR, "server.py")],
+                                cwd=BASE_DIR,
+                                stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,
+                                **spawn_kw,
+                            )
+                        except Exception:
+                            pass
+                        os._exit(0)
+                    threading.Thread(target=_hot_restart_proc, daemon=True).start()
+                return
             except Exception as exc:
                 record_server_error(path, exc, 500)
                 return self.send_json({"error": str(exc)}, status=500)
@@ -6115,7 +8154,10 @@ class AppHandler(BaseHTTPRequestHandler):
                 return self.send_json({"error": str(exc)}, status=400)
 
         if path == "/api/library/cleanup_staging":
-            return self.send_json(_cleanup_old_staging_files(force_all=True))
+            target_p = str(payload.get("path") or "").strip()
+            return self.send_json(
+                _cleanup_old_staging_files(force_all=not bool(target_p), target_path=target_p)
+            )
 
         if path == "/api/library/probe_path":
             raw_p = str(payload.get("path") or "").strip().strip('"')
@@ -6232,6 +8274,8 @@ class AppHandler(BaseHTTPRequestHandler):
                 "ai_available": ai_tools_ready(),
                 "ai_modes": available_ai_modes(),
                 "doh_enabled": bool(ncfg.get("doh_enabled")),
+                "dpi_bypass": bool(ncfg.get("dpi_bypass")),
+                "custom_proxy": str(ncfg.get("custom_proxy") or ""),
                 "swr_enabled": bool(ncfg.get("swr_feed_cache", True)),
                 "net_config": ncfg,
             })
@@ -6241,6 +8285,8 @@ class AppHandler(BaseHTTPRequestHandler):
             return self.send_json({
                 "ok": True,
                 "doh_enabled": bool(ncfg.get("doh_enabled")),
+                "dpi_bypass": bool(ncfg.get("dpi_bypass")),
+                "custom_proxy": str(ncfg.get("custom_proxy") or ""),
                 "swr_enabled": bool(ncfg.get("swr_feed_cache", True)),
                 "config": ncfg,
             })
@@ -6263,8 +8309,9 @@ class AppHandler(BaseHTTPRequestHandler):
 
         if path == "/api/hd_thumbs":
             raw_ids = (qs.get("ids", [""])[0] or "").split(",")
+            force_ref = qs.get("refresh", ["0"])[0] == "1"
             try:
-                return self.send_json(resolve_hd_thumbnails(raw_ids))
+                return self.send_json(resolve_hd_thumbnails(raw_ids, force_refresh=force_ref))
             except Exception as exc:
                 return self.send_json({"ok": False, "thumbs": {}, "error": str(exc)})
 
@@ -6279,6 +8326,17 @@ class AppHandler(BaseHTTPRequestHandler):
             force_live = qs.get("live", ["0"])[0] == "1"
             try:
                 return self.send_json(get_hottest_videos(page=page, cc=cc, allow_swr=allow_swr, force_live=force_live))
+            except Exception as exc:
+                record_server_error(path, exc, 502)
+                return self.send_json({"error": str(exc)}, status=502)
+
+        if path == "/api/shorties":
+            seen_raw = qs.get("seen", [""])[0]
+            seen_ids = [s.strip() for s in seen_raw.split(",") if s.strip()] if seen_raw else []
+            count = _safe_int(qs.get("count", ["10"])[0], 10, 4, 20)
+            pref_q = _safe_int(qs.get("pref_q", ["0"])[0], 0, 0, 4320)
+            try:
+                return self.send_json(get_shorties_feed(seen_ids=seen_ids, count=count, pref_q=pref_q))
             except Exception as exc:
                 record_server_error(path, exc, 502)
                 return self.send_json({"error": str(exc)}, status=502)
@@ -6319,8 +8377,9 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/video":
             vid = qs.get("id", [""])[0]
             force_ref = qs.get("refresh", ["0"])[0] == "1"
+            pref_q = _safe_int(qs.get("pref_q", ["0"])[0], 0, 0, 4320)
             try:
-                res = get_video_watch_details(vid, force_refresh=force_ref)
+                res = get_video_watch_details(vid, force_refresh=force_ref, pref_q=pref_q)
                 # Strip internal _raw_mp4_map before sending to client
                 public_res = {k: v for k, v in res.items() if not k.startswith("_")}
                 public_streams = {
@@ -6382,9 +8441,12 @@ class AppHandler(BaseHTTPRequestHandler):
 
         if path == "/api/comments":
             vkey = qs.get("vkey", [""])[0]
+            comment_id = (qs.get("comment_id", [""])[0] or "").strip()
             popular = _safe_int(qs.get("popular", ["1"])[0], 1, 0, 1)
             page = _safe_int(qs.get("page", ["1"])[0], 1, 1)
             try:
+                if comment_id:
+                    return self.send_json(get_comment_replies(vkey, comment_id))
                 return self.send_json(get_video_comments(vkey, popular=popular, page=page))
             except Exception as exc:
                 return self.send_json({"error": str(exc)}, status=502)
@@ -6484,6 +8546,45 @@ class AppHandler(BaseHTTPRequestHandler):
             fname = qs.get("file", [""])[0]
             return self.handle_local_video_stream(fname)
 
+        if path == "/api/local_hls_m3u8":
+            safe = os.path.basename(qs.get("file", [""])[0] or "")
+            fpath = os.path.join(DOWNLOADS_DIR, safe) if safe else ""
+            if not safe or not os.path.isfile(fpath):
+                return self.send_json({"error": "Local file not found"}, status=404)
+            dur_s = 0
+            try:
+                for ent in load_downloads_index():
+                    if ent.get("filename") == safe:
+                        dur_s = int(ent.get("duration_seconds") or _parse_duration_str_to_sec(ent.get("duration")) or 0)
+                        break
+            except Exception:
+                pass
+            m3u8_bytes = _build_local_mpegts_vod_m3u8(safe, fpath, dur_s).encode("utf-8")
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/vnd.apple.mpegurl")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Content-Length", str(len(m3u8_bytes)))
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(m3u8_bytes)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass
+            return
+
+        if path == "/api/local_part_video":
+            jid = qs.get("job_id", [""])[0]
+            with _DOWNLOAD_LOCK:
+                job = _DOWNLOAD_JOBS.get(jid)
+                p_path = job.get("_part_path") if job else ""
+                f_path = job.get("_final_path") if job else ""
+                contig_b = int(job.get("_contiguous_bytes") or 0) if job else 0
+            has_final = bool(f_path and os.path.isfile(f_path))
+            target_file = f_path if has_final else p_path
+            if not target_file or not os.path.isfile(target_file):
+                return self.send_json({"error": "Partial download file not ready"}, status=404)
+            return self.handle_local_video_stream("", direct_path=target_file, max_readable_bytes=0 if has_final else contig_b)
+
         if path == "/api/hls":
             target = qs.get("url", [""])[0]
             return self.handle_hls_proxy(target)
@@ -6547,13 +8648,16 @@ class AppHandler(BaseHTTPRequestHandler):
                 try:
                     st = os.stat(idx_path)
                     cache_key = f"{APP_VERSION}:{st.st_mtime}:{st.st_size}"
-                    if _INDEX_HTML_CACHE.get("key") != cache_key:
-                        raw_html = open(idx_path, "rb").read()
-                        _INDEX_HTML_CACHE["key"] = cache_key
-                        _INDEX_HTML_CACHE["raw"] = raw_html
-                        _INDEX_HTML_CACHE["gz"] = gzip.compress(raw_html, compresslevel=5)
-                        _INDEX_HTML_CACHE["etag"] = f'W/"{APP_VERSION}-{int(st.st_mtime)}-{len(raw_html)}"'
-                    etag = _INDEX_HTML_CACHE["etag"]
+                    with _CACHE_LOCK:
+                        if _INDEX_HTML_CACHE.get("key") != cache_key or not _INDEX_HTML_CACHE.get("raw"):
+                            raw_html = open(idx_path, "rb").read()
+                            _INDEX_HTML_CACHE["key"] = cache_key
+                            _INDEX_HTML_CACHE["raw"] = raw_html
+                            _INDEX_HTML_CACHE["gz"] = gzip.compress(raw_html, compresslevel=5)
+                            _INDEX_HTML_CACHE["etag"] = f'W/"{APP_VERSION}-{int(st.st_mtime)}-{len(raw_html)}"'
+                        etag = _INDEX_HTML_CACHE["etag"]
+                        gz_html = _INDEX_HTML_CACHE["gz"]
+                        plain_html = _INDEX_HTML_CACHE["raw"]
                     if self.headers.get("If-None-Match") == etag:
                         self.send_response(304)
                         self.send_header("ETag", etag)
@@ -6561,7 +8665,7 @@ class AppHandler(BaseHTTPRequestHandler):
                         self.end_headers()
                         return
                     use_gz = "gzip" in (self.headers.get("Accept-Encoding") or "").lower()
-                    payload = _INDEX_HTML_CACHE["gz"] if use_gz else _INDEX_HTML_CACHE["raw"]
+                    payload = gz_html if use_gz else plain_html
                     self.send_response(200)
                     self.send_header("Content-Type", "text/html; charset=utf-8")
                     self.send_header("ETag", etag)
@@ -6649,10 +8753,13 @@ _EMBEDDED_LOCK = threading.Lock()
 def start_embedded_server(data_dir="", port=8765):
     """Start the local HTTP server on a background daemon thread (used by Android APK)."""
     global _EMBEDDED_SERVER, PORT, DATA_DIR, IS_ANDROID, DOWNLOADS_DIR, DOWNLOADS_INDEX_PATH, TOOLS_DIR
+    global _HLS_SEG_CACHE_MAX_BYTES, _HLS_SEG_SINGLE_MAX_BYTES
     with _EMBEDDED_LOCK:
         if _EMBEDDED_SERVER is not None:
             return PORT
         IS_ANDROID = True
+        _HLS_SEG_CACHE_MAX_BYTES = 28 * 1024 * 1024
+        _HLS_SEG_SINGLE_MAX_BYTES = 12 * 1024 * 1024
         PORT = int(port)
         if data_dir:
             os.environ["PHE_DATA_DIR"] = str(data_dir)
@@ -6661,9 +8768,11 @@ def start_embedded_server(data_dir="", port=8765):
             DOWNLOADS_INDEX_PATH = os.path.join(DOWNLOADS_DIR, "downloads_index.json")
             TOOLS_DIR = os.path.join(DATA_DIR, "tools")
         os.makedirs(DOWNLOADS_DIR, exist_ok=True)
+        _restore_unfinished_downloads_on_boot()
         srv = ExclusiveThreadingHTTPServer(("127.0.0.1", PORT), AppHandler)
         t = threading.Thread(target=srv.serve_forever, name="PHExplorerServer", daemon=True)
         t.start()
+        threading.Thread(target=_prewarm_origin_tls, daemon=True).start()
         _EMBEDDED_SERVER = srv
         return PORT
 
@@ -6678,7 +8787,7 @@ def _reclaim_local_port(port):
         req = urllib.request.Request(
             f"http://127.0.0.1:{port}/api/shutdown",
             data=b"{}",
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{port}"},
             method="POST",
         )
         urllib.request.urlopen(req, timeout=1.5).read()
@@ -6691,11 +8800,13 @@ def _reclaim_local_port(port):
             return
     if os.name == "nt":
         try:
-            out = subprocess.check_output(
+            proc_ns = subprocess.run(
                 ["netstat", "-ano", "-p", "tcp"],
                 text=True,
+                timeout=4,
                 **_quiet_subprocess_kwargs(),
             )
+            out = proc_ns.stdout or ""
             my_pid = os.getpid()
             for line in out.splitlines():
                 if f"127.0.0.1:{port}" in line and "LISTENING" in line:
@@ -6703,6 +8814,7 @@ def _reclaim_local_port(port):
                     if pid != my_pid and pid > 0:
                         subprocess.run(
                             ["taskkill", "/PID", str(pid), "/F"],
+                            timeout=4,
                             **_quiet_subprocess_kwargs(),
                         )
             time.sleep(0.4)
@@ -6712,8 +8824,9 @@ def _reclaim_local_port(port):
 
 if __name__ == "__main__":
     os.chdir(BASE_DIR)
-    _cleanup_old_staging_files()
     _reclaim_local_port(PORT)
+    _cleanup_old_staging_files()
+    _restore_unfinished_downloads_on_boot()
     server = None
     for _attempt in range(12):
         try:
@@ -6725,6 +8838,7 @@ if __name__ == "__main__":
         server = ExclusiveThreadingHTTPServer(("127.0.0.1", PORT), AppHandler)
     url_str = f"http://127.0.0.1:{PORT}"
     print(f"Serving PH-Explorer v{APP_VERSION} at {url_str}", flush=True)
+    threading.Thread(target=_prewarm_origin_tls, daemon=True).start()
     if "--open-browser" in sys.argv:
         threading.Timer(0.15, lambda: webbrowser.open(url_str)).start()
     try:

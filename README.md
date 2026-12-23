@@ -5,7 +5,7 @@
 <br />
 
 [![Desktop ZIP](https://img.shields.io/badge/Desktop%20(Win%2FMac%2FLinux)-Download%20ZIP-0078D4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Ultron20U/PH-Explorer/releases/latest/download/PH-Explorer-Desktop.zip)
-[![Android APK](https://img.shields.io/badge/Android%20APK-Download%20v1.7.1-3DDC84?style=for-the-badge&logo=android&logoColor=black)](https://github.com/Ultron20U/PH-Explorer/releases/latest/download/PH-Explorer-Android.apk)
+[![Android APK](https://img.shields.io/badge/Android%20APK-Download%20v1.8.0-3DDC84?style=for-the-badge&logo=android&logoColor=black)](https://github.com/Ultron20U/PH-Explorer/releases/latest/download/PH-Explorer-Android.apk)
 [![Total Downloads](https://img.shields.io/github/downloads/Ultron20U/PH-Explorer/total?style=for-the-badge&logo=github&label=Total%20Downloads&color=FF9900)](https://github.com/Ultron20U/PH-Explorer/releases/latest)
 [![GitHub Stars](https://img.shields.io/github/stars/Ultron20U/PH-Explorer?style=for-the-badge&logo=github&color=FFB84D)](https://github.com/Ultron20U/PH-Explorer/stargazers)
 [![Anonymous Feedback](https://img.shields.io/badge/Feedback-100%25%20Anonymous%20Form-8B5CF6?style=for-the-badge)](https://forms.gle/uM6TshWm4QYj7kRDA)
@@ -71,11 +71,14 @@ Toggle **CC** (or press <kbd>C</kbd>) on *any* streaming or downloaded video:
 - **Parallel Range-Chunk Engine** — Splits MP4 files into concurrent HTTP `Range` segments across worker threads to saturate your connection, displaying live MB/s throughput, progress bars, and instant cancellation.
 - **Built-In Offline Library** — Downloaded videos are indexed in `Downloads/downloads_index.json` and playable completely offline through the local `HTTP 206` range server—with full scrub preview and local AI subtitle support.
 
-### 4. Full Discovery, Search & Performer Feeds
+### 4. Full Discovery, Vertical Shorties Theater, Search & Performer Feeds
+- **Vertical Shorties Theater (`<50ms` Pre-Warmed Instant Start)** — Dedicated full-height Shorties feed with manifest + first-segment RAM pre-warming, PC mouse-wheel snap polish, click-to-switch quality pill (honoring your Preferred Quality setting), double-tap Favorites, and 1-click Turbo Download.
+- **Built-In Anti-DPI Network Shield + DoH ISP Bypass** — 1-click **Shield** button in the top bar combines encrypted `1.1.1.1` / `8.8.8.8` DNS-over-HTTPS with pure-stdlib TLS `ClientHello` SNI record fragmentation to bypass ISP DNS & DPI packet blocks at full native download speed without a VPN (plus optional custom HTTP proxy support).
+- **Floating Mini-Player, Up Next Queue, Continue Watching & Sleep Timer** — Keep watching in a draggable Mini-Player while browsing, build an **Up Next** queue from any video card menu, pick up right where you left off on the toggleable **Continue Watching** shelf, and set an editable **Sleep Timer**.
 - **Regional & Global Feeds** — Browse *Hottest* videos in your auto-detected region, switch between 15+ countries (`US`, `GB`, `DE`, `FR`, `JP`, `BR`, `CA`, etc.), or view *Worldwide* trending feeds.
-- **Dual-Mode Search & Live Autocomplete** — Instant client-side page filtering or full upstream search with sorting (`Featured`, `Most Viewed`, `Top Rated`, `Newest`, `Longest`), related query chips, and live search/pornstar autocomplete.
+- **Dual-Mode Search, Time-Period Filters & Live Autocomplete** — Instant client-side page filtering or full upstream search with sorting (`Featured`, `Most Viewed`, `Top Rated`, `Newest`, `Longest`), time-period filters (`All Time`, `Today`, `This Week`, `This Month`, `This Year`), smart prefix/hyphen fallback, and live autocomplete.
 - **Dedicated Performer & Channel Profiles** — Click any pornstar, model, or channel badge to browse their full profile banner, avatar, verified status, stats, and sortable Pornhub catalog without leaving the app.
-- **Threaded Comments with PFPs & Verified Badges** — Read Popular or Newest Pornhub comments and nested reply threads complete with user profile pictures, verified model/partner checkmarks, and clickable `mm:ss` timestamps.
+- **Threaded Comments with Expandable Reply Chains & Clean Timestamps** — Read Popular or Newest Pornhub comments and full expandable reply threads (`Load more replies`) with user avatars, verified badges, and clean clickable `mm:ss` timestamps.
 
 ### 5. Double-`Esc` *"Chores"* Boss-Key Stealth Mode
 - Press <kbd>Esc</kbd> **twice rapidly** from anywhere in the app to instantly pause playback, mute media, swap the browser tab title, and replace the entire interface with a clean, interactive **Household Chores Checklist**.
