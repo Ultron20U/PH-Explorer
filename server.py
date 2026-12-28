@@ -20,6 +20,7 @@ Endpoints:
   - GET  /api/thumb            : Thumbnail image proxy fallback
 """
 
+import base64
 import gzip
 import hashlib
 import html as html_lib
@@ -53,7 +54,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(os.environ.get("PORT", "8765"))
-APP_VERSION = "1.8.0"
+APP_VERSION = "1.8.1"
 GITHUB_REPO = "Ultron20U/PH-Explorer"
 GITHUB_LATEST_RELEASE_URL = f"https://github.com/{GITHUB_REPO}/releases/latest"
 SUPPORT_RELAY_URL = (
@@ -1246,7 +1247,7 @@ def normalize_api_video(v, listing_hint=None):
         "id": vid,
         "title": title,
         "thumbnail": thumb,
-        "preview_video": listing_hint.get("preview_video") or "",
+        "preview_video": listing_hint.get("preview_video") or _get_cached_preview_url(vid) or "",
         "duration": duration,
         "duration_seconds": parse_duration_seconds(duration),
         "stars": stars,
@@ -1316,12 +1317,15 @@ def extract_listing_items_from_ul(ul_html):
                 uploader_path = sanitize_profile_path(href_m.group(1))
             uploader_verified, uploader_badge = extract_verified_badge(u_inner)
 
+        preview_u = html_lib.unescape(preview_m.group(1)).strip() if preview_m else ""
+        if vkey and preview_u:
+            _record_preview_url(vkey, preview_u)
         items.append(
             {
                 "id": vkey,
                 "title": html_lib.unescape(title_m.group(1)).strip() if title_m else "",
                 "thumb": html_lib.unescape(thumb_m.group(1)).strip() if thumb_m else "",
-                "preview_video": html_lib.unescape(preview_m.group(1)).strip() if preview_m else "",
+                "preview_video": preview_u,
                 "duration": dur_m.group(1).strip() if dur_m else "",
                 "uploader": uploader,
                 "uploader_path": uploader_path,
@@ -1552,9 +1556,14 @@ def _normalize_ph_search_query(raw_query, strip_all_punct=False):
     return s
 
 
-def search_videos(query, ordering="relevant", period="alltime", page=1):
+def search_videos(query, ordering="relevant", period="alltime", page=1, _skip_taste=False):
     page = max(1, int(page))
     q = (query or "").strip()
+    if page == 1 and q and not _skip_taste:
+        try:
+            record_taste_signal("search", {"query": q})
+        except Exception:
+            pass
 
     order_map = {
         "relevant": "",
@@ -2679,6 +2688,10 @@ def get_video_watch_details(vkey, force_refresh=False, pref_q=0):
         target_m3u8 = _pick_preferred_raw_hls(raw_hls_map, pref_q)
         if target_m3u8:
             threading.Thread(target=_prewarm_hls_manifest, args=(target_m3u8, 1, pref_q), daemon=True).start()
+    try:
+        record_taste_signal("watch", video_info)
+    except Exception:
+        pass
     return result
 
 
@@ -3682,6 +3695,15 @@ def _restore_unfinished_downloads_on_boot():
 def _finalize_completed_download(job, final_path, vinfo):
     _remove_job_sidecars(job.get("_part_path") or "", remove_part=False)
     total_bytes = os.path.getsize(final_path)
+    local_th = _cache_remote_thumb_locally(
+        job["filename"],
+        thumb_url=vinfo.get("poster") or vinfo.get("thumbnail") or "",
+        vkey=vinfo.get("id") or "",
+    )
+    if not local_th:
+        dur_hint = int(vinfo.get("duration_seconds") or _parse_duration_str_to_sec(vinfo.get("duration")) or 0)
+        local_th = _extract_local_video_thumb(final_path, job["filename"], dur_hint)
+    final_thumb = local_th or vinfo.get("thumbnail") or ""
     with _DOWNLOAD_LOCK:
         job["status"] = "completed"
         job["percent"] = 100.0
@@ -3702,7 +3724,7 @@ def _finalize_completed_download(job, final_path, vinfo):
                 "duration": vinfo.get("duration") or "",
                 "duration_seconds": int(vinfo.get("duration_seconds") or (prev_e or {}).get("duration_seconds") or 0),
                 "progress_sec": int((prev_e or {}).get("progress_sec") or 0),
-                "thumbnail": vinfo.get("thumbnail") or "",
+                "thumbnail": final_thumb,
                 "uploader": vinfo.get("uploader") or "",
                 "uploader_path": vinfo.get("uploader_path") or "",
                 "stars": vinfo.get("stars") or [],
@@ -5161,6 +5183,10 @@ def import_or_update_library_video(payload):
 
     dur_val = str(meta_in.get("duration") or "").strip() or probe["duration"]
     thumb_val = str(meta_in.get("thumbnail") or "").strip()
+    if (thumb_val.startswith("http") or ph_id) and not thumb_val.startswith("/api/local_thumb"):
+        cached_th = _cache_remote_thumb_locally(dest_fname, thumb_url=thumb_val, vkey=ph_id)
+        if cached_th:
+            thumb_val = cached_th
     if not thumb_val and gen_local_thumb:
         thumb_val = _extract_local_video_thumb(dest_path, dest_fname, probe["duration_seconds"])
 
@@ -5273,6 +5299,128 @@ def _is_thumb_broken_or_empty(thumb_str):
         if not fn or not os.path.isfile(os.path.join(_thumbs_dir(), fn)):
             return True
     return False
+
+
+def _needs_local_thumb_cache(thumb_str):
+    """True when a downloaded video's thumbnail is missing, broken, or still pointing at an expiring remote CDN URL."""
+    t = str(thumb_str or "").strip()
+    if not t:
+        return True
+    if t.startswith("/api/local_thumb"):
+        return _is_thumb_broken_or_empty(t)
+    return True
+
+
+def _cache_remote_thumb_locally(video_filename, thumb_url="", vkey=""):
+    """Download & permanently save a video's thumbnail JPEG into Downloads/.thumbs/ so it works 100% offline forever."""
+    if not video_filename:
+        return ""
+    th_name = _thumb_filename_for_video(video_filename)
+    out_jpg = os.path.join(_thumbs_dir(), th_name)
+    candidates = []
+    vk = _extract_viewkey_any(vkey) or _match_filename_viewkey(video_filename)
+    if vk:
+        try:
+            hd_map = (resolve_hd_thumbnails([vk], force_refresh=False) or {}).get("thumbs") or {}
+            if hd_map.get(vk):
+                candidates.append(hd_map[vk])
+        except Exception:
+            pass
+    clean_u = str(thumb_url or "").strip()
+    if clean_u.startswith(("http://", "https://")) and clean_u not in candidates:
+        candidates.append(clean_u)
+    if vk and not candidates:
+        try:
+            hd_map2 = (resolve_hd_thumbnails([vk], force_refresh=True) or {}).get("thumbs") or {}
+            if hd_map2.get(vk):
+                candidates.append(hd_map2[vk])
+        except Exception:
+            pass
+
+    for u in candidates:
+        try:
+            img_bytes, _ = ka_fetch_bytes(
+                u,
+                headers={"Referer": "https://www.pornhub.com/", "Accept": "image/jpeg,image/webp,image/png,image/*,*/*;q=0.8"},
+                timeout=10,
+                retries=2,
+            )
+            if img_bytes and len(img_bytes) > 600 and (
+                img_bytes.startswith(b"\xff\xd8")
+                or img_bytes.startswith(b"\x89PNG")
+                or b"WEBP" in img_bytes[:16]
+            ):
+                tmp_p = out_jpg + ".tmp"
+                with open(tmp_p, "wb") as out_f:
+                    out_f.write(img_bytes)
+                os.replace(tmp_p, out_jpg)
+                ver = int(os.path.getmtime(out_jpg))
+                return f"/api/local_thumb?file={urllib.parse.quote(th_name, safe='')}&v={ver}"
+        except Exception:
+            continue
+    return ""
+
+
+def heal_local_thumb_for_video(video_filename):
+    """On-demand thumbnail healer for existing Offline Library entries whose remote CDN poster expired."""
+    safe_fn = os.path.basename(str(video_filename or "").strip())
+    if not safe_fn:
+        return ""
+    th_name = _thumb_filename_for_video(safe_fn)
+    th_path = os.path.join(_thumbs_dir(), th_name)
+    if os.path.isfile(th_path) and os.path.getsize(th_path) > 600:
+        ver = int(os.path.getmtime(th_path))
+        local_url = f"/api/local_thumb?file={urllib.parse.quote(th_name, safe='')}&v={ver}"
+    else:
+        entries = load_downloads_index()
+        rec = next((e for e in entries if e.get("filename") == safe_fn), None) or {}
+        vk = _extract_viewkey_any(rec.get("id") or "") or _match_filename_viewkey(safe_fn)
+        local_url = _cache_remote_thumb_locally(safe_fn, thumb_url=rec.get("thumbnail") or "", vkey=vk)
+        if not local_url:
+            fpath = os.path.join(DOWNLOADS_DIR, safe_fn)
+            dur_s = int(rec.get("duration_seconds") or _parse_duration_str_to_sec(rec.get("duration")) or 0)
+            local_url = _extract_local_video_thumb(fpath, safe_fn, dur_s)
+    if local_url:
+        with _DOWNLOAD_LOCK:
+            entries = load_downloads_index()
+            changed = False
+            for e in entries:
+                if e.get("filename") == safe_fn and e.get("thumbnail") != local_url:
+                    e["thumbnail"] = local_url
+                    changed = True
+            if changed:
+                save_downloads_index(entries)
+    return th_path if (local_url and os.path.isfile(th_path)) else ""
+
+
+def save_library_canvas_thumb(payload):
+    """Save a client-captured <video> canvas JPEG thumbnail (works 100% offline even on Android without FFmpeg)."""
+    safe_fn = os.path.basename(str((payload or {}).get("filename") or "").strip())
+    data_url = str((payload or {}).get("data_url") or "").strip()
+    if not safe_fn or "," not in data_url:
+        raise ValueError("Missing filename or image data")
+    raw_b64 = data_url.split(",", 1)[1]
+    img_bytes = base64.b64decode(raw_b64)
+    if len(img_bytes) < 400 or len(img_bytes) > 4 * 1024 * 1024:
+        raise ValueError("Invalid thumbnail image size")
+    th_name = _thumb_filename_for_video(safe_fn)
+    out_jpg = os.path.join(_thumbs_dir(), th_name)
+    tmp_p = out_jpg + ".tmp"
+    with open(tmp_p, "wb") as f:
+        f.write(img_bytes)
+    os.replace(tmp_p, out_jpg)
+    ver = int(os.path.getmtime(out_jpg))
+    local_url = f"/api/local_thumb?file={urllib.parse.quote(th_name, safe='')}&v={ver}"
+    with _DOWNLOAD_LOCK:
+        entries = load_downloads_index()
+        changed = False
+        for e in entries:
+            if e.get("filename") == safe_fn:
+                e["thumbnail"] = local_url
+                changed = True
+        if changed:
+            save_downloads_index(entries)
+    return {"ok": True, "thumbnail": local_url}
 
 
 def diagnose_offline_library():
@@ -5481,9 +5629,11 @@ def repair_offline_library(options=None):
             if not vk:
                 return None
 
+            need_local_th = _needs_local_thumb_cache(rec["thumbnail"])
             need_ph = (
                 matched_via_search
                 or not rec["thumbnail"]
+                or need_local_th
                 or _looks_like_raw_filename_title(rec["title"], fn)
                 or not rec["stars"]
                 or not rec["tags"]
@@ -5508,8 +5658,9 @@ def repair_offline_library(options=None):
                 rec["id"] = vk
                 if vi.get("title") and (via_search or _looks_like_raw_filename_title(rec["title"], fn) or rec["title"] == _clean_title_from_filename(fn)):
                     rec["title"] = vi["title"]
-                if not rec["thumbnail"] and (vi.get("poster") or vi.get("thumbnail")):
-                    rec["thumbnail"] = vi.get("poster") or vi.get("thumbnail")
+                fresh_remote_th = vi.get("poster") or vi.get("thumbnail") or ""
+                if fresh_remote_th and (not rec["thumbnail"] or _needs_local_thumb_cache(rec["thumbnail"])):
+                    rec["thumbnail"] = fresh_remote_th
                 if not rec["duration"] and vi.get("duration"):
                     rec["duration"] = vi["duration"]
                 if (not rec["uploader"] or rec["uploader"] == "Offline Library") and vi.get("uploader"):
@@ -5524,17 +5675,25 @@ def repair_offline_library(options=None):
                 else:
                     stats["refetched_from_ph"] += 1
 
-    # Generate local frame thumbnails for any videos STILL missing a thumbnail
-    if do_gen_thumbs:
-        for fn in disk_mp4s:
-            rec = records_by_file[fn]
-            if not rec["thumbnail"]:
-                fpath = os.path.join(DOWNLOADS_DIR, fn)
-                dur_s = (probe_cache.get(fn) or {}).get("duration_seconds") or _parse_duration_str_to_sec(rec["duration"])
-                th_url = _extract_local_video_thumb(fpath, fn, dur_s)
-                if th_url:
-                    rec["thumbnail"] = th_url
-                    stats["generated_local_thumbs"] += 1
+    # Permanently cache remote thumbnails locally into Downloads/.thumbs/ (and extract FFmpeg frames if still missing)
+    for fn in disk_mp4s:
+        rec = records_by_file[fn]
+        if _needs_local_thumb_cache(rec["thumbnail"]):
+            vk_cur = _extract_viewkey_any(rec["id"]) or _match_filename_viewkey(fn)
+            cached_th = _cache_remote_thumb_locally(fn, thumb_url=rec["thumbnail"], vkey=vk_cur)
+            if cached_th:
+                rec["thumbnail"] = cached_th
+                stats["generated_local_thumbs"] += 1
+            elif rec["thumbnail"].startswith("http"):
+                # Remote URL is dead/expired — clear it so frame generator or client canvas healer takes over
+                rec["thumbnail"] = ""
+        if do_gen_thumbs and not rec["thumbnail"]:
+            fpath = os.path.join(DOWNLOADS_DIR, fn)
+            dur_s = (probe_cache.get(fn) or {}).get("duration_seconds") or _parse_duration_str_to_sec(rec["duration"])
+            th_url = _extract_local_video_thumb(fpath, fn, dur_s)
+            if th_url:
+                rec["thumbnail"] = th_url
+                stats["generated_local_thumbs"] += 1
 
     final_entries = sorted(records_by_file.values(), key=lambda x: x["completed_at"], reverse=True)
     with _DOWNLOAD_LOCK:
@@ -5542,6 +5701,1916 @@ def repair_offline_library(options=None):
     stats["total_files_indexed"] = len(final_entries)
 
     return {"ok": True, "stats": stats}
+
+
+# ============================================================================
+# v1.8.1: UNIVERSAL CARD PREVIEW RESOLVER, SILENT OTA HOT-PATCH, AI TASTE
+#         PERSONALIZATION ENGINE & DISK-BACKED UI THEME STUDIO
+# ============================================================================
+_PREVIEW_CACHE_LOCK = threading.Lock()
+_PREVIEW_URL_CACHE = OrderedDict()
+
+
+def _record_preview_url(vkey, url):
+    vk = str(vkey or "").strip()
+    u = str(url or "").strip()
+    if not vk or not u.startswith(("http://", "https://")):
+        return
+    with _PREVIEW_CACHE_LOCK:
+        _PREVIEW_URL_CACHE[vk] = (time.time(), u)
+        _PREVIEW_URL_CACHE.move_to_end(vk)
+        while len(_PREVIEW_URL_CACHE) > (300 if IS_ANDROID else 1200):
+            _PREVIEW_URL_CACHE.popitem(last=False)
+
+
+def _get_cached_preview_url(vkey, ttl=5400):
+    vk = str(vkey or "").strip()
+    if not vk:
+        return ""
+    with _PREVIEW_CACHE_LOCK:
+        hit = _PREVIEW_URL_CACHE.get(vk)
+        if hit and (time.time() - hit[0] < ttl):
+            return hit[1]
+    return ""
+
+
+def resolve_video_preview_url(vkey, force_refresh=False):
+    """Resolve a fast, clear highlight-reel mediabook (.webm/.mp4) or lightweight MP4 preview URL for any video card."""
+    vk = re.sub(r"[^a-zA-Z0-9_-]", "", str(vkey or "").strip())
+    if not vk or vk.startswith("local-"):
+        return ""
+    if not force_refresh:
+        cached = _get_cached_preview_url(vk)
+        if cached:
+            return cached
+
+    # 1. Fast HTML search lookup by viewkey — extracts the official multi-scene highlight mediabook
+    try:
+        s_html = http_get_text(
+            f"https://www.pornhub.com/video/search?search={urllib.parse.quote(vk)}",
+            timeout=8,
+        )
+        card_m = re.search(
+            rf'data-video-vkey="{re.escape(vk)}"[^>]*>.*?data-mediabook="([^"]+)"',
+            s_html,
+            re.S,
+        )
+        if not card_m:
+            card_m = re.search(
+                rf'data-mediabook="([^"]+)"[^>]*data-video-vkey="{re.escape(vk)}"',
+                s_html,
+                re.S,
+            )
+        if card_m:
+            mb_u = html_lib.unescape(card_m.group(1)).strip()
+            if mb_u.startswith("http"):
+                _record_preview_url(vk, mb_u)
+                return mb_u
+        for item in extract_listing_items_from_ul(s_html):
+            if item.get("id") == vk and item.get("preview_video"):
+                return item["preview_video"]
+    except Exception:
+        pass
+
+    # 2. Watch page fallback: check scrub preview or lowest-overhead direct MP4 stream
+    try:
+        w = get_video_watch_details(vk)
+        streams = (w or {}).get("streams") or {}
+        scrub_u = str(streams.get("scrub_preview_mp4") or "").strip()
+        if scrub_u.startswith("/api/stream?url="):
+            raw_u = urllib.parse.unquote(scrub_u.split("url=", 1)[1])
+            if raw_u.startswith("http"):
+                _record_preview_url(vk, raw_u)
+                return raw_u
+        raw_mp4 = streams.get("_raw_mp4_map") or {}
+        for q_pref in (480, 720, 240):
+            if raw_mp4.get(q_pref):
+                _record_preview_url(vk, raw_mp4[q_pref])
+                return raw_mp4[q_pref]
+    except Exception:
+        pass
+    return ""
+
+
+# --- SILENT REMOTE OTA HOT-PATCH ENGINE ($0 GitHub ota-hotpatch branch) ---
+_OTA_LOCK = threading.Lock()
+_OTA_BRANCH = "ota-hotpatch"
+_OTA_LAST_CHECK_TS = 0.0
+
+
+def _base_app_version(ver_str=None):
+    raw = str(ver_str or APP_VERSION).strip().lstrip("vV")
+    return re.split(r"[-+]", raw, maxsplit=1)[0].strip()
+
+
+def _ota_dir():
+    d = os.path.join(DATA_DIR, "ota_patch")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _ota_state_path():
+    return os.path.join(_ota_dir(), "ota_state.json")
+
+
+def _load_ota_state_unlocked():
+    p = _ota_state_path()
+    default_st = {
+        "enabled": True,
+        "base_version": _base_app_version(),
+        "applied_patch_id": "",
+        "patch_number": 0,
+        "note": "",
+        "applied_at": 0,
+        "files": [],
+        "pending_server_restart": False,
+    }
+    if os.path.isfile(p):
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                d = json.load(f)
+            if isinstance(d, dict):
+                saved_base = str(d.get("base_version") or "").strip()
+                if saved_base and saved_base != _base_app_version():
+                    for fn in ("index.html", "server.py"):
+                        fp = os.path.join(_ota_dir(), fn)
+                        if os.path.isfile(fp):
+                            try:
+                                os.remove(fp)
+                            except OSError:
+                                pass
+                    default_st["enabled"] = bool(d.get("enabled", True))
+                    _save_ota_state_unlocked(default_st)
+                    return default_st
+                default_st.update({
+                    "enabled": bool(d.get("enabled", True)),
+                    "applied_patch_id": str(d.get("applied_patch_id") or ""),
+                    "patch_number": int(d.get("patch_number") or 0),
+                    "note": str(d.get("note") or ""),
+                    "applied_at": int(d.get("applied_at") or 0),
+                    "files": list(d.get("files") or []),
+                    "pending_server_restart": bool(d.get("pending_server_restart", False)),
+                })
+        except Exception:
+            pass
+    return default_st
+
+
+def _save_ota_state_unlocked(st):
+    p = _ota_state_path()
+    tmp = p + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(st, f, indent=2)
+    os.replace(tmp, p)
+
+
+def _active_index_html_path():
+    """Return OTA hot-patched index.html if active & valid for this base version, else bundled BASE_DIR/index.html."""
+    try:
+        with _OTA_LOCK:
+            st = _load_ota_state_unlocked()
+        if st.get("enabled") and st.get("applied_patch_id"):
+            ota_idx = os.path.join(_ota_dir(), "index.html")
+            if os.path.isfile(ota_idx) and os.path.getsize(ota_idx) > 4096:
+                return ota_idx
+    except Exception:
+        pass
+    return os.path.join(BASE_DIR, "index.html")
+
+
+def get_ota_status():
+    with _OTA_LOCK:
+        st = _load_ota_state_unlocked()
+    return {
+        "ok": True,
+        "enabled": st["enabled"],
+        "app_version": APP_VERSION,
+        "base_version": _base_app_version(),
+        "applied_patch_id": st["applied_patch_id"],
+        "patch_number": st["patch_number"],
+        "note": st["note"],
+        "applied_at": st["applied_at"],
+        "files": st["files"],
+        "pending_server_restart": st["pending_server_restart"],
+        "active_index_ota": _active_index_html_path() != os.path.join(BASE_DIR, "index.html"),
+        "is_master_admin": bool(_official_admin_key()) and not IS_ANDROID,
+    }
+
+
+def set_ota_enabled(enabled):
+    with _OTA_LOCK:
+        st = _load_ota_state_unlocked()
+        st["enabled"] = bool(enabled)
+        _save_ota_state_unlocked(st)
+    with _CACHE_LOCK:
+        _INDEX_HTML_CACHE.clear()
+    return get_ota_status()
+
+
+def reset_local_ota_patches():
+    with _OTA_LOCK:
+        st = _load_ota_state_unlocked()
+        for fn in ("index.html", "server.py", ".boot_crash_guard"):
+            fp = os.path.join(_ota_dir(), fn)
+            if os.path.isfile(fp):
+                try:
+                    os.remove(fp)
+                except OSError:
+                    pass
+        st["applied_patch_id"] = ""
+        st["patch_number"] = 0
+        st["note"] = ""
+        st["applied_at"] = 0
+        st["files"] = []
+        st["pending_server_restart"] = False
+        _save_ota_state_unlocked(st)
+    with _CACHE_LOCK:
+        _INDEX_HTML_CACHE.clear()
+    return get_ota_status()
+
+
+def check_and_apply_ota_hotpatch(force=False):
+    """Silently check GitHub ota-hotpatch branch for verified SHA-256 micro-patches matching current base version."""
+    global _OTA_LAST_CHECK_TS
+    now = time.time()
+    with _OTA_LOCK:
+        st = _load_ota_state_unlocked()
+        if not st.get("enabled") and not force:
+            return {"ok": True, "skipped": True, "reason": "disabled", "status": get_ota_status()}
+        if not force and (now - _OTA_LAST_CHECK_TS < 300):
+            return {"ok": True, "cached": True, "updated": False, "status": get_ota_status()}
+        _OTA_LAST_CHECK_TS = now
+
+    manifest_url = f"https://raw.githubusercontent.com/{GITHUB_REPO}/{_OTA_BRANCH}/manifest.json?t={int(now)}"
+    try:
+        raw_m, _ = ka_fetch_bytes(
+            manifest_url,
+            headers={"User-Agent": f"PH-Explorer/{APP_VERSION}", "Cache-Control": "no-cache"},
+            timeout=8,
+            retries=1,
+        )
+        manifest = json.loads(raw_m.decode("utf-8", "replace"))
+    except urllib.error.HTTPError as he:
+        if he.code == 404:
+            return {"ok": True, "updated": False, "no_channel_yet": True, "status": get_ota_status()}
+        return {"ok": False, "updated": False, "error": f"HTTP {he.code}", "status": get_ota_status()}
+    except Exception as exc:
+        return {"ok": False, "updated": False, "error": str(exc), "status": get_ota_status()}
+
+    if not isinstance(manifest, dict):
+        return {"ok": False, "updated": False, "error": "Invalid OTA manifest"}
+
+    if not manifest.get("active", True):
+        if st.get("applied_patch_id"):
+            reset_local_ota_patches()
+            return {"ok": True, "updated": True, "revoked": True, "reload_ui": True, "status": get_ota_status()}
+        return {"ok": True, "updated": False, "status": get_ota_status()}
+
+    target_base = _base_app_version(manifest.get("target_version") or "")
+    if not target_base or target_base != _base_app_version():
+        return {"ok": True, "updated": False, "version_mismatch": True, "status": get_ota_status()}
+
+    patch_id = str(manifest.get("patch_id") or "").strip()
+    files_spec = manifest.get("files") or {}
+    if not patch_id or not isinstance(files_spec, dict) or not files_spec:
+        return {"ok": True, "updated": False, "status": get_ota_status()}
+
+    already_have = (st.get("applied_patch_id") == patch_id) and all(
+        os.path.isfile(os.path.join(_ota_dir(), fn)) for fn in files_spec if fn in ("index.html", "server.py")
+    )
+    if already_have:
+        return {"ok": True, "updated": False, "already_applied": True, "status": get_ota_status()}
+
+    is_dev_git_repo = (not IS_ANDROID) and os.path.isdir(os.path.join(BASE_DIR, ".git"))
+
+    staged = {}
+    for fname, meta in files_spec.items():
+        if fname not in ("index.html", "server.py") or not isinstance(meta, dict):
+            continue
+        exp_sha = str(meta.get("sha256") or "").strip().lower()
+        if len(exp_sha) != 64:
+            raise RuntimeError(f"Missing valid SHA-256 for {fname}")
+        f_url = f"https://raw.githubusercontent.com/{GITHUB_REPO}/{_OTA_BRANCH}/{fname}?p={urllib.parse.quote(patch_id)}"
+        f_bytes, _ = ka_fetch_bytes(
+            f_url,
+            headers={"User-Agent": f"PH-Explorer/{APP_VERSION}", "Accept-Encoding": "gzip, deflate"},
+            timeout=25,
+            retries=2,
+        )
+        got_sha = hashlib.sha256(f_bytes).hexdigest().lower()
+        if got_sha != exp_sha:
+            raise RuntimeError(f"SHA-256 mismatch on {fname} (expected {exp_sha[:10]}, got {got_sha[:10]})")
+        if fname == "server.py":
+            compile(f_bytes.decode("utf-8"), "ota_server.py", "exec")
+        elif fname == "index.html":
+            txt_chk = f_bytes.decode("utf-8", "ignore")
+            if "</html>" not in txt_chk.lower() or len(f_bytes) < 4096:
+                raise RuntimeError("Corrupted OTA index.html payload")
+        staged[fname] = f_bytes
+
+    if not staged:
+        return {"ok": True, "updated": False, "status": get_ota_status()}
+
+    with _OTA_LOCK:
+        odir = _ota_dir()
+        for fname, data in staged.items():
+            dest = os.path.join(odir, fname)
+            tmp = dest + ".tmp"
+            with open(tmp, "wb") as out_f:
+                out_f.write(data)
+            os.replace(tmp, dest)
+            if fname == "server.py" and not IS_ANDROID and not is_dev_git_repo:
+                root_srv = os.path.join(BASE_DIR, "server.py")
+                bak_srv = os.path.join(odir, "server.py.base.bak")
+                try:
+                    if os.path.isfile(root_srv) and not os.path.isfile(bak_srv):
+                        shutil.copy2(root_srv, bak_srv)
+                    tmp_r = root_srv + ".ota.tmp"
+                    with open(tmp_r, "wb") as rf:
+                        rf.write(data)
+                    os.replace(tmp_r, root_srv)
+                except Exception:
+                    pass
+
+        st = _load_ota_state_unlocked()
+        st["base_version"] = _base_app_version()
+        st["applied_patch_id"] = patch_id
+        st["patch_number"] = int(manifest.get("patch_number") or (st.get("patch_number") or 0) + 1)
+        st["note"] = str(manifest.get("note") or "").strip()[:200]
+        st["applied_at"] = int(time.time())
+        st["files"] = sorted(staged.keys())
+        st["pending_server_restart"] = "server.py" in staged
+        _save_ota_state_unlocked(st)
+
+    with _CACHE_LOCK:
+        _INDEX_HTML_CACHE.clear()
+
+    return {
+        "ok": True,
+        "updated": True,
+        "patch_id": patch_id,
+        "patch_number": st["patch_number"],
+        "note": st["note"],
+        "files": st["files"],
+        "reload_ui": bool(manifest.get("reload_ui", "index.html" in staged)),
+        "pending_server_restart": st["pending_server_restart"],
+        "status": get_ota_status(),
+    }
+
+
+def _find_gh_cli_binary():
+    candidates = [
+        shutil.which("gh"),
+        os.path.expandvars(r"%LOCALAPPDATA%\Programs\GitTools\gh\bin\gh.exe"),
+        r"C:\Program Files\GitHub CLI\gh.exe",
+    ]
+    for c in candidates:
+        if c and os.path.isfile(c):
+            return c
+    return ""
+
+
+def admin_publish_ota_hotpatch(payload):
+    """Master-Admin-only 1-click Remote OTA Hot-Patch Publisher: pushes SHA-256 verified files to GitHub 'ota-hotpatch' branch without triggering APK release builds."""
+    if IS_ANDROID or not _official_admin_key():
+        raise PermissionError("Master Admin key required on local machine to publish remote OTA hot-patches")
+    gh_bin = _find_gh_cli_binary()
+    if not gh_bin:
+        raise RuntimeError("GitHub CLI (gh) not found on this machine")
+
+    opts = payload or {}
+    revoke = bool(opts.get("revoke", False))
+    note = str(opts.get("note") or "Silent stability & UI hotfix").strip()[:180]
+    include_index = bool(opts.get("include_index", True))
+    include_server = bool(opts.get("include_server", False))
+    target_ver = _base_app_version(opts.get("target_version") or APP_VERSION)
+
+    def _gh_api(method, endpoint, body_obj=None):
+        cmd = [gh_bin, "api", "-X", method, endpoint]
+        inp = None
+        if body_obj is not None:
+            cmd += ["--input", "-"]
+            inp = json.dumps(body_obj).encode("utf-8")
+        proc = subprocess.run(cmd, input=inp, capture_output=True, timeout=45, **_quiet_subprocess_kwargs())
+        out_s = (proc.stdout or b"").decode("utf-8", "replace").strip()
+        err_s = (proc.stderr or b"").decode("utf-8", "replace").strip()
+        if proc.returncode != 0:
+            raise RuntimeError(f"gh api {method} {endpoint} failed: {err_s or out_s}")
+        return json.loads(out_s) if out_s else {}
+
+    try:
+        _gh_api("GET", f"repos/{GITHUB_REPO}/git/ref/heads/{_OTA_BRANCH}")
+    except Exception:
+        main_ref = _gh_api("GET", f"repos/{GITHUB_REPO}/git/ref/heads/main")
+        main_sha = ((main_ref.get("object") or {}).get("sha") or "").strip()
+        if not main_sha:
+            raise RuntimeError("Could not read main branch SHA from GitHub")
+        _gh_api("POST", f"repos/{GITHUB_REPO}/git/refs", {"ref": f"refs/heads/{_OTA_BRANCH}", "sha": main_sha})
+
+    def _put_branch_file(repo_path, raw_bytes, commit_msg):
+        existing_sha = ""
+        try:
+            cur_obj = _gh_api("GET", f"repos/{GITHUB_REPO}/contents/{repo_path}?ref={_OTA_BRANCH}")
+            existing_sha = str(cur_obj.get("sha") or "").strip()
+        except Exception:
+            existing_sha = ""
+        body = {
+            "message": commit_msg,
+            "content": base64.b64encode(raw_bytes).decode("ascii"),
+            "branch": _OTA_BRANCH,
+        }
+        if existing_sha:
+            body["sha"] = existing_sha
+        return _gh_api("PUT", f"repos/{GITHUB_REPO}/contents/{repo_path}", body)
+
+    prev_num = 0
+    try:
+        prev_m = _gh_api("GET", f"repos/{GITHUB_REPO}/contents/manifest.json?ref={_OTA_BRANCH}")
+        if prev_m.get("content"):
+            prev_json = json.loads(base64.b64decode(prev_m["content"]).decode("utf-8", "ignore"))
+            if _base_app_version(prev_json.get("target_version") or "") == target_ver:
+                prev_num = int(prev_json.get("patch_number") or 0)
+    except Exception:
+        prev_num = 0
+
+    if revoke:
+        rev_manifest = {
+            "active": False,
+            "patch_id": f"{target_ver}-revoked-{int(time.time())}",
+            "patch_number": prev_num,
+            "target_version": target_ver,
+            "note": "Recalled to base build",
+            "published_at": int(time.time()),
+            "files": {},
+        }
+        _put_branch_file("manifest.json", json.dumps(rev_manifest, indent=2).encode("utf-8"), f"OTA: Recall hotpatch for v{target_ver}")
+        reset_local_ota_patches()
+        return {"ok": True, "revoked": True, "manifest": rev_manifest}
+
+    if not include_index and not include_server:
+        raise ValueError("Select at least index.html or server.py to push in the hot-patch")
+
+    next_num = prev_num + 1
+    patch_id = f"{target_ver}-p{next_num}-{int(time.time())}"
+    files_manifest = {}
+
+    to_upload = []
+    if include_index:
+        idx_p = os.path.join(BASE_DIR, "index.html")
+        idx_b = open(idx_p, "rb").read()
+        to_upload.append(("index.html", idx_b))
+    if include_server:
+        srv_p = os.path.join(BASE_DIR, "server.py")
+        srv_b = open(srv_p, "rb").read()
+        compile(srv_b.decode("utf-8"), "server.py", "exec")
+        to_upload.append(("server.py", srv_b))
+
+    for fname, raw_b in to_upload:
+        sha = hashlib.sha256(raw_b).hexdigest().lower()
+        _put_branch_file(fname, raw_b, f"OTA v{target_ver} Patch #{next_num}: {fname} ({note})")
+        files_manifest[fname] = {"sha256": sha, "size": len(raw_b)}
+
+    manifest_obj = {
+        "active": True,
+        "patch_id": patch_id,
+        "patch_number": next_num,
+        "target_version": target_ver,
+        "note": note,
+        "reload_ui": include_index,
+        "published_at": int(time.time()),
+        "files": files_manifest,
+    }
+    _put_branch_file(
+        "manifest.json",
+        json.dumps(manifest_obj, indent=2).encode("utf-8"),
+        f"OTA Manifest v{target_ver} Patch #{next_num}: {note}",
+    )
+    return {"ok": True, "published": True, "manifest": manifest_obj}
+
+
+def _boot_ota_check():
+    time.sleep(4.5)
+    try:
+        check_and_apply_ota_hotpatch(force=False)
+    except Exception:
+        pass
+
+
+# --- LOCAL AI TASTE PERSONALIZATION & "RECOMMENDED FOR YOU" ENGINE ---
+_TASTE_LOCK = threading.Lock()
+_TASTE_STOPWORDS = {
+    "the", "and", "for", "with", "her", "his", "she", "him", "you", "your", "from", "that",
+    "this", "gets", "get", "got", "big", "hot", "new", "video", "full", "hd", "1080p", "720p",
+    "part", "episode", "vol", "one", "two", "first", "time", "hard", "best", "good", "like",
+    "make", "makes", "made", "while", "after", "before", "into", "over", "under", "out", "off",
+}
+
+
+def _taste_profile_path():
+    ensure_downloads_dir()
+    return os.path.join(DOWNLOADS_DIR, "taste_profile.json")
+
+
+def _empty_taste_profile(enabled=True, wiped_at=0):
+    return {
+        "enabled": bool(enabled),
+        "updated_at": int(time.time()),
+        "wiped_at": int(wiped_at or 0),
+        "bootstrapped": False,
+        "signal_count": 0,
+        "stars": {},
+        "uploaders": {},
+        "tags": {},
+        "categories": {},
+        "phrases": {},
+        "keywords": {},
+        "searches": [],
+        "watched_ids": [],
+        "watched_meta": {},
+        "duration_samples": [],
+        "muted_terms": [],
+    }
+
+
+def _load_taste_unlocked():
+    p = _taste_profile_path()
+    base = _empty_taste_profile(enabled=True, wiped_at=0)
+    if os.path.isfile(p):
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                d = json.load(f)
+            if isinstance(d, dict):
+                for k in ("enabled", "updated_at", "wiped_at", "bootstrapped", "signal_count"):
+                    if k in d:
+                        base[k] = d[k]
+                for bucket in ("stars", "uploaders", "tags", "categories", "phrases", "keywords", "watched_meta"):
+                    if isinstance(d.get(bucket), dict):
+                        base[bucket] = d[bucket]
+                for arr_k in ("searches", "watched_ids", "duration_samples", "muted_terms"):
+                    if isinstance(d.get(arr_k), list):
+                        base[arr_k] = d[arr_k]
+        except Exception:
+            pass
+    return base
+
+
+def _save_taste_unlocked(prof):
+    prof["updated_at"] = int(time.time())
+    p = _taste_profile_path()
+    tmp = p + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(prof, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, p)
+
+
+def _bump_taste_bucket(bucket_dict, raw_key, weight, now_ts, max_items=120, extra_meta=None):
+    key = str(raw_key or "").strip()
+    if not key or len(key) < 2:
+        return
+    match_k = next((k for k in bucket_dict if k.lower() == key.lower()), key)
+    entry = bucket_dict.get(match_k)
+    if not isinstance(entry, dict):
+        entry = {"score": 0.0, "ts": now_ts, "hits": 0}
+    age_days = max(0.0, (now_ts - float(entry.get("ts") or now_ts)) / 86400.0)
+    decayed = float(entry.get("score") or 0.0) * (0.5 ** (age_days / 24.0))
+    entry["score"] = round(min(250.0, decayed + float(weight)), 3)
+    entry["ts"] = now_ts
+    entry["hits"] = int(entry.get("hits") or 0) + 1
+    if extra_meta and isinstance(extra_meta, dict):
+        for mk, mv in extra_meta.items():
+            if mv:
+                entry[mk] = mv
+    bucket_dict[match_k] = entry
+    if len(bucket_dict) > max_items:
+        worst_k = min(bucket_dict.keys(), key=lambda k: float((bucket_dict[k] or {}).get("score") or 0.0))
+        bucket_dict.pop(worst_k, None)
+
+
+def _extract_title_keywords(title_str):
+    words = re.findall(r"[a-zA-Z]{3,18}", str(title_str or "").lower())
+    out = []
+    for w in words:
+        if len(w) >= 4 and w not in _TASTE_STOPWORDS and w not in out:
+            out.append(w)
+        if len(out) >= 10:
+            break
+    return out
+
+
+def _extract_title_phrases(title_str):
+    """Extract meaningful 2-word bigrams from video titles & queries for high-precision topic learning."""
+    words = [
+        w for w in re.findall(r"[a-zA-Z]{3,18}", str(title_str or "").lower())
+        if w not in _TASTE_STOPWORDS
+    ]
+    phrases = []
+    for i in range(len(words) - 1):
+        bg = f"{words[i]} {words[i + 1]}"
+        if len(bg) >= 8 and bg not in phrases:
+            phrases.append(bg)
+        if len(phrases) >= 6:
+            break
+    return phrases
+
+
+def _ingest_video_into_taste_unlocked(prof, vobj, mult=1.0, now_ts=None, is_high_intent=False):
+    if not isinstance(vobj, dict):
+        return False
+    now_ts = int(now_ts or time.time())
+    vid = str(vobj.get("id") or vobj.get("vkey") or "").strip()
+    dur_s = int(
+        vobj.get("duration_seconds")
+        or vobj.get("durationSec")
+        or _parse_duration_str_to_sec(vobj.get("duration"))
+        or 0
+    )
+    prog_s = int(vobj.get("progress_sec") or vobj.get("progressSec") or 0)
+    comp_ratio = min(1.0, prog_s / dur_s) if (dur_s > 20 and prog_s > 0) else 0.0
+    if comp_ratio >= 0.45:
+        mult = mult * (1.0 + 0.55 * comp_ratio)
+
+    if vid and not vid.startswith("local-"):
+        if vid in prof["watched_ids"]:
+            prof["watched_ids"].remove(vid)
+        prof["watched_ids"].insert(0, vid)
+        del prof["watched_ids"][1000:]
+        wmeta = prof.setdefault("watched_meta", {})
+        prev_m = wmeta.get(vid) if isinstance(wmeta.get(vid), dict) else {}
+        wmeta[vid] = {
+            "ratio": round(max(float(prev_m.get("ratio") or 0.0), comp_ratio), 2),
+            "plays": int(prev_m.get("plays") or 0) + 1,
+            "high": bool(prev_m.get("high") or is_high_intent or comp_ratio >= 0.6),
+            "ts": now_ts,
+        }
+        if len(wmeta) > 1000:
+            oldest_vk = min(wmeta.keys(), key=lambda k: int((wmeta[k] or {}).get("ts") or 0))
+            wmeta.pop(oldest_vk, None)
+
+    for s in (vobj.get("stars") or [])[:10]:
+        _bump_taste_bucket(prof["stars"], s, 3.8 * mult, now_ts, max_items=180)
+    upl = str(vobj.get("uploader") or "").strip()
+    if upl and upl.lower() not in ("pornhub", "offline library", "creator", "local file"):
+        _bump_taste_bucket(
+            prof["uploaders"],
+            upl,
+            2.1 * mult,
+            now_ts,
+            max_items=140,
+            extra_meta={"path": str(vobj.get("uploader_path") or "")},
+        )
+    for c in (vobj.get("categories") or [])[:10]:
+        _bump_taste_bucket(prof["categories"], c, 2.5 * mult, now_ts, max_items=140)
+    for t in (vobj.get("tags") or [])[:16]:
+        _bump_taste_bucket(prof["tags"], t, 1.9 * mult, now_ts, max_items=240)
+    title_txt = vobj.get("title") or ""
+    for ph in _extract_title_phrases(title_txt):
+        _bump_taste_bucket(prof.setdefault("phrases", {}), ph, 1.55 * mult, now_ts, max_items=180)
+    for kw in _extract_title_keywords(title_txt):
+        _bump_taste_bucket(prof["keywords"], kw, 1.1 * mult, now_ts, max_items=220)
+
+    if 45 <= dur_s <= 10800:
+        prof["duration_samples"].insert(0, dur_s)
+        del prof["duration_samples"][160:]
+
+    prof["signal_count"] = int(prof.get("signal_count") or 0) + 1
+    return True
+
+
+def _invalidate_recs_cache():
+    with _CACHE_LOCK:
+        for ck in list(_CACHE.keys()):
+            if str(ck).startswith(("recs_feed:", "recs_shorties:")):
+                _CACHE.pop(ck, None)
+
+
+def record_taste_signal(event_type, payload):
+    """Record user taste signal strictly locally when Personalization is enabled."""
+    ev = str(event_type or "").strip().lower()
+    data = payload if isinstance(payload, dict) else {}
+    with _TASTE_LOCK:
+        prof = _load_taste_unlocked()
+        if not prof.get("enabled", True):
+            return {"ok": True, "enabled": False, "recorded": False}
+        now_ts = int(time.time())
+        changed = False
+        if ev in ("watch", "shortie_watch"):
+            changed = _ingest_video_into_taste_unlocked(prof, data, mult=(0.75 if ev == "shortie_watch" else 1.0), now_ts=now_ts)
+        elif ev in ("favorite", "collection_add", "download", "shortie_like", "queue_add"):
+            w_m = 1.35 if ev == "queue_add" else 1.85
+            changed = _ingest_video_into_taste_unlocked(prof, data, mult=w_m, now_ts=now_ts, is_high_intent=True)
+        elif ev == "engagement":
+            ratio = float(data.get("ratio") or 0.0)
+            if ratio >= 0.45:
+                changed = _ingest_video_into_taste_unlocked(
+                    prof,
+                    data.get("video") or data,
+                    mult=min(1.65, 0.65 + ratio),
+                    now_ts=now_ts,
+                    is_high_intent=(ratio >= 0.65),
+                )
+        elif ev == "search":
+            q = re.sub(r"\s+", " ", str(data.get("query") or "").strip())
+            if len(q) >= 2 and not _extract_viewkey_any(q):
+                ql = q.lower()
+                prof["searches"] = [x for x in prof["searches"] if x.lower() != ql]
+                prof["searches"].insert(0, q[:70])
+                del prof["searches"][80:]
+                _bump_taste_bucket(prof["tags"], q[:45], 2.9, now_ts, max_items=240)
+                for ph in _extract_title_phrases(q):
+                    _bump_taste_bucket(prof.setdefault("phrases", {}), ph, 2.2, now_ts, max_items=180)
+                for kw in _extract_title_keywords(q):
+                    _bump_taste_bucket(prof["keywords"], kw, 1.65, now_ts, max_items=220)
+                prof["signal_count"] = int(prof.get("signal_count") or 0) + 1
+                changed = True
+        elif ev == "performer":
+            pname = str(data.get("name") or "").strip()
+            if pname and pname.lower() != "pornhub":
+                _bump_taste_bucket(
+                    prof["stars"],
+                    pname,
+                    3.5,
+                    now_ts,
+                    max_items=180,
+                    extra_meta={"path": str(data.get("path") or "")},
+                )
+                prof["signal_count"] = int(prof.get("signal_count") or 0) + 1
+                changed = True
+        if changed:
+            _save_taste_unlocked(prof)
+    if changed:
+        _invalidate_recs_cache()
+    return {"ok": True, "enabled": True, "recorded": changed}
+
+
+def _enrich_bare_history_items_from_ph(items_list, max_fetch=24):
+    """Fetch full pornstars, tags & categories via fast Webmasters JSON for history items that only stored title/uploader."""
+    need_vks = []
+    seen_vk = set()
+    for it in items_list:
+        if not isinstance(it, dict):
+            continue
+        vk = _extract_viewkey_any(it.get("id") or "")
+        if not vk or vk in seen_vk:
+            continue
+        if not (it.get("tags") or it.get("categories") or it.get("stars")):
+            seen_vk.add(vk)
+            need_vks.append(vk)
+        if len(need_vks) >= max_fetch:
+            break
+    if not need_vks:
+        return {}
+
+    def _fetch_wm(vk):
+        try:
+            wm = http_get_json(
+                f"https://www.pornhub.com/webmasters/video_by_id?id={urllib.parse.quote(vk)}",
+                timeout=6,
+            )
+            vobj = (wm or {}).get("video") if isinstance(wm, dict) else None
+            if isinstance(vobj, dict):
+                return vk, normalize_api_video(vobj)
+        except Exception:
+            pass
+        return vk, None
+
+    enriched = {}
+    with ThreadPoolExecutor(max_workers=min(6, len(need_vks))) as pool:
+        for vk, norm_v in pool.map(_fetch_wm, need_vks):
+            if norm_v:
+                enriched[vk] = norm_v
+    return enriched
+
+
+def sync_local_history_to_taste(payload, force_rebuild=False):
+    """Harvest ALL local watch history, search history, queue, collections & downloads (with optional deep PH metadata enrichment on rebuild)."""
+    data = payload if isinstance(payload, dict) else {}
+    watch_list = data.get("watch_history") if isinstance(data.get("watch_history"), list) else []
+    search_list = data.get("search_history") if isinstance(data.get("search_history"), list) else []
+    queue_list = data.get("play_queue") if isinstance(data.get("play_queue"), list) else []
+
+    enriched_map = {}
+    if force_rebuild:
+        try:
+            cols_tmp = _load_collections_unlocked()
+            col_items = [it for c in cols_tmp for it in (c.get("items") or [])]
+        except Exception:
+            col_items = []
+        enriched_map = _enrich_bare_history_items_from_ph(watch_list[:40] + col_items[:20], max_fetch=24)
+    else:
+        # Even on initial automatic bootstrap, enrich top 10 bare watch history items if not bootstrapped yet
+        with _TASTE_LOCK:
+            already_boot = bool(_load_taste_unlocked().get("bootstrapped"))
+            already_wiped = int(_load_taste_unlocked().get("wiped_at") or 0)
+        if not already_boot and not already_wiped and watch_list:
+            enriched_map = _enrich_bare_history_items_from_ph(watch_list[:12], max_fetch=10)
+
+    with _TASTE_LOCK:
+        old_prof = _load_taste_unlocked()
+        if force_rebuild:
+            # User explicitly clicked 'Re-Scan & Rebuild Profile' — restore wiped_at=0, preserve muted_terms & enabled=True!
+            prof = _empty_taste_profile(enabled=True, wiped_at=0)
+            prof["muted_terms"] = list(old_prof.get("muted_terms") or [])
+        else:
+            prof = old_prof
+            if not prof.get("enabled", True):
+                return get_taste_profile_status()
+
+        wiped_at_ms = 0 if force_rebuild else (int(prof.get("wiped_at") or 0) * 1000)
+        now_ts = int(time.time())
+        changed = bool(force_rebuild)
+
+        # 1. Ingest ALL Watch History items (all 200+, weighted by recency & watch completion!)
+        for idx, item in enumerate(watch_list[:250]):
+            if not isinstance(item, dict):
+                continue
+            ts_ms = int(item.get("watchedAt") or item.get("ts") or 0)
+            if wiped_at_ms and ts_ms and (ts_ms <= wiped_at_ms):
+                continue
+            vid = str(item.get("id") or "").strip()
+            if not force_rebuild and vid and vid in prof["watched_ids"] and prof.get("bootstrapped"):
+                continue
+            merged_item = dict(enriched_map.get(vid) or {}, **{k: v for k, v in item.items() if v}) if vid in enriched_map else item
+            recency_w = max(0.32, 1.15 - (idx * 0.004))
+            _ingest_video_into_taste_unlocked(prof, merged_item, mult=recency_w, now_ts=now_ts)
+            changed = True
+
+        # 2. Ingest ALL Search History queries
+        if force_rebuild or (not wiped_at_ms and not prof.get("bootstrapped")):
+            for idx, sq in enumerate(search_list[:100]):
+                q = str((sq.get("query") if isinstance(sq, dict) else sq) or "").strip()
+                if len(q) >= 2 and not _extract_viewkey_any(q):
+                    if q.lower() not in {x.lower() for x in prof["searches"]}:
+                        prof["searches"].append(q[:70])
+                    w_q = max(0.75, 2.5 - idx * 0.03)
+                    _bump_taste_bucket(prof["tags"], q[:45], w_q, now_ts, max_items=240)
+                    for ph in _extract_title_phrases(q):
+                        _bump_taste_bucket(prof.setdefault("phrases", {}), ph, 1.9, now_ts, max_items=180)
+                    for kw in _extract_title_keywords(q):
+                        _bump_taste_bucket(prof["keywords"], kw, 1.25, now_ts, max_items=220)
+                    prof["signal_count"] = int(prof.get("signal_count") or 0) + 1
+                    changed = True
+
+        # 3. Ingest Up-Next Play Queue items
+        if force_rebuild or not prof.get("bootstrapped"):
+            for qit in queue_list[:60]:
+                if isinstance(qit, dict):
+                    _ingest_video_into_taste_unlocked(prof, qit, mult=1.35, now_ts=now_ts, is_high_intent=True)
+                    changed = True
+
+        # 4. Ingest ALL Collections (Favorites, Watch Later & Custom Shelves) + ALL Offline Downloads
+        if force_rebuild or (not wiped_at_ms and not prof.get("bootstrapped")):
+            try:
+                for col in _load_collections_unlocked():
+                    w_mult = 1.95 if col.get("id") == "favorites" else 1.45
+                    for it in (col.get("items") or [])[:200]:
+                        vid = str(it.get("id") or "").strip()
+                        merged_it = dict(enriched_map.get(vid) or {}, **{k: v for k, v in it.items() if v}) if vid in enriched_map else it
+                        _ingest_video_into_taste_unlocked(prof, merged_it, mult=w_mult, now_ts=now_ts, is_high_intent=True)
+                        changed = True
+            except Exception:
+                pass
+            try:
+                for dl in load_downloads_index()[:250]:
+                    if force_rebuild or int((dl.get("completed_at") or 0) * 1000) > wiped_at_ms:
+                        _ingest_video_into_taste_unlocked(prof, dl, mult=1.8, now_ts=now_ts, is_high_intent=True)
+                        changed = True
+            except Exception:
+                pass
+
+        if not prof.get("bootstrapped"):
+            prof["bootstrapped"] = True
+            changed = True
+        if changed:
+            _save_taste_unlocked(prof)
+    if changed:
+        _invalidate_recs_cache()
+    return get_taste_profile_status()
+
+
+def _ranked_bucket_items(bucket_dict, muted_lower, limit=12):
+    now_ts = time.time()
+    scored = []
+    for k, meta in (bucket_dict or {}).items():
+        if not isinstance(meta, dict) or k.lower() in muted_lower:
+            continue
+        age_days = max(0.0, (now_ts - float(meta.get("ts") or now_ts)) / 86400.0)
+        eff = float(meta.get("score") or 0.0) * (0.5 ** (age_days / 24.0))
+        if eff >= 0.25:
+            scored.append((eff, k, meta))
+    scored.sort(key=lambda x: x[0], reverse=True)
+    return [{"name": k, "score": round(sc, 2), "hits": int(m.get("hits") or 1), "path": m.get("path") or ""} for sc, k, m in scored[:limit]]
+
+
+def get_taste_profile_status():
+    with _TASTE_LOCK:
+        prof = _load_taste_unlocked()
+    muted_lower = {str(x).lower() for x in (prof.get("muted_terms") or [])}
+    top_stars = _ranked_bucket_items(prof.get("stars"), muted_lower, 16)
+    top_cats = _ranked_bucket_items(prof.get("categories"), muted_lower, 16)
+    top_tags = _ranked_bucket_items(prof.get("tags"), muted_lower, 20)
+    top_uploaders = _ranked_bucket_items(prof.get("uploaders"), muted_lower, 14)
+    top_phrases = _ranked_bucket_items(prof.get("phrases"), muted_lower, 16)
+    top_keywords = _ranked_bucket_items(prof.get("keywords"), muted_lower, 18)
+    durs = prof.get("duration_samples") or []
+    avg_dur = int(sum(durs) / len(durs)) if durs else 0
+    total_points = (
+        len(prof.get("stars") or {})
+        + len(prof.get("categories") or {})
+        + len(prof.get("tags") or {})
+        + len(prof.get("uploaders") or {})
+        + len(prof.get("phrases") or {})
+        + len(prof.get("keywords") or {})
+        + len(prof.get("searches") or [])
+    )
+    has_data = bool(top_stars or top_cats or top_tags or top_uploaders or top_phrases or top_keywords or (prof.get("searches") or []))
+    return {
+        "ok": True,
+        "enabled": bool(prof.get("enabled", True)),
+        "has_data": has_data,
+        "signal_count": int(prof.get("signal_count") or 0),
+        "total_data_points": total_points,
+        "watched_count": len(prof.get("watched_ids") or []),
+        "wiped_at": int(prof.get("wiped_at") or 0),
+        "avg_duration_sec": avg_dur,
+        "muted_terms": list(prof.get("muted_terms") or []),
+        "top_stars": top_stars,
+        "top_categories": top_cats,
+        "top_tags": top_tags,
+        "top_uploaders": top_uploaders,
+        "top_phrases": top_phrases,
+        "top_keywords": top_keywords,
+        "recent_searches": list((prof.get("searches") or [])[:16]),
+    }
+
+
+def get_full_taste_data():
+    """Return every single collected data point across all buckets for the user's Data Inspector & Editor."""
+    with _TASTE_LOCK:
+        prof = _load_taste_unlocked()
+    empty_set = set()
+    durs = prof.get("duration_samples") or []
+    avg_dur = int(sum(durs) / len(durs)) if durs else 0
+    return {
+        "ok": True,
+        "enabled": bool(prof.get("enabled", True)),
+        "signal_count": int(prof.get("signal_count") or 0),
+        "watched_count": len(prof.get("watched_ids") or []),
+        "avg_duration_sec": avg_dur,
+        "stars": _ranked_bucket_items(prof.get("stars"), empty_set, 200),
+        "categories": _ranked_bucket_items(prof.get("categories"), empty_set, 200),
+        "tags": _ranked_bucket_items(prof.get("tags"), empty_set, 250),
+        "uploaders": _ranked_bucket_items(prof.get("uploaders"), empty_set, 160),
+        "phrases": _ranked_bucket_items(prof.get("phrases"), empty_set, 200),
+        "keywords": _ranked_bucket_items(prof.get("keywords"), empty_set, 240),
+        "searches": list(prof.get("searches") or []),
+        "muted_terms": list(prof.get("muted_terms") or []),
+    }
+
+
+def edit_taste_profile_data(payload):
+    """Allow the user to directly inspect, add, re-weight, or delete any collected taste item."""
+    data = payload if isinstance(payload, dict) else {}
+    action = str(data.get("action") or "").strip().lower()
+    bucket_name = str(data.get("bucket") or "").strip().lower()
+    name = str(data.get("name") or data.get("term") or "").strip()[:70]
+    valid_buckets = {"stars", "categories", "tags", "uploaders", "phrases", "keywords"}
+
+    with _TASTE_LOCK:
+        prof = _load_taste_unlocked()
+        now_ts = int(time.time())
+        if action == "upsert" and bucket_name in valid_buckets and name:
+            score_val = max(0.3, min(250.0, float(data.get("score") or 12.0)))
+            bdict = prof.setdefault(bucket_name, {})
+            match_k = next((k for k in bdict if k.lower() == name.lower()), name)
+            prev_e = bdict.get(match_k) if isinstance(bdict.get(match_k), dict) else {}
+            bdict[match_k] = {
+                "score": round(score_val, 2),
+                "ts": now_ts,
+                "hits": max(1, int(prev_e.get("hits") or 1)),
+                "path": str(prev_e.get("path") or ""),
+            }
+            prof["signal_count"] = max(1, int(prof.get("signal_count") or 0) + 1)
+            _save_taste_unlocked(prof)
+        elif action == "delete" and name:
+            if bucket_name in valid_buckets:
+                bdict = prof.get(bucket_name) or {}
+                for k in [k for k in list(bdict.keys()) if k.lower() == name.lower()]:
+                    bdict.pop(k, None)
+                _save_taste_unlocked(prof)
+            elif bucket_name == "searches":
+                prof["searches"] = [s for s in (prof.get("searches") or []) if s.lower() != name.lower()]
+                _save_taste_unlocked(prof)
+            elif bucket_name == "muted_terms":
+                prof["muted_terms"] = [s for s in (prof.get("muted_terms") or []) if s.lower() != name.lower()]
+                _save_taste_unlocked(prof)
+        elif action == "set_duration":
+            mins = max(0, min(180, int(float(data.get("minutes") or 0))))
+            prof["duration_samples"] = [mins * 60] * 6 if mins > 0 else []
+            _save_taste_unlocked(prof)
+        elif action == "mute" and name:
+            cur_m = list(prof.get("muted_terms") or [])
+            if not any(x.lower() == name.lower() for x in cur_m):
+                cur_m.insert(0, name[:50])
+                prof["muted_terms"] = cur_m[:80]
+                _save_taste_unlocked(prof)
+        elif action == "unmute" and name:
+            prof["muted_terms"] = [s for s in (prof.get("muted_terms") or []) if s.lower() != name.lower()]
+            _save_taste_unlocked(prof)
+
+    _invalidate_recs_cache()
+    return get_full_taste_data()
+
+
+def set_personalization_enabled(enabled):
+    with _TASTE_LOCK:
+        prof = _load_taste_unlocked()
+        prof["enabled"] = bool(enabled)
+        _save_taste_unlocked(prof)
+    with _CACHE_LOCK:
+        for ck in list(_CACHE.keys()):
+            if str(ck).startswith("recs_feed:"):
+                _CACHE.pop(ck, None)
+    return get_taste_profile_status()
+
+
+def clear_recommendation_data():
+    """Completely erase everything PH-Explorer's taste profile learned about the user."""
+    with _TASTE_LOCK:
+        old = _load_taste_unlocked()
+        fresh = _empty_taste_profile(enabled=bool(old.get("enabled", True)), wiped_at=int(time.time()))
+        fresh["bootstrapped"] = True
+        _save_taste_unlocked(fresh)
+    with _CACHE_LOCK:
+        for ck in list(_CACHE.keys()):
+            if str(ck).startswith("recs_feed:"):
+                _CACHE.pop(ck, None)
+    return get_taste_profile_status()
+
+
+def toggle_muted_taste_term(term):
+    t = str(term or "").strip()
+    if not t:
+        return get_taste_profile_status()
+    with _TASTE_LOCK:
+        prof = _load_taste_unlocked()
+        cur = list(prof.get("muted_terms") or [])
+        hit = next((x for x in cur if x.lower() == t.lower()), None)
+        if hit:
+            cur.remove(hit)
+        else:
+            cur.append(t[:50])
+        prof["muted_terms"] = cur[:60]
+        _save_taste_unlocked(prof)
+    with _CACHE_LOCK:
+        for ck in list(_CACHE.keys()):
+            if str(ck).startswith("recs_feed:"):
+                _CACHE.pop(ck, None)
+    return get_taste_profile_status()
+
+
+def get_personalized_recommendations(page=1, force_refresh=False):
+    """Synthesize a personalized 'Recommended For You' video feed using 6-stream candidate retrieval + co-watch graph + multi-factor affinity scoring."""
+    page = max(1, _safe_int(page, 1, 1))
+    status = get_taste_profile_status()
+    if not status["enabled"]:
+        return {
+            "ok": True,
+            "enabled": False,
+            "has_data": False,
+            "page": page,
+            "videos": [],
+            "profile": status,
+        }
+    if not status["has_data"]:
+        return {
+            "ok": True,
+            "enabled": True,
+            "has_data": False,
+            "page": page,
+            "videos": [],
+            "profile": status,
+        }
+
+    cache_key = f"recs_feed:{page}:{status['signal_count']}:{status['total_data_points']}:{len(status['muted_terms'])}"
+    if not force_refresh:
+        cached = cache_get(cache_key, ttl=360)
+        if cached:
+            return cached
+
+    with _TASTE_LOCK:
+        prof = _load_taste_unlocked()
+    watched_set = set(prof.get("watched_ids") or [])
+    wmeta_map = prof.get("watched_meta") or {}
+    muted_lower = {str(x).lower() for x in (prof.get("muted_terms") or [])}
+
+    stars = status["top_stars"]
+    cats = status["top_categories"]
+    tags = status["top_tags"]
+    uploaders = status["top_uploaders"]
+    phrases = status.get("top_phrases") or []
+    keywords = status["top_keywords"]
+    searches = [s for s in status["recent_searches"] if s.lower() not in muted_lower]
+
+    query_specs = []
+    offset = (page - 1) * 2
+    if stars:
+        s1 = stars[offset % len(stars)]["name"]
+        query_specs.append(("search", s1, "mostviewed" if page % 2 == 0 else "relevant", ((page - 1) // max(1, len(stars))) + 1, f"Performer: {s1}"))
+        if len(stars) >= 2:
+            s2 = stars[(offset + 1) % len(stars)]["name"]
+            if s2.lower() != s1.lower():
+                query_specs.append(("search", s2, "rating" if page % 2 == 0 else "newest", 1, f"Performer: {s2}"))
+
+    if tags and cats:
+        t1 = tags[offset % len(tags)]["name"]
+        c1 = cats[offset % len(cats)]["name"]
+        combo = t1 if t1.lower() == c1.lower() else f"{t1} {c1}"
+        query_specs.append(("search", combo, "relevant", page, f"{t1} · {c1}"))
+    elif tags:
+        t1 = tags[offset % len(tags)]["name"]
+        query_specs.append(("search", t1, "relevant", page, f"Tag: {t1}"))
+    elif cats:
+        c1 = cats[offset % len(cats)]["name"]
+        query_specs.append(("search", c1, "relevant", page, f"Category: {c1}"))
+
+    if phrases:
+        ph1 = phrases[(page - 1) % len(phrases)]["name"]
+        if ph1.lower() not in {q[1].lower() for q in query_specs}:
+            query_specs.append(("search", ph1, "relevant", page, f"Topic: {ph1}"))
+
+    if searches:
+        sq = searches[(page - 1) % len(searches)]
+        if sq.lower() not in {q[1].lower() for q in query_specs}:
+            query_specs.append(("search", sq, "relevant", page, f"Search: {sq}"))
+
+    if uploaders:
+        u1 = uploaders[(page - 1) % len(uploaders)]["name"]
+        if u1.lower() not in {q[1].lower() for q in query_specs}:
+            query_specs.append(("search", u1, "mostviewed", 1, f"Channel: {u1}"))
+
+    # Co-watch graph stream: pull Pornhub's own related & recommended videos from user's highest-engagement seed video!
+    high_seeds = [
+        vk for vk in (prof.get("watched_ids") or [])
+        if (wmeta_map.get(vk) or {}).get("high") or float((wmeta_map.get(vk) or {}).get("ratio") or 0) >= 0.45
+    ] or list(prof.get("watched_ids") or [])
+    if high_seeds:
+        seed_vk = high_seeds[(page - 1) % len(high_seeds)]
+        query_specs.append(("cowatch", seed_vk, "", 1, "Similar to Watched"))
+
+    if not query_specs and keywords:
+        kw_q = " ".join(x["name"] for x in keywords[:2])
+        query_specs.append(("search", kw_q, "relevant", page, f"Topics: {kw_q}"))
+
+    query_specs = query_specs[:6]
+
+    def _norm_map(items_list):
+        if not items_list:
+            return {}
+        top_sc = max(0.01, float(items_list[0]["score"]))
+        return {it["name"].lower(): float(it["score"]) / top_sc for it in items_list}
+
+    star_w = _norm_map(stars)
+    cat_w = _norm_map(cats)
+    tag_w = _norm_map(tags)
+    upl_w = _norm_map(uploaders)
+    ph_w = _norm_map(phrases)
+    kw_w = _norm_map(keywords)
+    pref_dur = status["avg_duration_sec"]
+
+    def _run_cand_query(spec):
+        kind, q_txt, ord_by, spg, r_lbl = spec
+        try:
+            if kind == "cowatch":
+                ck_w = f"watch:{q_txt}:0"
+                w = cache_get(ck_w, ttl=900)
+                if not w:
+                    html_w = http_get_text(f"https://www.pornhub.com/view_video.php?viewkey={urllib.parse.quote(q_txt)}", timeout=9)
+                    rel_ul = _extract_balanced_ul_by_id(html_w, "relatedVideosCenter") or _extract_balanced_ul_by_id(html_w, "recommendedListings") or html_w
+                    items_raw = extract_listing_items_from_ul(rel_ul)
+                    vids_cw = [normalize_api_video({}, listing_hint=it) for it in items_raw[:22]]
+                    return r_lbl, vids_cw
+                vids_cw = list(w.get("related_videos") or []) + list(w.get("recommended_videos") or [])
+                return r_lbl, vids_cw[:22]
+            res = search_videos(query=q_txt, ordering=ord_by, page=spg, _skip_taste=True)
+            return r_lbl, (res.get("videos") or [])[:20]
+        except Exception:
+            return r_lbl, []
+
+    candidates_by_id = {}
+    source_reason_by_id = {}
+    with ThreadPoolExecutor(max_workers=min(6, max(1, len(query_specs)))) as pool:
+        for r_lbl, vids in pool.map(_run_cand_query, query_specs):
+            for idx_pos, v in enumerate(vids):
+                vid = str(v.get("id") or "").strip()
+                if not vid:
+                    continue
+                title_low = str(v.get("title") or "").lower()
+                v_terms_low = (
+                    {s.lower() for s in (v.get("stars") or [])}
+                    | {t.lower() for t in (v.get("tags") or [])}
+                    | {c.lower() for c in (v.get("categories") or [])}
+                )
+                if any((mt in title_low or mt in v_terms_low) for mt in muted_lower):
+                    continue
+                if vid not in candidates_by_id:
+                    candidates_by_id[vid] = (v, idx_pos)
+                    source_reason_by_id[vid] = r_lbl
+
+    scored_videos = []
+    for vid, (v, rank_idx) in candidates_by_id.items():
+        score = max(0.15, 1.25 - (rank_idx * 0.035))
+        reasons = []
+        title_str = v.get("title") or ""
+        title_low = title_str.lower()
+
+        for s in v.get("stars") or []:
+            sw = star_w.get(s.lower(), 0.0)
+            if sw > 0:
+                score += 3.6 * sw
+                reasons.append(s)
+        # Also detect top stars mentioned in video title when listing card didn't populate stars array
+        for st_name, sw in list(star_w.items())[:12]:
+            if len(st_name) >= 4 and st_name in title_low and not any(r.lower() == st_name for r in reasons):
+                score += 2.6 * sw
+                reasons.append(next((x["name"] for x in stars if x["name"].lower() == st_name), st_name))
+
+        upl = str(v.get("uploader") or "").strip()
+        if upl and upl_w.get(upl.lower(), 0.0) > 0:
+            score += 2.2 * upl_w[upl.lower()]
+            if upl not in reasons:
+                reasons.append(upl)
+        for c in v.get("categories") or []:
+            cw = cat_w.get(c.lower(), 0.0)
+            if cw > 0:
+                score += 2.0 * cw
+                if len(reasons) < 3 and c not in reasons:
+                    reasons.append(c)
+        for t in v.get("tags") or []:
+            tw = tag_w.get(t.lower(), 0.0)
+            if tw > 0:
+                score += 1.75 * tw
+                if len(reasons) < 3 and t not in reasons:
+                    reasons.append(t)
+        for ph in _extract_title_phrases(title_str):
+            pw = ph_w.get(ph, 0.0)
+            if pw > 0:
+                score += 1.55 * pw
+                if len(reasons) < 2 and ph not in reasons:
+                    reasons.append(ph)
+        for kw in _extract_title_keywords(title_str):
+            kww = kw_w.get(kw, 0.0)
+            if kww > 0:
+                score += 1.0 * kww
+
+        vdur = int(v.get("duration_seconds") or 0)
+        if pref_dur > 60 and vdur > 30:
+            ratio_d = min(pref_dur, vdur) / max(pref_dur, vdur)
+            score += 0.8 * ratio_d
+
+        rpct = float(v.get("rating_percent") or 0.0)
+        if rpct >= 75:
+            score += ((rpct - 70.0) / 30.0) * 0.55
+
+        # Soft freshness nudge instead of discarding watched data: fresh discoveries float up while elite favorites still qualify
+        if vid in watched_set:
+            wm_e = wmeta_map.get(vid) or {}
+            if float(wm_e.get("ratio") or 0.0) >= 0.7:
+                score -= 2.1
+            else:
+                score -= 0.9
+
+        if not reasons and source_reason_by_id.get(vid):
+            reasons.append(source_reason_by_id.get(vid))
+
+        v_copy = dict(v)
+        v_copy["_rec_score"] = round(score, 3)
+        v_copy["match_reasons"] = reasons[:2]
+        scored_videos.append(v_copy)
+
+    scored_videos.sort(key=lambda x: x["_rec_score"], reverse=True)
+    final_list = scored_videos[:36]
+    out = {
+        "ok": True,
+        "enabled": True,
+        "has_data": True,
+        "page": page,
+        "count": len(final_list),
+        "queries_used": [q[4] for q in query_specs],
+        "videos": final_list,
+        "profile": status,
+    }
+    cache_set(cache_key, out)
+    return out
+
+
+def get_personalized_shorties(seen_ids=None, count=14, pref_q=0):
+    """Fetch multiple Shorties pools & rank them against the user's complete taste profile so both the For You Shorties shelf and continuous Shorties scrolling match user tastes."""
+    seen = set(x.strip() for x in (seen_ids or []) if x and x.strip())
+    status = get_taste_profile_status()
+    if not status["enabled"]:
+        return {"ok": True, "enabled": False, "items": [], "count": 0}
+
+    # Pull 2 generous Shorties pools (~22-28 unique Shorties) and score every single item against taste profile
+    pool_a = get_shorties_feed(seen_ids=list(seen), count=16, pref_q=pref_q).get("items") or []
+    seen_more = set(seen) | {x["id"] for x in pool_a if x.get("id")}
+    pool_b = []
+    if len(pool_a) < max(10, int(count or 14)):
+        try:
+            pool_b = get_shorties_feed(seen_ids=list(seen_more), count=14, pref_q=pref_q).get("items") or []
+        except Exception:
+            pool_b = []
+
+    combined = []
+    seen_local = set(seen)
+    for it in pool_a + pool_b:
+        sid = str(it.get("id") or "").strip()
+        if sid and sid not in seen_local:
+            seen_local.add(sid)
+            combined.append(it)
+
+    if not status["has_data"] or not combined:
+        trimmed = combined[: max(6, min(24, int(count or 14)))]
+        return {"ok": True, "enabled": True, "personalized": False, "items": trimmed, "count": len(trimmed)}
+
+    muted_lower = {str(x).lower() for x in (status.get("muted_terms") or [])}
+
+    def _wmap(lst):
+        if not lst:
+            return {}
+        top_v = max(0.01, float(lst[0]["score"]))
+        return {x["name"].lower(): float(x["score"]) / top_v for x in lst}
+
+    star_w = _wmap(status["top_stars"])
+    upl_w = _wmap(status["top_uploaders"])
+    cat_w = _wmap(status["top_categories"])
+    tag_w = _wmap(status["top_tags"])
+    ph_w = _wmap(status.get("top_phrases") or [])
+    kw_w = _wmap(status["top_keywords"])
+
+    scored = []
+    for idx_s, it in enumerate(combined):
+        t_str = str(it.get("title") or "")
+        t_low = t_str.lower()
+        u_low = str(it.get("uploader") or "").lower()
+        if any((m in t_low or m == u_low) for m in muted_lower):
+            continue
+        sc = 0.5 - (idx_s * 0.01)
+        if u_low in upl_w:
+            sc += 3.0 * upl_w[u_low]
+        if u_low in star_w:
+            sc += 3.4 * star_w[u_low]
+        for st_k, wv in star_w.items():
+            if len(st_k) >= 4 and st_k in t_low:
+                sc += 3.2 * wv
+        for ct_k, wv in cat_w.items():
+            if len(ct_k) >= 3 and ct_k in t_low:
+                sc += 1.9 * wv
+        for tg_k, wv in tag_w.items():
+            if len(tg_k) >= 3 and tg_k in t_low:
+                sc += 1.7 * wv
+        for ph_k, wv in ph_w.items():
+            if ph_k in t_low:
+                sc += 1.8 * wv
+        for kw in _extract_title_keywords(t_str):
+            if kw in kw_w:
+                sc += 1.15 * kw_w[kw]
+        if it.get("uploader_verified"):
+            sc += 0.25
+        if it.get("is_hd"):
+            sc += 0.15
+        it_copy = dict(it)
+        it_copy["_rec_score"] = round(sc, 3)
+        scored.append(it_copy)
+
+    scored.sort(key=lambda x: x["_rec_score"], reverse=True)
+    out_items = scored[: max(6, min(24, int(count or 14)))]
+    return {
+        "ok": True,
+        "enabled": True,
+        "personalized": True,
+        "items": out_items,
+        "count": len(out_items),
+    }
+
+
+# --- DISK-BACKED CUSTOM UI THEMES STORE (Downloads/ui_themes.json) ---
+_THEMES_LOCK = threading.Lock()
+
+
+def _ui_themes_path():
+    ensure_downloads_dir()
+    return os.path.join(DOWNLOADS_DIR, "ui_themes.json")
+
+
+def _sanitize_style_dict(raw_d):
+    if not isinstance(raw_d, dict):
+        return {}
+    clean = {}
+    for k, v in list(raw_d.items())[:30]:
+        ks = re.sub(r"[^a-zA-Z0-9_-]", "", str(k or ""))[:40]
+        vs = str(v if v is not None else "").strip()[:120]
+        if ks and ";" not in vs and "{" not in vs and "}" not in vs and "<" not in vs:
+            clean[ks] = vs
+    return clean
+
+
+def _sanitize_selector_str(raw_sel):
+    s = str(raw_sel or "").strip()[:140]
+    if not s or any(ch in s for ch in ("{", "}", ";", "<", ">", "@", "\\")):
+        return ""
+    return s
+
+
+def _sanitize_overrides_map(raw_ov):
+    if not isinstance(raw_ov, dict):
+        return {}
+    out = {}
+    for sel, props in list(raw_ov.items())[:150]:
+        cs = _sanitize_selector_str(sel)
+        cp = _sanitize_style_dict(props)
+        if cs and cp:
+            out[cs] = cp
+    return out
+
+
+def _sanitize_groups_list(raw_grps):
+    if not isinstance(raw_grps, list):
+        return []
+    out = []
+    for g in raw_grps[:50]:
+        if not isinstance(g, dict) or not g.get("name"):
+            continue
+        gid = re.sub(r"[^a-zA-Z0-9_-]", "", str(g.get("id") or f"grp_{uuid.uuid4().hex[:6]}"))[:40]
+        gname = str(g.get("name") or "UI Group").strip()[:44]
+        sels = []
+        for rs in (g.get("selectors") or [])[:120]:
+            cs = _sanitize_selector_str(rs)
+            if cs and cs not in sels:
+                sels.append(cs)
+        out.append({
+            "id": gid,
+            "name": gname,
+            "selectors": sels,
+            "styles": _sanitize_style_dict(g.get("styles") or {}),
+        })
+    return out
+
+
+def get_saved_ui_themes():
+    p = _ui_themes_path()
+    with _THEMES_LOCK:
+        if os.path.isfile(p):
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    d = json.load(f)
+                if isinstance(d, dict):
+                    return {
+                        "ok": True,
+                        "active_id": str(d.get("active_id") or "carbon-default"),
+                        "active_tokens": d.get("active_tokens") if isinstance(d.get("active_tokens"), dict) else {},
+                        "element_overrides": d.get("element_overrides") if isinstance(d.get("element_overrides"), dict) else {},
+                        "ui_groups": d.get("ui_groups") if isinstance(d.get("ui_groups"), list) else [],
+                        "custom_themes": d.get("custom_themes") if isinstance(d.get("custom_themes"), list) else [],
+                    }
+            except Exception:
+                pass
+    return {
+        "ok": True,
+        "active_id": "carbon-default",
+        "active_tokens": {},
+        "element_overrides": {},
+        "ui_groups": [],
+        "custom_themes": [],
+    }
+
+
+def save_ui_themes_payload(payload):
+    data = payload if isinstance(payload, dict) else {}
+    cur = get_saved_ui_themes()
+    if "active_id" in data:
+        cur["active_id"] = str(data.get("active_id") or "carbon-default")[:64]
+    if isinstance(data.get("active_tokens"), dict):
+        cur["active_tokens"] = _sanitize_style_dict(data["active_tokens"]) if len(data["active_tokens"]) <= 30 else {
+            re.sub(r"[^a-zA-Z0-9_-]", "", str(k or ""))[:48]: str(v or "").strip()[:120]
+            for k, v in list(data["active_tokens"].items())[:80]
+            if k and ";" not in str(v) and "{" not in str(v) and "}" not in str(v)
+        }
+    if "element_overrides" in data:
+        cur["element_overrides"] = _sanitize_overrides_map(data.get("element_overrides"))
+    if "ui_groups" in data:
+        cur["ui_groups"] = _sanitize_groups_list(data.get("ui_groups"))
+    if isinstance(data.get("custom_themes"), list):
+        clean_list = []
+        for item in data["custom_themes"][:40]:
+            if not isinstance(item, dict) or not item.get("name"):
+                continue
+            toks = {
+                re.sub(r"[^a-zA-Z0-9_-]", "", str(k or ""))[:48]: str(v or "").strip()[:120]
+                for k, v in list((item.get("tokens") or {}).items())[:80]
+                if k and ";" not in str(v) and "{" not in str(v) and "}" not in str(v)
+            }
+            clean_list.append({
+                "id": re.sub(r"[^a-zA-Z0-9_-]", "", str(item.get("id") or f"th_{uuid.uuid4().hex[:8]}"))[:48],
+                "name": str(item.get("name") or "Custom Theme").strip()[:48],
+                "tokens": toks,
+                "element_overrides": _sanitize_overrides_map(item.get("element_overrides")),
+                "ui_groups": _sanitize_groups_list(item.get("ui_groups")),
+                "updated_at": int(item.get("updated_at") or time.time()),
+            })
+        cur["custom_themes"] = clean_list
+
+    with _THEMES_LOCK:
+        p = _ui_themes_path()
+        tmp = p + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(
+                {
+                    "active_id": cur["active_id"],
+                    "active_tokens": cur["active_tokens"],
+                    "element_overrides": cur["element_overrides"],
+                    "ui_groups": cur["ui_groups"],
+                    "custom_themes": cur["custom_themes"],
+                },
+                f,
+                ensure_ascii=False,
+                indent=2,
+            )
+        os.replace(tmp, p)
+    return cur
+
+
+# ============================================================================
+# FOLLOWED PERFORMERS & CHANNELS (ZERO-ACCOUNT LOCAL SUBSCRIPTIONS)
+# & 1-CLICK FULL BACKUP / RESTORE (.phebackup)
+# ============================================================================
+_SUBS_LOCK = threading.Lock()
+
+
+def _subscriptions_path():
+    ensure_downloads_dir()
+    return os.path.join(DOWNLOADS_DIR, "subscriptions.json")
+
+
+def _load_subscriptions_unlocked():
+    p = _subscriptions_path()
+    if os.path.isfile(p):
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            if isinstance(raw, list):
+                return [x for x in raw if isinstance(x, dict) and (x.get("name") or x.get("path"))]
+        except Exception:
+            pass
+    return []
+
+
+def _save_subscriptions_unlocked(items):
+    p = _subscriptions_path()
+    tmp = p + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(items, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, p)
+
+
+def _creator_match_key(name="", path=""):
+    clean_p = sanitize_profile_path(path).strip("/").lower() if path else ""
+    clean_n = re.sub(r"\s+", " ", str(name or "").strip()).lower()
+    return clean_p, clean_n
+
+
+def list_followed_creators():
+    with _SUBS_LOCK:
+        items = _load_subscriptions_unlocked()
+    return {"ok": True, "creators": items, "count": len(items)}
+
+
+def toggle_follow_creator(payload):
+    data = payload if isinstance(payload, dict) else {}
+    raw_name = str(data.get("name") or "").strip()[:80]
+    raw_path = sanitize_profile_path(str(data.get("path") or "")) if data.get("path") else ""
+    if not raw_name and not raw_path:
+        raise ValueError("Missing performer or channel name")
+    if not raw_name and raw_path:
+        raw_name = raw_path.strip("/").split("/")[-1].replace("-", " ").title()
+
+    p_key, n_key = _creator_match_key(raw_name, raw_path)
+    followed = False
+    target_rec = None
+
+    with _SUBS_LOCK:
+        items = _load_subscriptions_unlocked()
+        keep = []
+        removed = False
+        for it in items:
+            ip, iname = _creator_match_key(it.get("name") or "", it.get("path") or "")
+            if (p_key and ip and p_key == ip) or (n_key and iname and n_key == iname):
+                removed = True
+                continue
+            keep.append(it)
+        if removed:
+            _save_subscriptions_unlocked(keep)
+            followed = False
+        else:
+            target_rec = {
+                "id": f"sub_{uuid.uuid4().hex[:8]}",
+                "name": raw_name,
+                "path": raw_path,
+                "kind": str(data.get("kind") or ("Channel" if "/channels/" in raw_path else "Performer")).strip()[:32],
+                "avatar": str(data.get("avatar") or "").strip(),
+                "verified": bool(data.get("verified", False)),
+                "badge": str(data.get("badge") or data.get("badge_title") or "").strip()[:60],
+                "followed_at": int(time.time()),
+            }
+            keep.insert(0, target_rec)
+            _save_subscriptions_unlocked(keep)
+            followed = True
+        final_list = list(keep)
+
+    with _CACHE_LOCK:
+        for ck in list(_CACHE.keys()):
+            if str(ck).startswith("following_feed:"):
+                _CACHE.pop(ck, None)
+
+    if followed and target_rec:
+        try:
+            record_taste_signal("performer", {"name": target_rec["name"], "path": target_rec["path"]})
+        except Exception:
+            pass
+
+    return {"ok": True, "followed": followed, "creator": target_rec, "creators": final_list, "count": len(final_list)}
+
+
+def _parse_relative_age_seconds(added_str):
+    s = str(added_str or "").strip().lower()
+    if not s:
+        return 10**9
+    if "just now" in s or "moment" in s:
+        return 10
+    if "yesterday" in s:
+        return 86400
+    m = re.search(r"(\d+)\s*(sec|min|hour|hr|day|week|wk|month|mo|year|yr)", s)
+    if m:
+        n = int(m.group(1))
+        u = m.group(2)
+        mults = {
+            "sec": 1,
+            "min": 60,
+            "hour": 3600,
+            "hr": 3600,
+            "day": 86400,
+            "week": 604800,
+            "wk": 604800,
+            "month": 2592000,
+            "mo": 2592000,
+            "year": 31536000,
+            "yr": 31536000,
+        }
+        for prefix, mult in mults.items():
+            if u.startswith(prefix):
+                return n * mult
+    return 5 * 10**8
+
+
+def get_following_feed(creator_filter="", sort="newest", page=1, force_refresh=False):
+    """Aggregate newest uploads across all followed Performers & Channels (zero Pornhub account required)."""
+    page = max(1, _safe_int(page, 1, 1))
+    sort = sort if sort in ("newest", "mostviewed", "rating", "longest") else "newest"
+    with _SUBS_LOCK:
+        creators = _load_subscriptions_unlocked()
+
+    if not creators:
+        return {"ok": True, "creators": [], "videos": [], "page": page, "count": 0}
+
+    cf = str(creator_filter or "").strip()
+    target_creators = creators
+    if cf and cf.lower() != "all":
+        cf_p, cf_n = _creator_match_key(cf, cf if cf.startswith("/") else "")
+        matched = [
+            c for c in creators
+            if (cf_p and _creator_match_key(c.get("name"), c.get("path"))[0] == cf_p)
+            or (cf_n and _creator_match_key(c.get("name"), c.get("path"))[1] == cf_n)
+            or c.get("id") == cf
+        ]
+        if matched:
+            target_creators = matched
+
+    # Rotate window if user follows >12 creators so feed stays fast & covers everyone cleanly
+    batch_size = 10
+    if len(target_creators) > batch_size:
+        start_off = ((page - 1) * batch_size) % len(target_creators)
+        rotated = (target_creators[start_off:] + target_creators[:start_off])[:batch_size]
+        upstream_page = ((page - 1) // max(1, math.ceil(len(target_creators) / batch_size))) + 1
+    else:
+        rotated = target_creators
+        upstream_page = page
+
+    sig_key = "|".join(f"{c.get('name')}:{c.get('path')}" for c in rotated)
+    cache_k = f"following_feed:{cf or 'all'}:{sort}:{page}:{hashlib.md5(sig_key.encode('utf-8', 'ignore')).hexdigest()[:10]}"
+    if not force_refresh:
+        cached = cache_get(cache_k, ttl=300)
+        if cached:
+            cached["creators"] = creators
+            return cached
+
+    avatar_updates = {}
+
+    def _fetch_creator(c_obj):
+        try:
+            res = get_performer_profile(
+                path=c_obj.get("path") or "",
+                name=c_obj.get("name") or "",
+                sort=sort,
+                page=upstream_page,
+            )
+            if res.get("avatar") and (not c_obj.get("avatar") or not c_obj.get("path")):
+                avatar_updates[c_obj.get("id") or c_obj.get("name")] = {
+                    "avatar": res.get("avatar") or c_obj.get("avatar") or "",
+                    "path": res.get("path") or c_obj.get("path") or "",
+                    "kind": res.get("kind") or c_obj.get("kind") or "Performer",
+                    "verified": bool(res.get("verified", c_obj.get("verified", False))),
+                }
+            vids = res.get("videos") or []
+            out_v = []
+            limit_per = 32 if len(rotated) == 1 else max(6, 28 // max(1, len(rotated)) + 3)
+            for idx_v, v in enumerate(vids[:limit_per]):
+                vc = dict(v)
+                if not vc.get("uploader"):
+                    vc["uploader"] = res.get("name") or c_obj.get("name") or ""
+                if not vc.get("uploader_path"):
+                    vc["uploader_path"] = res.get("path") or c_obj.get("path") or ""
+                if not vc.get("uploader_verified") and res.get("verified"):
+                    vc["uploader_verified"] = True
+                vc["_sub_creator"] = res.get("name") or c_obj.get("name") or ""
+                vc["_sub_slot"] = idx_v
+                out_v.append(vc)
+            return out_v
+        except Exception:
+            return []
+
+    merged = []
+    seen_vids = set()
+    with ThreadPoolExecutor(max_workers=min(5, max(1, len(rotated)))) as pool:
+        for creator_vids in pool.map(_fetch_creator, rotated):
+            for v in creator_vids:
+                vid = str(v.get("id") or "").strip()
+                if vid and vid not in seen_vids:
+                    seen_vids.add(vid)
+                    merged.append(v)
+
+    if avatar_updates:
+        with _SUBS_LOCK:
+            cur_subs = _load_subscriptions_unlocked()
+            dirty = False
+            for s in cur_subs:
+                up = avatar_updates.get(s.get("id") or s.get("name"))
+                if up:
+                    for k_u, v_u in up.items():
+                        if v_u and s.get(k_u) != v_u:
+                            s[k_u] = v_u
+                            dirty = True
+            if dirty:
+                _save_subscriptions_unlocked(cur_subs)
+                creators = cur_subs
+
+    if len(rotated) > 1 and sort == "newest":
+        merged.sort(key=lambda v: (_parse_relative_age_seconds(v.get("added")), int(v.get("_sub_slot") or 0)))
+    elif len(rotated) > 1 and sort == "mostviewed":
+        merged.sort(key=lambda v: int(v.get("views") or 0), reverse=True)
+    elif len(rotated) > 1 and sort == "rating":
+        merged.sort(key=lambda v: float(v.get("rating_percent") or 0.0), reverse=True)
+    elif len(rotated) > 1 and sort == "longest":
+        merged.sort(key=lambda v: int(v.get("duration_seconds") or 0), reverse=True)
+
+    final_vids = merged[:40]
+    out = {
+        "ok": True,
+        "creators": creators,
+        "active_filter": cf or "all",
+        "sort": sort,
+        "page": page,
+        "count": len(final_vids),
+        "videos": final_vids,
+    }
+    cache_set(cache_k, out)
+    return out
+
+
+def export_server_backup_data():
+    """Collect all disk-backed user data (excluding machine secrets) for 1-click .phebackup export."""
+    with _COLLECTIONS_LOCK:
+        cols = _load_collections_unlocked()
+    with _TASTE_LOCK:
+        taste = _load_taste_unlocked()
+    with _SUBS_LOCK:
+        subs = _load_subscriptions_unlocked()
+    themes = get_saved_ui_themes()
+    net_cfg = get_net_config()
+    dl_cfg = get_download_config()
+    dl_meta = load_downloads_index()
+    return {
+        "ok": True,
+        "schema": "ph-explorer-backup-v1",
+        "app_version": APP_VERSION,
+        "exported_at": int(time.time()),
+        "server_data": {
+            "collections": cols,
+            "taste_profile": taste,
+            "following": subs,
+            "ui_themes": {
+                "active_id": themes.get("active_id") or "carbon-default",
+                "active_tokens": themes.get("active_tokens") or {},
+                "element_overrides": themes.get("element_overrides") or {},
+                "ui_groups": themes.get("ui_groups") or [],
+                "custom_themes": themes.get("custom_themes") or [],
+            },
+            "net_config": net_cfg,
+            "download_config": dl_cfg,
+            "offline_library_meta": dl_meta,
+        },
+    }
+
+
+def import_server_backup_data(payload):
+    """Restore server-side user data from a .phebackup bundle safely and atomically."""
+    data = payload if isinstance(payload, dict) else {}
+    srv = data.get("server_data") if isinstance(data.get("server_data"), dict) else data
+    restored = []
+
+    if isinstance(srv.get("collections"), list):
+        with _COLLECTIONS_LOCK:
+            _save_collections_unlocked([c for c in srv["collections"] if isinstance(c, dict) and c.get("id")])
+        restored.append("collections")
+
+    if isinstance(srv.get("taste_profile"), dict):
+        with _TASTE_LOCK:
+            base_t = _empty_taste_profile(enabled=True, wiped_at=0)
+            in_t = srv["taste_profile"]
+            for k in ("enabled", "updated_at", "wiped_at", "bootstrapped", "signal_count"):
+                if k in in_t:
+                    base_t[k] = in_t[k]
+            for b in ("stars", "uploaders", "tags", "categories", "phrases", "keywords", "watched_meta"):
+                if isinstance(in_t.get(b), dict):
+                    base_t[b] = in_t[b]
+            for a in ("searches", "watched_ids", "duration_samples", "muted_terms"):
+                if isinstance(in_t.get(a), list):
+                    base_t[a] = in_t[a]
+            _save_taste_unlocked(base_t)
+        _invalidate_recs_cache()
+        restored.append("taste_profile")
+
+    if isinstance(srv.get("following"), list):
+        with _SUBS_LOCK:
+            clean_subs = [x for x in srv["following"] if isinstance(x, dict) and (x.get("name") or x.get("path"))]
+            _save_subscriptions_unlocked(clean_subs[:300])
+        restored.append("following")
+
+    if isinstance(srv.get("ui_themes"), dict):
+        save_ui_themes_payload(srv["ui_themes"])
+        restored.append("ui_themes")
+
+    if isinstance(srv.get("net_config"), dict):
+        try:
+            set_net_config(srv["net_config"])
+            restored.append("net_config")
+        except Exception:
+            pass
+
+    if isinstance(srv.get("download_config"), dict):
+        try:
+            cfg_in = dict(srv["download_config"])
+            cfg_in.pop("folder", None)  # Do not overwrite device-specific download directory path across OSes!
+            update_download_config(cfg_in)
+            restored.append("download_config")
+        except Exception:
+            pass
+
+    if isinstance(srv.get("offline_library_meta"), list):
+        # Merge watch progress & matched metadata onto matching .mp4 files that actually exist on this device
+        by_fn = {str(e.get("filename") or ""): e for e in srv["offline_library_meta"] if isinstance(e, dict) and e.get("filename")}
+        by_id = {str(e.get("id") or ""): e for e in srv["offline_library_meta"] if isinstance(e, dict) and e.get("id") and not str(e.get("id")).startswith("local-")}
+        with _DOWNLOAD_LOCK:
+            cur_idx = load_downloads_index()
+            changed_dl = False
+            for ent in cur_idx:
+                src_m = by_fn.get(ent.get("filename") or "") or by_id.get(ent.get("id") or "")
+                if src_m:
+                    for fld in ("title", "uploader", "uploader_path", "stars", "tags", "duration", "duration_seconds"):
+                        if src_m.get(fld) and (not ent.get(fld) or ent.get("uploader") == "Offline Library"):
+                            ent[fld] = src_m[fld]
+                            changed_dl = True
+                    if int(src_m.get("progress_sec") or 0) > int(ent.get("progress_sec") or 0):
+                        ent["progress_sec"] = int(src_m["progress_sec"])
+                        changed_dl = True
+            if changed_dl:
+                save_downloads_index(cur_idx)
+                restored.append("offline_library_meta")
+
+    with _CACHE_LOCK:
+        for ck in list(_CACHE.keys()):
+            if str(ck).startswith("following_feed:"):
+                _CACHE.pop(ck, None)
+
+    return {"ok": True, "restored": restored}
 
 
 # ============================================================================
@@ -8073,12 +10142,111 @@ class AppHandler(BaseHTTPRequestHandler):
 
         if path == "/api/collections/toggle":
             try:
-                return self.send_json(
-                    toggle_collection_item(
-                        payload.get("collection_id") or "favorites",
-                        payload.get("video") or payload.get("item") or {},
-                    )
+                v_payload = payload.get("video") or payload.get("item") or {}
+                res_col = toggle_collection_item(
+                    payload.get("collection_id") or "favorites",
+                    v_payload,
                 )
+                if res_col.get("added"):
+                    try:
+                        record_taste_signal("favorite", v_payload)
+                    except Exception:
+                        pass
+                return self.send_json(res_col)
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=400)
+
+        if path == "/api/library/save_canvas_thumb":
+            try:
+                return self.send_json(save_library_canvas_thumb(payload))
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=400)
+
+        if path == "/api/ota/check":
+            try:
+                return self.send_json(check_and_apply_ota_hotpatch(force=bool(payload.get("force", False))))
+            except Exception as exc:
+                return self.send_json({"ok": False, "error": str(exc), "status": get_ota_status()}, status=500)
+
+        if path == "/api/ota/toggle":
+            try:
+                return self.send_json(set_ota_enabled(bool(payload.get("enabled", True))))
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=400)
+
+        if path == "/api/ota/reset":
+            try:
+                return self.send_json(reset_local_ota_patches())
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=400)
+
+        if path == "/api/ota/admin/publish":
+            try:
+                return self.send_json(admin_publish_ota_hotpatch(payload))
+            except PermissionError as exc:
+                return self.send_json({"error": str(exc)}, status=403)
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=500)
+
+        if path == "/api/recommendations/event":
+            try:
+                return self.send_json(
+                    record_taste_signal(payload.get("event") or "", payload.get("data") or payload)
+                )
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=400)
+
+        if path == "/api/recommendations/sync_local":
+            try:
+                return self.send_json(sync_local_history_to_taste(payload, force_rebuild=False))
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=400)
+
+        if path == "/api/recommendations/rebuild":
+            try:
+                return self.send_json(sync_local_history_to_taste(payload, force_rebuild=True))
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=400)
+
+        if path == "/api/recommendations/edit":
+            try:
+                return self.send_json(edit_taste_profile_data(payload))
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=400)
+
+        if path == "/api/recommendations/toggle":
+            try:
+                return self.send_json(set_personalization_enabled(bool(payload.get("enabled", True))))
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=400)
+
+        if path == "/api/recommendations/clear":
+            try:
+                return self.send_json(clear_recommendation_data())
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=400)
+
+        if path == "/api/recommendations/mute_term":
+            try:
+                return self.send_json(toggle_muted_taste_term(payload.get("term") or ""))
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=400)
+
+        if path == "/api/themes":
+            try:
+                return self.send_json(save_ui_themes_payload(payload))
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=400)
+
+        if path == "/api/following/toggle":
+            try:
+                return self.send_json(toggle_follow_creator(payload))
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=400)
+
+        if path == "/api/backup/import_server":
+            try:
+                return self.send_json(import_server_backup_data(payload))
             except Exception as exc:
                 return self.send_json({"error": str(exc)}, status=400)
 
@@ -8266,6 +10434,7 @@ class AppHandler(BaseHTTPRequestHandler):
 
         if path == "/api/health":
             ncfg = get_net_config()
+            ota_st = get_ota_status()
             return self.send_json({
                 "ok": True,
                 "port": PORT,
@@ -8278,7 +10447,67 @@ class AppHandler(BaseHTTPRequestHandler):
                 "custom_proxy": str(ncfg.get("custom_proxy") or ""),
                 "swr_enabled": bool(ncfg.get("swr_feed_cache", True)),
                 "net_config": ncfg,
+                "ota": ota_st,
             })
+
+        if path == "/api/ota/status":
+            return self.send_json(get_ota_status())
+
+        if path == "/api/themes":
+            return self.send_json(get_saved_ui_themes())
+
+        if path == "/api/following":
+            return self.send_json(list_followed_creators())
+
+        if path == "/api/following/feed":
+            creator_f = (qs.get("creator", [""])[0] or "").strip()
+            sort_f = (qs.get("sort", ["newest"])[0] or "newest").strip()
+            page_f = _safe_int(qs.get("page", ["1"])[0], 1, 1)
+            force_ref = qs.get("refresh", ["0"])[0] == "1"
+            try:
+                return self.send_json(get_following_feed(creator_filter=creator_f, sort=sort_f, page=page_f, force_refresh=force_ref))
+            except Exception as exc:
+                record_server_error(path, exc, 502)
+                return self.send_json({"error": str(exc)}, status=502)
+
+        if path == "/api/backup/export_server":
+            try:
+                return self.send_json(export_server_backup_data())
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=500)
+
+        if path == "/api/recommendations/profile":
+            return self.send_json(get_taste_profile_status())
+
+        if path == "/api/recommendations/full_data":
+            return self.send_json(get_full_taste_data())
+
+        if path == "/api/recommendations/shorties":
+            raw_seen = (qs.get("seen", [""])[0] or "").split(",")
+            cnt = _safe_int(qs.get("count", ["14"])[0], 14, 4)
+            pref_q = _safe_int(qs.get("pref_q", ["0"])[0], 0, 0)
+            try:
+                return self.send_json(get_personalized_shorties(seen_ids=raw_seen, count=cnt, pref_q=pref_q))
+            except Exception as exc:
+                record_server_error(path, exc, 502)
+                return self.send_json({"error": str(exc)}, status=502)
+
+        if path == "/api/recommendations":
+            page = _safe_int(qs.get("page", ["1"])[0], 1, 1)
+            force_ref = qs.get("refresh", ["0"])[0] == "1"
+            try:
+                return self.send_json(get_personalized_recommendations(page=page, force_refresh=force_ref))
+            except Exception as exc:
+                record_server_error(path, exc, 502)
+                return self.send_json({"error": str(exc)}, status=502)
+
+        if path == "/api/preview":
+            vid = (qs.get("id", [""])[0] or "").strip()
+            force_ref = qs.get("refresh", ["0"])[0] == "1"
+            prev_u = resolve_video_preview_url(vid, force_refresh=force_ref)
+            if not prev_u:
+                return self.send_json({"error": "No preview clip available"}, status=404)
+            return self.handle_mp4_stream(prev_u)
 
         if path == "/api/net_config":
             ncfg = get_net_config()
@@ -8525,14 +10754,19 @@ class AppHandler(BaseHTTPRequestHandler):
 
         if path == "/api/local_thumb":
             safe_th = os.path.basename(qs.get("file", [""])[0] or "")
-            th_path = os.path.join(_thumbs_dir(), safe_th)
-            if not safe_th or not os.path.isfile(th_path):
+            want_heal = qs.get("heal", ["0"])[0] == "1"
+            video_fn = os.path.basename(qs.get("video", [""])[0] or "")
+            th_path = os.path.join(_thumbs_dir(), safe_th) if safe_th else ""
+            if (not safe_th or not os.path.isfile(th_path)) and want_heal and video_fn:
+                th_path = heal_local_thumb_for_video(video_fn)
+            if not th_path or not os.path.isfile(th_path):
                 return self.send_json({"error": "Local thumbnail not found"}, status=404)
             try:
                 with open(th_path, "rb") as tf:
                     img = tf.read()
+                ctype_img = "image/png" if img.startswith(b"\x89PNG") else ("image/webp" if b"WEBP" in img[:16] else "image/jpeg")
                 self.send_response(200)
-                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Type", ctype_img)
                 self.send_header("Cache-Control", "public, max-age=86400")
                 self.send_header("Content-Length", str(len(img)))
                 self.end_headers()
@@ -8643,11 +10877,11 @@ class AppHandler(BaseHTTPRequestHandler):
             return
 
         if path in ("/", "/index.html"):
-            idx_path = os.path.join(BASE_DIR, "index.html")
+            idx_path = _active_index_html_path()
             if os.path.isfile(idx_path):
                 try:
                     st = os.stat(idx_path)
-                    cache_key = f"{APP_VERSION}:{st.st_mtime}:{st.st_size}"
+                    cache_key = f"{APP_VERSION}:{idx_path}:{st.st_mtime}:{st.st_size}"
                     with _CACHE_LOCK:
                         if _INDEX_HTML_CACHE.get("key") != cache_key or not _INDEX_HTML_CACHE.get("raw"):
                             raw_html = open(idx_path, "rb").read()
@@ -8718,7 +10952,9 @@ class AppHandler(BaseHTTPRequestHandler):
             if (
                 "/api/hls" in msg
                 or "/api/stream" in msg
+                or "/api/preview" in msg
                 or "/api/thumb" in msg
+                or "/api/local_thumb" in msg
                 or "/api/downloads" in msg
                 or "/api/support/status" in msg
             ):
@@ -8773,6 +11009,7 @@ def start_embedded_server(data_dir="", port=8765):
         t = threading.Thread(target=srv.serve_forever, name="PHExplorerServer", daemon=True)
         t.start()
         threading.Thread(target=_prewarm_origin_tls, daemon=True).start()
+        threading.Thread(target=_boot_ota_check, daemon=True).start()
         _EMBEDDED_SERVER = srv
         return PORT
 
@@ -8839,6 +11076,7 @@ if __name__ == "__main__":
     url_str = f"http://127.0.0.1:{PORT}"
     print(f"Serving PH-Explorer v{APP_VERSION} at {url_str}", flush=True)
     threading.Thread(target=_prewarm_origin_tls, daemon=True).start()
+    threading.Thread(target=_boot_ota_check, daemon=True).start()
     if "--open-browser" in sys.argv:
         threading.Timer(0.15, lambda: webbrowser.open(url_str)).start()
     try:

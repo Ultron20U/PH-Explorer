@@ -1,35 +1,33 @@
-### PH-Explorer v1.8.0 — Vertical Shorties Theater, Anti-DPI Network Shield, Mini-Player, Queue & Speed Overhaul
+### PH-Explorer v1.8.1 — Personalized Recommendations, Follow Creators, Liquid Glass & Theme Studio, Instant Previews, Full Backup & Zero-Python Windows Build
 
 #### Download Native Android Edition
 - Tap **`PH-Explorer-Android.apk`** below on your Android phone or tablet (Android 8.0+) to install or update cleanly in-place!
 
 #### Download Desktop Edition (Windows / macOS / Linux)
-- Download **`PH-Explorer-Desktop.zip`** below, extract it, and run `start_server.bat` (Windows) or `./start.sh` (macOS / Linux).
+- Download **`PH-Explorer-Desktop.zip`** below, extract it, and run `start_server.bat` (Windows — **no Python installation required!**) or `./start.sh` (macOS / Linux).
 
 ---
 
-#### New Features in v1.8.0
-- **Vertical Shorties Theater (Instant Pre-Warmed Playback)**:
-  - Browse Pornhub Shorties in a sleek, responsive vertical theater with server-side HLS manifest + first-segment RAM pre-warming for near-instant `<50ms` start times.
-  - Includes **Click-to-Switch Quality** on every Shortie (strictly respecting your global Preferred Video Quality by default), tuned **PC mouse-wheel snap scrolling**, keyboard arrow navigation, auto-advance toggle, double-tap Favorites, and 1-click Turbo Download.
-- **Built-In Anti-DPI Network Shield + DoH ISP Bypass (`$0` / Zero-VPN)**:
-  - New **Shield** toggle in the top-right corner combines encrypted `1.1.1.1` / `8.8.8.8` **DNS-over-HTTPS (DoH)** with pure-stdlib **TLS `ClientHello` SNI record & packet fragmentation** to bypass both ISP DNS poisoning and ISP Deep Packet Inspection (DPI) blocks at **100% full native download speed** without needing a slow VPN.
-  - Added optional **Custom HTTP/HTTPS Proxy** configuration in **Settings -> Network** (on both Desktop and Android) for hard country IP geo-blocks.
-- **Floating Mini-Player, Up Next Play Queue & Continue Watching Shelf**:
-  - **Floating Mini-Player:** Keep your video playing in a compact corner player while browsing feeds, searching, or checking collections.
-  - **Up Next Queue:** Queue videos with *Play Next* or *Add to Queue* directly from any card's `⋮` / long-press menu.
-  - **Continue Watching Bar:** Instant horizontal resume shelf at the top of Home with live progress bars and fallback poster recovery (freely toggleable in **Explorer Settings**).
-- **Crash-Safe Auto-Resuming Turbo Downloader, Speed Cap & Parallel HLS Engine**:
-  - Closing or restarting the app mid-download now **automatically detects and restores unfinished downloads** from disk (`unfinished_downloads.json` + `.part` chunks) so progress is never orphaned.
-  - Upgraded HLS fallback downloader to an **8-worker parallel segment engine**, added an optional live **Download Bandwidth Speed Cap** (MB/s), and added zero-FFmpeg local MPEG-TS offline playback on Android.
-- **Time-Period Search Filters, Editable Sleep Timer & Sleek Minimalist Scrollbars**:
-  - Filter global Pornhub searches by **All Time**, **Today**, **This Week**, **This Month**, or **This Year**.
-  - Added an editable **Sleep Timer** in Settings (off by default, custom minute input) that gently pauses playback when time expires.
-  - Redesigned scrollbars across the entire app into a sleek, ultra-clean dark pill and retired legacy PH-Classic clutter for a unified neutral charcoal aesthetic.
+#### New Features in v1.8.1
+- **Recommended For You (100% Local Personalization + Recommended Shorties)**:
+  - Builds a private **Recommended For You** feed and **Recommended Shorties** strip (with continuous vertical `For You` Shorties playback) directly on your device from your watch history, searches, favorites, performers, tags, and categories.
+  - Full privacy & transparency controls in **Settings**: open the **Collected Recommendation Data** inspector to view or edit your taste signals, re-scan and rebuild your profile from history, wipe all recommendation data (with a safety confirmation prompt), or disable personalization completely.
+- **Follow Performers & Channels (Zero Account Needed)**:
+  - Tap **Follow** on any Pornstar, Model, or Channel profile—or right from any video card's `⋮` quick menu—and browse all their newest uploads in one unified **Following** feed with per-creator filter chips (`100%` local, zero Pornhub login required).
+- **Theme Studio, Live Cursor UI Inspector, UI Groups & Liquid Glass Style**:
+  - Customize colors, backgrounds, borders, radii, and surfaces across the entire app in **Theme Studio**, save your own presets, or switch on the new **Liquid Glass** refractive translucent style in 1 click.
+  - Activate **Inspect & Click UI** to hover over any element on screen, style its category or apply per-element special overrides, and group elements together with reusable **UI Groups**.
+- **Official-Style Instant HD Card Previews**:
+  - Rebuilt video card previews for fast, reliable highlight-reel playback: quick short-hold on mobile for automatic continuous preview plus horizontal swipe-to-scrub, and snappy hover preview on desktop.
+- **Offline Library Smart Sorting & Filtering**:
+  - Sort downloaded videos by **Newest**, **Largest**, **Smallest**, **Longest**, **Shortest**, **Unwatched First**, or **Title A–Z**, and filter instantly by **Performer**, **Tag**, **Quality**, or **Watch Status** (`Unwatched`, `In Progress`, `Watched`).
+- **1-Click Full Backup & Restore (`.phebackup`)**:
+  - Export and restore your Watch History, Search History, Play Queue, Favorites, Custom Shelves, Followed Creators, Taste Profile, Custom Themes, UI Groups, and Settings in one portable `.phebackup` file when switching phones or PCs.
+- **Zero-Python Windows Portable Build**:
+  - `PH-Explorer-Desktop.zip` now bundles Python's official ~11 MB embeddable Windows runtime (`runtime/python/`) so Windows users never have to install Python—just unzip and double-click `start_server.bat`.
+- **Silent Remote OTA Hot-Patches**:
+  - Added a verified, crash-guarded remote hot-patch channel so minor bug fixes and parser updates can deploy seamlessly without requiring a full reinstall on PC or Android.
 
-#### Bug Fixes & Stability Hardening (50+ Fixes Across `SEC1`–`SEC5`)
-- **Fixed Android `HTTP 474` / `403` CDN Download Errors with DoH Enabled:** Added smart `*.phncdn.com` carrier Geo-DNS fallback, watch-session cookie/Referer binding, mid-download expired-token URL auto-healing, and automatic MP4-to-HLS download fallback.
-- **Fixed Tab-Switch False "Connection Cut Off" Banner:** Switching away from Home and returning no longer aborts or misreports background SWR refreshes as connection failures.
-- **Fixed Exact-Word, Hyphen & Underscore Search / MDM Matching Bugs:** Searching exact words like `"freeze"` or matching filenames containing `-` and `_` in Library Manager (MDM) now normalizes punctuation and performs smart prefix/HTML fallback so valid matches are never missed.
-- **Fixed `#*T0*#` Comment Timestamps & `2`-Reply Truncation:** Pornhub's `#*T0*#` / `#*T1*#` timestamp tokens now render cleanly as clickable `0:00` seek links, and comment threads with more than 2 replies now include a working **Load more replies** expander.
-- **Eliminated Slow-Connection Request Storms:** Deduplicated in-flight `/api/hd_thumbs` batches, capped background prefetch retries, surfaced real Shorties timeout diagnostics, and hardened Chaquopy Android RAM cache limits.
+#### Bug Fixes & Polish
+- **Permanent Offline Library Thumbnails:** Downloaded videos now cache crisp thumbnails locally (`Downloads/.thumbs/`) with automatic self-healing and client-side video frame fallback so offline posters stay visible even after restarts or library repairs.
+- **Shorties Graduated Out of Beta:** Removed the `BETA` badge from **Shorties** in the navigation drawer.

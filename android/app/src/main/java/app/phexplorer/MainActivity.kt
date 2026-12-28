@@ -357,19 +357,61 @@ class MainActivity : AppCompatActivity() {
 
         thread(name = "PHExplorerBoot", isDaemon = true) {
             try {
+                val extDir = getExternalFilesDir(null) ?: filesDir
+                val dataDir = extDir.absolutePath
+                val otaDir = File(extDir, "ota_patch")
+                val crashGuard = File(otaDir, ".boot_crash_guard")
+                val otaServerPy = File(otaDir, "server.py")
+
                 if (isAppUpdated) {
                     // Force Chaquopy AssetFinder to re-extract fresh index.html & Python modules after an APK update
                     try {
                         File(filesDir, "chaquopy/AssetFinder/app").deleteRecursively()
                     } catch (_: Exception) {
                     }
+                    // Purge any hot-patches targeted at an older APK versionCode
+                    try {
+                        otaDir.deleteRecursively()
+                    } catch (_: Exception) {
+                    }
+                } else if (crashGuard.exists()) {
+                    // Previous OTA server.py boot failed — auto-rollback to clean bundled APK server.py
+                    try {
+                        otaDir.deleteRecursively()
+                    } catch (_: Exception) {
+                    }
                 }
+
                 if (!Python.isStarted()) {
                     Python.start(AndroidPlatform(applicationContext))
                 }
                 val py = Python.getInstance()
-                val dataDir = (getExternalFilesDir(null) ?: filesDir).absolutePath
-                py.getModule("server").callAttr("start_embedded_server", dataDir, 8765)
+                var usedOtaServer = false
+                if (otaServerPy.exists() && otaServerPy.length() > 1024L) {
+                    try {
+                        crashGuard.writeText("1")
+                        py.getModule("sys").get("path")?.callAttr("insert", 0, otaDir.absolutePath)
+                        usedOtaServer = true
+                    } catch (_: Exception) {
+                    }
+                }
+
+                try {
+                    py.getModule("server").callAttr("start_embedded_server", dataDir, 8765)
+                } catch (otaBootErr: Throwable) {
+                    if (usedOtaServer) {
+                        try {
+                            otaDir.deleteRecursively()
+                            py.getModule("sys").get("path")?.callAttr("remove", otaDir.absolutePath)
+                            py.getModule("sys").get("modules")?.callAttr("pop", "server", null)
+                        } catch (_: Exception) {
+                        }
+                        usedOtaServer = false
+                        py.getModule("server").callAttr("start_embedded_server", dataDir, 8765)
+                    } else {
+                        throw otaBootErr
+                    }
+                }
 
                 // Wait until localhost health endpoint responds
                 var ready = false
@@ -388,6 +430,13 @@ class MainActivity : AppCompatActivity() {
                     } catch (_: Exception) {
                     }
                     Thread.sleep(100)
+                }
+
+                if (ready && usedOtaServer) {
+                    try {
+                        crashGuard.delete()
+                    } catch (_: Exception) {
+                    }
                 }
 
                 runOnUiThread {

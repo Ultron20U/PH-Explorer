@@ -36,12 +36,16 @@ jobs:
           echo "tag=v${V}" >> "$GITHUB_OUTPUT"
           echo "version=${V}" >> "$GITHUB_OUTPUT"
 
-      - name: Package Desktop Edition ZIP (Windows / macOS / Linux)
+      - name: Package Desktop Edition ZIP (Zero-Python Windows Portable + macOS / Linux)
         run: |
           mkdir -p dist_pkg/PH-Explorer
           cp index.html server.py setup_ai.py setup_ai.bat start_server.bat start.sh README.md RELEASE_NOTES.md LICENSE dist_pkg/PH-Explorer/
           mkdir -p dist_pkg/PH-Explorer/assets
           cp assets/banner.svg dist_pkg/PH-Explorer/assets/
+          mkdir -p dist_pkg/PH-Explorer/runtime/python
+          curl -fsSL -o /tmp/py-embed-win64.zip "https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip"
+          unzip -q /tmp/py-embed-win64.zip -d dist_pkg/PH-Explorer/runtime/python
+          printf "python311.zip\n.\n..\n../..\nimport site\n" > dist_pkg/PH-Explorer/runtime/python/python311._pth
           (cd dist_pkg && zip -r ../PH-Explorer-Desktop.zip PH-Explorer)
           ls -lh PH-Explorer-Desktop.zip
 

@@ -4,6 +4,7 @@ downloads_config.json
 
 # Local AI subtitle binaries & models (~260 MB; downloaded via setup_ai.py)
 tools/
+runtime/
 
 # Python bytecode & caches
 __pycache__/
