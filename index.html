@@ -1457,6 +1457,42 @@
       z-index: 2;
     }
 
+    .vcard-watched-tag {
+      position: absolute;
+      left: 6px;
+      bottom: 6px;
+      background: rgba(10, 10, 12, 0.86);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #e8e8ef;
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      padding: 1.5px 6px;
+      border-radius: 3px;
+      display: inline-flex;
+      align-items: center;
+      gap: 3.5px;
+      z-index: 2;
+      pointer-events: none;
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+      transition: opacity 0.15s ease;
+    }
+
+    .vcard-watched-tag svg {
+      color: var(--accent, #ff9000);
+      flex-shrink: 0;
+    }
+
+    .vcard-thumb.playing .vcard-watched-tag {
+      opacity: 0;
+    }
+
+    .rec-short-thumb .vcard-watched-tag {
+      top: 6px;
+      bottom: auto;
+    }
+
     .vcard-info {
       display: flex;
       flex-direction: column;
@@ -5973,19 +6009,28 @@
         </div>
       </div>
 
-      <!-- 3E. 1-Click Full Backup & Restore (.phebackup) -->
+      <!-- 3E. 1-Click Full Backup, Restore & PC <-> Android Sync (.phebackup) -->
       <div class="pref-block">
         <div class="pref-title">
-          <span>Full Backup &amp; Restore (<code>.phebackup</code>)</span>
-          <span style="font-size:11px; color:var(--text-muted);">Portable Device Migration</span>
+          <span>Full Backup, Restore &amp; PC &harr; Android Sync (<code>.phebackup</code>)</span>
+          <span style="font-size:11px; color:var(--text-muted);">Same UID &amp; History</span>
         </div>
         <div class="pref-desc">
-          Export or restore your entire local setup in one file — Watch History, Search History, Favorites &amp; Custom Shelves, Followed Performers, Taste Profile, Custom Themes &amp; UI Groups, and Preferences.
+          Sync or migrate your entire setup between PC and Android — Support UID (<code>PHE-XXXX-XXXX</code>), Watch &amp; Search History, Favorites &amp; Custom Shelves, Followed Performers, Taste Profile, Custom Themes &amp; UI Groups, and Preferences.
+        </div>
+        <div class="pref-row-inline" style="margin-bottom:6px; gap:8px; flex-wrap:wrap;">
+          <span style="font-size:11.5px; color:var(--text-muted);">Restore / Sync Mode:</span>
+          <select id="pheBackupModeSelect" class="ui-input" style="height:28px; font-size:11.5px; padding:0 8px; width:auto; min-width:210px;">
+            <option value="merge" selected>Merge Both Devices (Keep PC + Android Data &amp; Same UID)</option>
+            <option value="replace">Replace This Device with Backup</option>
+          </select>
         </div>
         <div class="pref-row-inline" style="flex-wrap:wrap; gap:6px;">
-          <button type="button" class="ui-btn ui-btn-primary" id="exportPheBackupBtn" style="height:30px; font-size:12px;">Export Full Backup (.phebackup)</button>
-          <button type="button" class="ui-btn" id="importPheBackupBtn" style="height:30px; font-size:12px;">Restore from .phebackup File</button>
-          <input type="file" id="pheBackupFileInput" accept=".phebackup,.json,application/json" style="display:none;" />
+          <button type="button" class="ui-btn ui-btn-primary" id="exportPheBackupBtn" style="height:30px; font-size:12px;">Export .phebackup File</button>
+          <button type="button" class="ui-btn" id="importPheBackupBtn" style="height:30px; font-size:12px;">Restore .phebackup File</button>
+          <button type="button" class="ui-btn" id="copyPheBackupTextBtn" style="height:30px; font-size:12px;" title="Copy your full backup as text to send between PC and Android via chat or clipboard">Copy Sync Code</button>
+          <button type="button" class="ui-btn" id="openPhePasteModalBtn" style="height:30px; font-size:12px;" title="Paste a backup sync code copied from your PC or Android phone">Paste Sync Code</button>
+          <input type="file" id="pheBackupFileInput" style="display:none;" />
         </div>
       </div>
 
@@ -8916,6 +8961,39 @@
       });
     }
 
+    const watchedVideoIds = new Set();
+
+    function watchedTagHtml() {
+      return `<span class="vcard-watched-tag"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>Watched</span>`;
+    }
+
+    function refreshRenderedCardsWatchedTags() {
+      document.querySelectorAll(".vcard[data-vid]").forEach((card) => {
+        const vid = card.getAttribute("data-vid") || "";
+        const thumb = card.querySelector(".vcard-thumb");
+        if (!thumb || !vid) return;
+        const isWatched = watchedVideoIds.has(vid);
+        const existing = thumb.querySelector(".vcard-watched-tag");
+        if (isWatched && !existing) {
+          thumb.insertAdjacentHTML("beforeend", watchedTagHtml());
+        } else if (!isWatched && existing) {
+          existing.remove();
+        }
+      });
+      document.querySelectorAll(".rec-short-card[data-shortie-id]").forEach((sc) => {
+        const sid = sc.getAttribute("data-shortie-id") || "";
+        const thumb = sc.querySelector(".rec-short-thumb");
+        if (!thumb || !sid) return;
+        const isWatched = watchedVideoIds.has(sid);
+        const existing = thumb.querySelector(".vcard-watched-tag");
+        if (isWatched && !existing) {
+          thumb.insertAdjacentHTML("afterbegin", watchedTagHtml());
+        } else if (!isWatched && existing) {
+          existing.remove();
+        }
+      });
+    }
+
     function loadWatchHistoryList() {
       try {
         const raw = JSON.parse(localStorage.getItem(WATCH_HISTORY_KEY) || "[]");
@@ -8930,6 +9008,7 @@
         localStorage.setItem(WATCH_HISTORY_KEY, JSON.stringify(list.slice(0, 200)));
       } catch (_) {}
       syncHistoryBadges();
+      refreshRenderedCardsWatchedTags();
     }
 
     function loadSearchHistoryList() {
@@ -8949,7 +9028,12 @@
     }
 
     function syncHistoryBadges() {
-      const wLen = loadWatchHistoryList().length;
+      const wList = loadWatchHistoryList();
+      watchedVideoIds.clear();
+      for (const item of wList) {
+        if (item && item.id) watchedVideoIds.add(String(item.id));
+      }
+      const wLen = wList.length;
       const sLen = loadSearchHistoryList().length;
       elDrawerHistoryBadge.textContent = String(wLen);
       elSettingsWatchCount.textContent = String(wLen);
@@ -10349,6 +10433,8 @@
         ? apiUrl(`/api/preview?id=${encodeURIComponent(v.id)}&refresh=1`)
         : "";
       const topLeftBadge = v.rank ? `<span class="vcard-rank">#${v.rank}</span>` : "";
+      const isWatchedCard = Boolean(vidStr && watchedVideoIds.has(vidStr));
+      const watchedBadge = isWatchedCard ? watchedTagHtml() : "";
       const recReasonPill =
         v.match_reasons && v.match_reasons.length
           ? `<span class="meta-pill" style="border-color:rgba(255,144,0,0.35); color:var(--accent);" title="Recommended based on your local taste profile">${esc(v.match_reasons.slice(0, 2).join(" · "))}</span>`
@@ -10366,6 +10452,7 @@
             ${topLeftBadge}
             <button type="button" class="vcard-fav-btn ${isFav ? "saved" : ""}" data-fav-vid="${esc(v.id)}" title="Save to Favorites" aria-label="Save to Favorites"><svg width="14" height="14" viewBox="0 0 24 24" fill="${isFav ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2.2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg></button>
             <img src="${esc(tSrc)}" data-proxy="${esc(pSrc)}" data-vid-thumb="${esc(v.id)}" alt="${esc(v.title)}" loading="lazy" />
+            ${watchedBadge}
             <span class="vcard-duration">${esc(v.duration || "0:00")}</span>
             <div class="vcard-swipe-bar"></div>
           </a>
@@ -17634,6 +17721,10 @@
       if (curShortie && typeof sendTasteEvent === "function") {
         sendTasteEvent("shortie_watch", curShortie);
       }
+      if (userPrefs.saveWatchHistory && curShortie && curShortie.id) {
+        watchedVideoIds.add(String(curShortie.id));
+        refreshRenderedCardsWatchedTags();
+      }
 
       const keepSet = new Set([clamped - 1, clamped, clamped + 1]);
       for (const existingIdx of Array.from(shortiesState.hlsMap.keys())) {
@@ -18793,8 +18884,9 @@
           const poster = it.poster ? thumbUrl(it.poster) : DARK_THUMB_PLACEHOLDER;
           const pProxy = it.poster ? proxyThumbUrl(it.poster) : DARK_THUMB_PLACEHOLDER;
           return `
-            <div class="rec-short-card" data-rec-short-idx="${idx}" title="${esc(it.title)}">
+            <div class="rec-short-card" data-rec-short-idx="${idx}" data-shortie-id="${esc(it.id || "")}" title="${esc(it.title)}">
               <div class="rec-short-thumb">
+                ${it.id && watchedVideoIds.has(String(it.id)) ? watchedTagHtml() : ""}
                 <img src="${esc(poster)}" data-proxy="${esc(pProxy)}" alt="${esc(it.title)}" loading="lazy" />
                 <div class="rec-short-grad">${esc(it.uploader || "Creator")}</div>
               </div>
@@ -21358,43 +21450,187 @@
       rerenderCachedDownloadsGrid();
     });
 
-    // --- 1-CLICK FULL PORTABLE BACKUP & RESTORE (.phebackup) ---
+    // --- 1-CLICK FULL PORTABLE BACKUP, RESTORE & PC <-> ANDROID SYNC (.phebackup) ---
+    async function buildFullPheBackupBundle() {
+      const resp = await fetch(apiUrl("/api/backup/export_server"));
+      const srv = await resp.json();
+      if (!resp.ok || !srv.ok) throw new Error(srv.error || "Server backup export failed");
+
+      const lsDump = {};
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && (k.startsWith("phx_") || k.startsWith("phe_"))) {
+          lsDump[k] = localStorage.getItem(k);
+        }
+      }
+
+      return {
+        schema: "ph-explorer-backup-v1",
+        app_version: APP_VERSION,
+        exported_at: Math.floor(Date.now() / 1000),
+        client_local_storage: lsDump,
+        server_data: srv.server_data || {},
+      };
+    }
+
+    function ensurePheBackupCodeModal() {
+      let modal = document.getElementById("pheBackupCodeModal");
+      if (modal) return modal;
+      modal = document.createElement("div");
+      modal.id = "pheBackupCodeModal";
+      modal.className = "feedback-modal-backdrop";
+      modal.style.zIndex = "10060";
+      modal.innerHTML = `
+        <div class="feedback-modal-card" role="dialog" aria-modal="true" style="max-width:540px; width:94%;">
+          <div class="feedback-modal-head">
+            <div class="feedback-modal-title" id="pheBackupCodeModalTitle">PC &harr; Android Backup Sync Code</div>
+            <button type="button" class="pbtn" id="pheBackupCodeCloseBtn" title="Close" aria-label="Close">&times;</button>
+          </div>
+          <p class="feedback-modal-body" id="pheBackupCodeModalDesc" style="margin:0 0 10px 0; font-size:12.5px; color:var(--text-muted); line-height:1.45;">
+            Paste the backup sync code copied from your PC or Android phone below to merge or restore your Support UID, Watch History, Favorites, Followed Performers, Taste Profile, and Themes.
+          </p>
+          <textarea id="pheBackupCodeTextarea" class="ui-input" rows="7" placeholder="Paste .phebackup JSON / sync code here..." style="width:100%; font-family:monospace; font-size:11.5px; padding:8px; resize:vertical; line-height:1.35; box-sizing:border-box;"></textarea>
+          <div class="feedback-modal-actions" style="margin-top:10px;">
+            <button type="button" class="ui-btn" id="pheBackupCodeCancelBtn">Cancel</button>
+            <button type="button" class="ui-btn" id="pheBackupCodeCopyModalBtn" style="display:none;">Copy Code</button>
+            <button type="button" class="ui-btn ui-btn-primary" id="pheBackupCodeApplyModalBtn">Restore / Merge Now</button>
+          </div>
+        </div>`;
+      document.body.appendChild(modal);
+      modal.addEventListener("click", (e) => {
+        if (e.target === modal) modal.classList.remove("open");
+      });
+      document.getElementById("pheBackupCodeCloseBtn").addEventListener("click", () => modal.classList.remove("open"));
+      document.getElementById("pheBackupCodeCancelBtn").addEventListener("click", () => modal.classList.remove("open"));
+      document.getElementById("pheBackupCodeCopyModalBtn").addEventListener("click", async () => {
+        const ta = document.getElementById("pheBackupCodeTextarea");
+        try {
+          await navigator.clipboard.writeText(ta.value);
+          showAppToast("Backup sync code copied to clipboard!");
+        } catch (_) {
+          ta.select();
+          document.execCommand("copy");
+          showAppToast("Backup sync code copied!");
+        }
+      });
+      document.getElementById("pheBackupCodeApplyModalBtn").addEventListener("click", async () => {
+        const raw = (document.getElementById("pheBackupCodeTextarea").value || "").trim();
+        if (!raw) {
+          showAppToast("Paste a backup sync code first");
+          return;
+        }
+        await applyImportedPheBackupText(raw);
+        modal.classList.remove("open");
+      });
+      return modal;
+    }
+
+    function openPheBackupCodeModal({ mode = "paste", prefill = "", note = "" } = {}) {
+      const modal = ensurePheBackupCodeModal();
+      const titleEl = document.getElementById("pheBackupCodeModalTitle");
+      const descEl = document.getElementById("pheBackupCodeModalDesc");
+      const ta = document.getElementById("pheBackupCodeTextarea");
+      const copyBtn = document.getElementById("pheBackupCodeCopyModalBtn");
+      const applyBtn = document.getElementById("pheBackupCodeApplyModalBtn");
+      if (mode === "export") {
+        titleEl.innerHTML = "Copy Backup Sync Code (PC &harr; Android)";
+        descEl.textContent = note || "Copy this sync code and paste it in PH-Explorer -> Settings -> Paste Sync Code on your other device.";
+        ta.value = prefill;
+        ta.readOnly = true;
+        copyBtn.style.display = "inline-flex";
+        applyBtn.style.display = "none";
+      } else {
+        titleEl.innerHTML = "Paste Backup Sync Code (PC &harr; Android)";
+        descEl.textContent = note || "Paste the sync code copied from your PC or Android phone below to sync your UID, Watch History, Favorites, Followed Performers, Taste Profile, and Themes.";
+        ta.value = prefill;
+        ta.readOnly = false;
+        copyBtn.style.display = "none";
+        applyBtn.style.display = "inline-flex";
+      }
+      modal.classList.add("open");
+      setTimeout(() => {
+        ta.focus();
+        if (mode === "export") ta.select();
+      }, 60);
+    }
+
+    async function sharePheBackupFileNative(fileName, jsonStr) {
+      try {
+        if (typeof File === "function" && navigator.share) {
+          const fObj = new File([jsonStr], fileName, { type: "text/plain" });
+          if (!navigator.canShare || navigator.canShare({ files: [fObj] })) {
+            await navigator.share({ title: fileName, files: [fObj] });
+            return true;
+          }
+        }
+      } catch (_) {}
+      return false;
+    }
+
     async function exportFullPheBackup() {
       const btn = document.getElementById("exportPheBackupBtn");
       if (btn) btn.disabled = true;
       try {
-        const resp = await fetch(apiUrl("/api/backup/export_server"));
-        const srv = await resp.json();
-        if (!resp.ok || !srv.ok) throw new Error(srv.error || "Server backup export failed");
+        const bundle = await buildFullPheBackupBundle();
+        const jsonStr = JSON.stringify(bundle, null, 2);
+        const dStr = new Date().toISOString().slice(0, 10);
+        const fileName = `PH-Explorer-Backup-${dStr}.phebackup`;
 
-        const lsDump = {};
-        for (let i = 0; i < localStorage.length; i++) {
-          const k = localStorage.key(i);
-          if (k && (k.startsWith("phx_") || k.startsWith("phe_"))) {
-            lsDump[k] = localStorage.getItem(k);
+        if (window.AndroidBridge) {
+          // 1. Native Kotlin MediaStore saver if present on APK
+          if (typeof window.AndroidBridge.saveBackupToDownloads === "function") {
+            const savedLoc = window.AndroidBridge.saveBackupToDownloads(fileName, jsonStr);
+            if (savedLoc) {
+              showAppToast(`Saved to ${savedLoc}`, {
+                actionText: "Share File",
+                onAction: () => sharePheBackupFileNative(fileName, jsonStr),
+              });
+              return;
+            }
           }
+          // 2. Chaquopy Python MediaStore saver (/api/backup/save_device_file)
+          try {
+            const sr = await fetch(apiUrl("/api/backup/save_device_file"), {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ filename: fileName, raw_json: jsonStr }),
+            });
+            if (sr.ok) {
+              const sd = await sr.json();
+              if (sd && sd.ok) {
+                showAppToast(`Saved to ${sd.location || fileName}`, {
+                  actionText: "Share File",
+                  onAction: () => sharePheBackupFileNative(fileName, jsonStr),
+                });
+                return;
+              }
+            }
+          } catch (_) {}
+          // 3. Zero-restart fallback (if OTA index.html loaded before Android app restart)
+          const shared = await sharePheBackupFileNative(fileName, jsonStr);
+          if (shared) {
+            showAppToast(`Exported ${fileName}`);
+            return;
+          }
+          openPheBackupCodeModal({
+            mode: "export",
+            prefill: JSON.stringify(bundle),
+            note: "Restart PH-Explorer once to enable direct Phone Downloads folder file saving, or tap Copy Code right now to paste on your PC!",
+          });
+          return;
         }
 
-        const bundle = {
-          schema: "ph-explorer-backup-v1",
-          app_version: APP_VERSION,
-          exported_at: Math.floor(Date.now() / 1000),
-          client_local_storage: lsDump,
-          server_data: srv.server_data || {},
-        };
-
-        const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
-        const dStr = new Date().toISOString().slice(0, 10);
+        const blob = new Blob([jsonStr], { type: "application/octet-stream" });
         const a = document.createElement("a");
         a.href = URL.createObjectURL(blob);
-        a.download = `PH-Explorer-Backup-${dStr}.phebackup`;
+        a.download = fileName;
         document.body.appendChild(a);
         a.click();
         setTimeout(() => {
           URL.revokeObjectURL(a.href);
           a.remove();
-        }, 1200);
-        showAppToast(`Exported full backup (PH-Explorer-Backup-${dStr}.phebackup)`);
+        }, 1500);
+        showAppToast(`Exported full backup (${fileName})`);
       } catch (err) {
         showAppToast(`Backup export failed: ${err.message || err}`);
       } finally {
@@ -21402,56 +21638,193 @@
       }
     }
 
-    async function importFullPheBackupFile(fileObj) {
-      if (!fileObj) return;
+    async function copyFullPheBackupText() {
+      const btn = document.getElementById("copyPheBackupTextBtn");
+      if (btn) btn.disabled = true;
       try {
-        const text = await fileObj.text();
-        const bundle = JSON.parse(text);
-        if (!bundle || (bundle.schema !== "ph-explorer-backup-v1" && !bundle.server_data && !bundle.client_local_storage)) {
-          throw new Error("Not a valid .phebackup file");
+        const bundle = await buildFullPheBackupBundle();
+        const compact = JSON.stringify(bundle);
+        try {
+          await navigator.clipboard.writeText(compact);
+          showAppToast("Full backup sync code copied! Paste it in Settings -> Paste Sync Code on your other device.");
+        } catch (_) {
+          openPheBackupCodeModal({ mode: "export", prefill: compact });
         }
+      } catch (err) {
+        showAppToast(`Copy backup failed: ${err.message || err}`);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
 
-        if (bundle.server_data && typeof bundle.server_data === "object") {
-          const r = await fetch(apiUrl("/api/backup/import_server"), {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ server_data: bundle.server_data }),
-          });
-          const d = await r.json();
-          if (!r.ok || d.error) throw new Error(d.error || "Server restore failed");
+    function mergeLocalStorageFromBackup(incomingLs) {
+      for (const [k, v] of Object.entries(incomingLs)) {
+        if (!(k.startsWith("phx_") || k.startsWith("phe_")) || typeof v !== "string") continue;
+        if (k === WATCH_HISTORY_KEY) {
+          try {
+            const incList = JSON.parse(v);
+            const curList = loadWatchHistoryList();
+            if (Array.isArray(incList)) {
+              const byId = new Map();
+              for (const it of [...curList, ...incList]) {
+                if (!it || !it.id) continue;
+                const id = String(it.id);
+                const prev = byId.get(id);
+                if (!prev) {
+                  byId.set(id, { ...it, id });
+                } else {
+                  const newer = (Number(it.watched_at) || 0) >= (Number(prev.watched_at) || 0) ? it : prev;
+                  const older = newer === it ? prev : it;
+                  byId.set(id, {
+                    ...older,
+                    ...newer,
+                    id,
+                    watched_at: Math.max(Number(it.watched_at) || 0, Number(prev.watched_at) || 0),
+                    progress_sec: Math.max(Number(it.progress_sec) || 0, Number(prev.progress_sec) || 0),
+                  });
+                }
+              }
+              const merged = Array.from(byId.values())
+                .sort((a, b) => (Number(b.watched_at) || 0) - (Number(a.watched_at) || 0))
+                .slice(0, 200);
+              localStorage.setItem(WATCH_HISTORY_KEY, JSON.stringify(merged));
+              continue;
+            }
+          } catch (_) {}
+        } else if (k === SEARCH_HISTORY_KEY) {
+          try {
+            const incS = JSON.parse(v);
+            const curS = loadSearchHistoryList();
+            if (Array.isArray(incS)) {
+              const seen = new Set();
+              const mergedS = [];
+              for (const q of [...incS, ...curS]) {
+                const sq = String(q || "").trim();
+                const low = sq.toLowerCase();
+                if (sq && !seen.has(low)) {
+                  seen.add(low);
+                  mergedS.push(sq);
+                }
+              }
+              localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(mergedS.slice(0, 25)));
+              continue;
+            }
+          } catch (_) {}
+        } else if (k === THEME_STORAGE_KEY) {
+          try {
+            const incTh = JSON.parse(v);
+            const curRaw = localStorage.getItem(THEME_STORAGE_KEY);
+            const curTh = curRaw ? JSON.parse(curRaw) : null;
+            if (incTh && curTh && typeof incTh === "object" && typeof curTh === "object") {
+              const byTid = new Map();
+              for (const t of [...(curTh.customThemes || []), ...(incTh.customThemes || [])]) {
+                if (t && t.id) byTid.set(String(t.id), t);
+              }
+              const byGid = new Map();
+              for (const g of [...(curTh.uiGroups || []), ...(incTh.uiGroups || [])]) {
+                if (g && g.id) byGid.set(String(g.id), g);
+              }
+              const useInc = (incTh.activeId && incTh.activeId !== "carbon-default") || !curTh.activeId || curTh.activeId === "carbon-default";
+              localStorage.setItem(
+                THEME_STORAGE_KEY,
+                JSON.stringify({
+                  activeId: useInc ? incTh.activeId : curTh.activeId,
+                  activeTokens: useInc ? incTh.activeTokens : curTh.activeTokens,
+                  elementOverrides: { ...(curTh.elementOverrides || {}), ...(incTh.elementOverrides || {}) },
+                  uiGroups: Array.from(byGid.values()),
+                  customThemes: Array.from(byTid.values()),
+                })
+              );
+              continue;
+            }
+          } catch (_) {}
         }
+        localStorage.setItem(k, v);
+      }
+    }
 
-        if (bundle.client_local_storage && typeof bundle.client_local_storage === "object") {
+    async function applyImportedPheBackupText(rawText) {
+      let bundle;
+      try {
+        bundle = JSON.parse(String(rawText || "").trim().replace(/^\uFEFF/, ""));
+      } catch (_) {
+        throw new Error("File is not valid .phebackup JSON");
+      }
+      if (!bundle || (bundle.schema !== "ph-explorer-backup-v1" && !bundle.server_data && !bundle.client_local_storage)) {
+        throw new Error("Not a valid .phebackup backup");
+      }
+
+      const modeSel = document.getElementById("pheBackupModeSelect");
+      const mode = modeSel && modeSel.value === "replace" ? "replace" : "merge";
+
+      if (bundle.server_data && typeof bundle.server_data === "object") {
+        const r = await fetch(apiUrl("/api/backup/import_server"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mode, server_data: bundle.server_data }),
+        });
+        const d = await r.json();
+        if (!r.ok || d.error) throw new Error(d.error || "Server restore failed");
+      }
+
+      if (bundle.client_local_storage && typeof bundle.client_local_storage === "object") {
+        if (mode === "merge") {
+          mergeLocalStorageFromBackup(bundle.client_local_storage);
+        } else {
           for (const [k, v] of Object.entries(bundle.client_local_storage)) {
             if ((k.startsWith("phx_") || k.startsWith("phe_")) && typeof v === "string") {
               localStorage.setItem(k, v);
             }
           }
         }
+      }
 
-        loadThemeStudioBoot();
-        syncHistoryBadges();
-        await Promise.all([
-          refreshCollectionsState(),
-          refreshFollowingList(),
-          refreshDownloadsState(),
-          probeServerCapabilities(),
-        ]);
-        recsState.videos = [];
-        recsState.shorties = [];
-        followingState.videos = [];
-        showAppToast("Full .phebackup restored! Reloading interface...", {
-          actionText: "Reload Now",
-          onAction: () => window.location.reload(),
-        });
+      loadThemeStudioBoot();
+      syncHistoryBadges();
+      refreshRenderedCardsWatchedTags();
+      try {
+        await syncLocalHistoryToTaste();
+      } catch (_) {}
+      await Promise.all([
+        refreshCollectionsState(),
+        refreshFollowingList(),
+        refreshDownloadsState(),
+        refreshSupportStatus(true),
+        probeServerCapabilities(),
+      ]);
+      recsState.videos = [];
+      recsState.shorties = [];
+      followingState.videos = [];
+      showAppToast(
+        mode === "merge"
+          ? "Devices merged & synced! Reloading..."
+          : "Full .phebackup restored! Reloading..."
+      );
+      setTimeout(() => window.location.reload(), 900);
+    }
+
+    async function importFullPheBackupFile(fileObj) {
+      if (!fileObj) return;
+      try {
+        const text = await fileObj.text();
+        await applyImportedPheBackupText(text);
       } catch (err) {
         showAppToast(`Restore failed: ${err.message || err}`);
       }
     }
 
     document.getElementById("exportPheBackupBtn").addEventListener("click", exportFullPheBackup);
+    document.getElementById("copyPheBackupTextBtn").addEventListener("click", copyFullPheBackupText);
+    document.getElementById("openPhePasteModalBtn").addEventListener("click", () => {
+      openPheBackupCodeModal({ mode: "paste" });
+    });
     document.getElementById("importPheBackupBtn").addEventListener("click", () => {
       const fi = document.getElementById("pheBackupFileInput");
+      if (!window.AndroidBridge) {
+        fi.setAttribute("accept", ".phebackup,.json,application/json");
+      } else {
+        fi.removeAttribute("accept");
+      }
       fi.value = "";
       fi.click();
     });

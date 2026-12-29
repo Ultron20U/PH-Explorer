@@ -1,0 +1,19 @@
+{
+  "active": true,
+  "patch_id": "1.8.1-p1-1798580738",
+  "patch_number": 1,
+  "target_version": "1.8.1",
+  "note": "Fix Android .phebackup export/import, add PC <-> Android merge & UID sync + Watched thumbnail tag",
+  "reload_ui": true,
+  "published_at": 1798580739,
+  "files": {
+    "index.html": {
+      "sha256": "c708040466a576673fd6cbaecd6b49f6718cf8b837bba88214c24869cf58fbdc",
+      "size": 888513
+    },
+    "server.py": {
+      "sha256": "3ad2ffc799446a026ead0067542adc739582fadc722b51b71f329a500ebc2ac5",
+      "size": 456864
+    }
+  }
+}

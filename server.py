@@ -6091,7 +6091,7 @@ def admin_publish_ota_hotpatch(payload):
         if body_obj is not None:
             cmd += ["--input", "-"]
             inp = json.dumps(body_obj).encode("utf-8")
-        proc = subprocess.run(cmd, input=inp, capture_output=True, timeout=45, **_quiet_subprocess_kwargs())
+        proc = subprocess.run(cmd, input=inp, timeout=90, **_quiet_subprocess_kwargs())
         out_s = (proc.stdout or b"").decode("utf-8", "replace").strip()
         err_s = (proc.stderr or b"").decode("utf-8", "replace").strip()
         if proc.returncode != 0:
@@ -6099,29 +6099,54 @@ def admin_publish_ota_hotpatch(payload):
         return json.loads(out_s) if out_s else {}
 
     try:
-        _gh_api("GET", f"repos/{GITHUB_REPO}/git/ref/heads/{_OTA_BRANCH}")
+        branch_ref = _gh_api("GET", f"repos/{GITHUB_REPO}/git/ref/heads/{_OTA_BRANCH}")
+        parent_commit_sha = ((branch_ref.get("object") or {}).get("sha") or "").strip()
     except Exception:
         main_ref = _gh_api("GET", f"repos/{GITHUB_REPO}/git/ref/heads/main")
-        main_sha = ((main_ref.get("object") or {}).get("sha") or "").strip()
-        if not main_sha:
+        parent_commit_sha = ((main_ref.get("object") or {}).get("sha") or "").strip()
+        if not parent_commit_sha:
             raise RuntimeError("Could not read main branch SHA from GitHub")
-        _gh_api("POST", f"repos/{GITHUB_REPO}/git/refs", {"ref": f"refs/heads/{_OTA_BRANCH}", "sha": main_sha})
+        _gh_api("POST", f"repos/{GITHUB_REPO}/git/refs", {"ref": f"refs/heads/{_OTA_BRANCH}", "sha": parent_commit_sha})
 
-    def _put_branch_file(repo_path, raw_bytes, commit_msg):
-        existing_sha = ""
-        try:
-            cur_obj = _gh_api("GET", f"repos/{GITHUB_REPO}/contents/{repo_path}?ref={_OTA_BRANCH}")
-            existing_sha = str(cur_obj.get("sha") or "").strip()
-        except Exception:
-            existing_sha = ""
-        body = {
-            "message": commit_msg,
-            "content": base64.b64encode(raw_bytes).decode("ascii"),
-            "branch": _OTA_BRANCH,
-        }
-        if existing_sha:
-            body["sha"] = existing_sha
-        return _gh_api("PUT", f"repos/{GITHUB_REPO}/contents/{repo_path}", body)
+    parent_commit = _gh_api("GET", f"repos/{GITHUB_REPO}/git/commits/{parent_commit_sha}")
+    base_tree_sha = ((parent_commit.get("tree") or {}).get("sha") or "").strip()
+    if not base_tree_sha:
+        raise RuntimeError("Could not read base Git tree SHA for ota-hotpatch branch")
+
+    def _commit_branch_files_atomic(files_dict, commit_msg):
+        tree_entries = []
+        for repo_path, raw_bytes in files_dict.items():
+            blob_res = _gh_api(
+                "POST",
+                f"repos/{GITHUB_REPO}/git/blobs",
+                {"content": base64.b64encode(raw_bytes).decode("ascii"), "encoding": "base64"},
+            )
+            blob_sha = str(blob_res.get("sha") or "").strip()
+            if not blob_sha:
+                raise RuntimeError(f"Failed creating Git blob for {repo_path}")
+            tree_entries.append({
+                "path": repo_path,
+                "mode": "100644",
+                "type": "blob",
+                "sha": blob_sha,
+            })
+        new_tree = _gh_api(
+            "POST",
+            f"repos/{GITHUB_REPO}/git/trees",
+            {"base_tree": base_tree_sha, "tree": tree_entries},
+        )
+        new_tree_sha = str(new_tree.get("sha") or "").strip()
+        new_commit = _gh_api(
+            "POST",
+            f"repos/{GITHUB_REPO}/git/commits",
+            {"message": commit_msg, "tree": new_tree_sha, "parents": [parent_commit_sha]},
+        )
+        new_commit_sha = str(new_commit.get("sha") or "").strip()
+        return _gh_api(
+            "PATCH",
+            f"repos/{GITHUB_REPO}/git/refs/heads/{_OTA_BRANCH}",
+            {"sha": new_commit_sha, "force": True},
+        )
 
     prev_num = 0
     try:
@@ -6143,7 +6168,10 @@ def admin_publish_ota_hotpatch(payload):
             "published_at": int(time.time()),
             "files": {},
         }
-        _put_branch_file("manifest.json", json.dumps(rev_manifest, indent=2).encode("utf-8"), f"OTA: Recall hotpatch for v{target_ver}")
+        _commit_branch_files_atomic(
+            {"manifest.json": json.dumps(rev_manifest, indent=2).encode("utf-8")},
+            f"OTA: Recall hotpatch for v{target_ver}",
+        )
         reset_local_ota_patches()
         return {"ok": True, "revoked": True, "manifest": rev_manifest}
 
@@ -6153,22 +6181,19 @@ def admin_publish_ota_hotpatch(payload):
     next_num = prev_num + 1
     patch_id = f"{target_ver}-p{next_num}-{int(time.time())}"
     files_manifest = {}
+    atomic_files = {}
 
-    to_upload = []
     if include_index:
         idx_p = os.path.join(BASE_DIR, "index.html")
         idx_b = open(idx_p, "rb").read()
-        to_upload.append(("index.html", idx_b))
+        atomic_files["index.html"] = idx_b
+        files_manifest["index.html"] = {"sha256": hashlib.sha256(idx_b).hexdigest().lower(), "size": len(idx_b)}
     if include_server:
         srv_p = os.path.join(BASE_DIR, "server.py")
         srv_b = open(srv_p, "rb").read()
         compile(srv_b.decode("utf-8"), "server.py", "exec")
-        to_upload.append(("server.py", srv_b))
-
-    for fname, raw_b in to_upload:
-        sha = hashlib.sha256(raw_b).hexdigest().lower()
-        _put_branch_file(fname, raw_b, f"OTA v{target_ver} Patch #{next_num}: {fname} ({note})")
-        files_manifest[fname] = {"sha256": sha, "size": len(raw_b)}
+        atomic_files["server.py"] = srv_b
+        files_manifest["server.py"] = {"sha256": hashlib.sha256(srv_b).hexdigest().lower(), "size": len(srv_b)}
 
     manifest_obj = {
         "active": True,
@@ -6180,10 +6205,10 @@ def admin_publish_ota_hotpatch(payload):
         "published_at": int(time.time()),
         "files": files_manifest,
     }
-    _put_branch_file(
-        "manifest.json",
-        json.dumps(manifest_obj, indent=2).encode("utf-8"),
-        f"OTA Manifest v{target_ver} Patch #{next_num}: {note}",
+    atomic_files["manifest.json"] = json.dumps(manifest_obj, indent=2).encode("utf-8")
+    _commit_branch_files_atomic(
+        atomic_files,
+        f"OTA v{target_ver} Patch #{next_num}: {note}",
     )
     return {"ok": True, "published": True, "manifest": manifest_obj}
 
@@ -7495,6 +7520,9 @@ def get_following_feed(creator_filter="", sort="newest", page=1, force_refresh=F
     return out
 
 
+_LAST_EXPORTED_BACKUP = {"filename": "PH-Explorer-Backup.phebackup", "bytes": b""}
+
+
 def export_server_backup_data():
     """Collect all disk-backed user data (excluding machine secrets) for 1-click .phebackup export."""
     with _COLLECTIONS_LOCK:
@@ -7503,6 +7531,8 @@ def export_server_backup_data():
         taste = _load_taste_unlocked()
     with _SUBS_LOCK:
         subs = _load_subscriptions_unlocked()
+    with _SUPPORT_LOCK:
+        sup_cfg = _load_support_config()
     themes = get_saved_ui_themes()
     net_cfg = get_net_config()
     dl_cfg = get_download_config()
@@ -7516,6 +7546,11 @@ def export_server_backup_data():
             "collections": cols,
             "taste_profile": taste,
             "following": subs,
+            "uid_support": {
+                "enabled": bool(sup_cfg.get("enabled", False)),
+                "uid": str(sup_cfg.get("uid") or "").strip().upper(),
+                "inbox_secret": str(sup_cfg.get("inbox_secret") or "").strip(),
+            },
             "ui_themes": {
                 "active_id": themes.get("active_id") or "carbon-default",
                 "active_tokens": themes.get("active_tokens") or {},
@@ -7530,42 +7565,239 @@ def export_server_backup_data():
     }
 
 
+def save_backup_file_to_device(payload):
+    """Save a .phebackup bundle directly to Android's public Downloads folder (via Chaquopy MediaStore) or Desktop Downloads dir."""
+    data = payload if isinstance(payload, dict) else {}
+    raw_name = str(data.get("filename") or f"PH-Explorer-Backup-{time.strftime('%Y-%m-%d')}.phebackup").strip()
+    safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", raw_name) or "PH-Explorer-Backup.phebackup"
+    if not safe_name.lower().endswith((".phebackup", ".json")):
+        safe_name += ".phebackup"
+
+    if isinstance(data.get("raw_json"), str) and data["raw_json"].strip():
+        raw_bytes = data["raw_json"].encode("utf-8")
+    elif isinstance(data.get("bundle"), dict):
+        raw_bytes = json.dumps(data["bundle"], ensure_ascii=False, indent=2).encode("utf-8")
+    else:
+        raise ValueError("Missing backup bundle payload")
+
+    _LAST_EXPORTED_BACKUP["filename"] = safe_name
+    _LAST_EXPORTED_BACKUP["bytes"] = raw_bytes
+
+    saved_public = False
+    location_label = ""
+
+    if IS_ANDROID:
+        try:
+            from com.chaquo.python import Python as _ChaquopyPython
+            from java import jclass as _jclass
+
+            ctx = _ChaquopyPython.getPlatform().getApplication()
+            BuildVersion = _jclass("android.os.Build$VERSION")
+            Environment = _jclass("android.os.Environment")
+            if int(BuildVersion.SDK_INT) >= 29:
+                ContentValues = _jclass("android.content.ContentValues")
+                MediaDownloads = _jclass("android.provider.MediaStore$Downloads")
+                resolver = ctx.getContentResolver()
+                vals = ContentValues()
+                vals.put("_display_name", safe_name)
+                vals.put("mime_type", "application/octet-stream")
+                vals.put("relative_path", Environment.DIRECTORY_DOWNLOADS)
+                vals.put("is_pending", 1)
+                uri = resolver.insert(MediaDownloads.EXTERNAL_CONTENT_URI, vals)
+                if uri is not None:
+                    out_s = resolver.openOutputStream(uri)
+                    if out_s is not None:
+                        try:
+                            out_s.write(raw_bytes)
+                            out_s.flush()
+                        finally:
+                            out_s.close()
+                    done_vals = ContentValues()
+                    done_vals.put("is_pending", 0)
+                    resolver.update(uri, done_vals, None, None)
+                    saved_public = True
+                    location_label = f"Phone Downloads/{safe_name}"
+            if not saved_public:
+                pub_dir = str(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).getAbsolutePath())
+                if pub_dir:
+                    os.makedirs(pub_dir, exist_ok=True)
+                    pub_dest = os.path.join(pub_dir, safe_name)
+                    with open(pub_dest, "wb") as pf:
+                        pf.write(raw_bytes)
+                    saved_public = True
+                    location_label = f"Phone Downloads/{safe_name}"
+        except Exception:
+            saved_public = False
+
+    ensure_downloads_dir()
+    local_copy = os.path.join(DOWNLOADS_DIR, safe_name)
+    try:
+        with open(local_copy, "wb") as lf:
+            lf.write(raw_bytes)
+        if not location_label:
+            location_label = local_copy
+    except Exception as exc:
+        if not saved_public:
+            raise exc
+
+    return {
+        "ok": True,
+        "saved": True,
+        "public_downloads": saved_public,
+        "filename": safe_name,
+        "location": location_label,
+        "bytes": len(raw_bytes),
+    }
+
+
 def import_server_backup_data(payload):
-    """Restore server-side user data from a .phebackup bundle safely and atomically."""
+    """Restore or merge server-side user data from a .phebackup bundle safely and atomically."""
     data = payload if isinstance(payload, dict) else {}
     srv = data.get("server_data") if isinstance(data.get("server_data"), dict) else data
+    merge_mode = str(data.get("mode") or "merge").strip().lower() != "replace"
     restored = []
 
     if isinstance(srv.get("collections"), list):
+        incoming_cols = [c for c in srv["collections"] if isinstance(c, dict) and c.get("id")]
         with _COLLECTIONS_LOCK:
-            _save_collections_unlocked([c for c in srv["collections"] if isinstance(c, dict) and c.get("id")])
+            if merge_mode:
+                cur_cols = _load_collections_unlocked()
+                by_cid = {str(c.get("id")): dict(c, items=list(c.get("items") or [])) for c in cur_cols if isinstance(c, dict) and c.get("id")}
+                ordered_ids = [str(c.get("id")) for c in cur_cols if isinstance(c, dict) and c.get("id")]
+                for inc in incoming_cols:
+                    cid = str(inc.get("id"))
+                    inc_items = [it for it in (inc.get("items") or []) if isinstance(it, dict) and it.get("id")]
+                    if cid in by_cid:
+                        seen_v = set()
+                        merged_items = []
+                        for it in inc_items + list(by_cid[cid].get("items") or []):
+                            vid = str(it.get("id") or "")
+                            if vid and vid not in seen_v:
+                                seen_v.add(vid)
+                                merged_items.append(it)
+                        by_cid[cid]["items"] = merged_items[:500]
+                        if inc.get("name") and not by_cid[cid].get("system"):
+                            by_cid[cid]["name"] = inc["name"]
+                    else:
+                        cp = dict(inc)
+                        cp["items"] = inc_items[:500]
+                        by_cid[cid] = cp
+                        ordered_ids.append(cid)
+                _save_collections_unlocked([by_cid[cid] for cid in ordered_ids if cid in by_cid])
+            else:
+                _save_collections_unlocked(incoming_cols)
         restored.append("collections")
 
     if isinstance(srv.get("taste_profile"), dict):
         with _TASTE_LOCK:
-            base_t = _empty_taste_profile(enabled=True, wiped_at=0)
             in_t = srv["taste_profile"]
-            for k in ("enabled", "updated_at", "wiped_at", "bootstrapped", "signal_count"):
-                if k in in_t:
-                    base_t[k] = in_t[k]
-            for b in ("stars", "uploaders", "tags", "categories", "phrases", "keywords", "watched_meta"):
-                if isinstance(in_t.get(b), dict):
-                    base_t[b] = in_t[b]
-            for a in ("searches", "watched_ids", "duration_samples", "muted_terms"):
-                if isinstance(in_t.get(a), list):
-                    base_t[a] = in_t[a]
+            if merge_mode:
+                base_t = _load_taste_unlocked()
+                if "enabled" in in_t and bool(in_t.get("enabled")):
+                    base_t["enabled"] = True
+                base_t["bootstrapped"] = bool(base_t.get("bootstrapped") or in_t.get("bootstrapped"))
+                base_t["updated_at"] = max(int(base_t.get("updated_at") or 0), int(in_t.get("updated_at") or 0), int(time.time()))
+                for b in ("stars", "uploaders", "tags", "categories", "phrases", "keywords"):
+                    if isinstance(in_t.get(b), dict):
+                        dst_map = dict(base_t.get(b) or {})
+                        for tk, tv in in_t[b].items():
+                            try:
+                                fv = float(tv)
+                            except Exception:
+                                continue
+                            dst_map[tk] = round(min(250.0, max(float(dst_map.get(tk) or 0.0), fv) + min(float(dst_map.get(tk) or 0.0), fv) * 0.35), 3)
+                        base_t[b] = dst_map
+                if isinstance(in_t.get("watched_meta"), dict):
+                    wm = dict(base_t.get("watched_meta") or {})
+                    wm.update(in_t["watched_meta"])
+                    base_t["watched_meta"] = wm
+                for a, cap in (("searches", 80), ("watched_ids", 800), ("muted_terms", 200)):
+                    if isinstance(in_t.get(a), list):
+                        seen_a = set()
+                        merged_a = []
+                        for x in list(in_t[a]) + list(base_t.get(a) or []):
+                            sx = str(x or "").strip()
+                            if sx and sx not in seen_a:
+                                seen_a.add(sx)
+                                merged_a.append(sx)
+                        base_t[a] = merged_a[:cap]
+                if isinstance(in_t.get("duration_samples"), list):
+                    ds = [int(x) for x in (list(in_t["duration_samples"]) + list(base_t.get("duration_samples") or [])) if isinstance(x, (int, float)) and x > 0]
+                    base_t["duration_samples"] = ds[:160]
+                base_t["signal_count"] = max(
+                    int(base_t.get("signal_count") or 0) + int(in_t.get("signal_count") or 0),
+                    len(base_t.get("watched_ids") or []) + len(base_t.get("searches") or []),
+                )
+            else:
+                base_t = _empty_taste_profile(enabled=True, wiped_at=0)
+                for k in ("enabled", "updated_at", "wiped_at", "bootstrapped", "signal_count"):
+                    if k in in_t:
+                        base_t[k] = in_t[k]
+                for b in ("stars", "uploaders", "tags", "categories", "phrases", "keywords", "watched_meta"):
+                    if isinstance(in_t.get(b), dict):
+                        base_t[b] = in_t[b]
+                for a in ("searches", "watched_ids", "duration_samples", "muted_terms"):
+                    if isinstance(in_t.get(a), list):
+                        base_t[a] = in_t[a]
             _save_taste_unlocked(base_t)
         _invalidate_recs_cache()
         restored.append("taste_profile")
 
     if isinstance(srv.get("following"), list):
+        inc_subs = [x for x in srv["following"] if isinstance(x, dict) and (x.get("name") or x.get("path"))]
         with _SUBS_LOCK:
-            clean_subs = [x for x in srv["following"] if isinstance(x, dict) and (x.get("name") or x.get("path"))]
-            _save_subscriptions_unlocked(clean_subs[:300])
+            if merge_mode:
+                cur_subs = _load_subscriptions_unlocked()
+                seen_sk = set()
+                merged_subs = []
+                for s in inc_subs + cur_subs:
+                    sk = (str(s.get("path") or "").strip().strip("/").lower()) or str(s.get("name") or "").strip().lower()
+                    if sk and sk not in seen_sk:
+                        seen_sk.add(sk)
+                        merged_subs.append(s)
+                _save_subscriptions_unlocked(merged_subs[:300])
+            else:
+                _save_subscriptions_unlocked(inc_subs[:300])
         restored.append("following")
 
+    if isinstance(srv.get("uid_support"), dict):
+        inc_sup = srv["uid_support"]
+        inc_uid = str(inc_sup.get("uid") or "").strip().upper()
+        inc_sec = str(inc_sup.get("inbox_secret") or "").strip()
+        if _UID_VALID_RE.match(inc_uid) and len(inc_sec) >= 16:
+            with _SUPPORT_LOCK:
+                cur_sup = _load_support_config()
+                cur_sup["uid"] = inc_uid
+                cur_sup["inbox_secret"] = inc_sec
+                cur_sup["enabled"] = bool(inc_sup.get("enabled", True))
+                _save_support_config(cur_sup)
+            restored.append("uid_support")
+
     if isinstance(srv.get("ui_themes"), dict):
-        save_ui_themes_payload(srv["ui_themes"])
+        inc_th = srv["ui_themes"]
+        if merge_mode:
+            cur_th = get_saved_ui_themes()
+            by_tid = {str(t.get("id")): t for t in (cur_th.get("custom_themes") or []) if isinstance(t, dict) and t.get("id")}
+            for t in (inc_th.get("custom_themes") or []):
+                if isinstance(t, dict) and t.get("id"):
+                    by_tid[str(t["id"])] = t
+            by_gid = {str(g.get("id")): g for g in (cur_th.get("ui_groups") or []) if isinstance(g, dict) and g.get("id")}
+            for g in (inc_th.get("ui_groups") or []):
+                if isinstance(g, dict) and g.get("id"):
+                    by_gid[str(g["id"])] = g
+            merged_ov = dict(cur_th.get("element_overrides") or {})
+            if isinstance(inc_th.get("element_overrides"), dict):
+                merged_ov.update(inc_th["element_overrides"])
+            use_inc_active = (inc_th.get("active_id") and inc_th.get("active_id") != "carbon-default") or (cur_th.get("active_id") in (None, "", "carbon-default"))
+            save_ui_themes_payload({
+                "active_id": (inc_th.get("active_id") if use_inc_active else cur_th.get("active_id")) or "carbon-default",
+                "active_tokens": (inc_th.get("active_tokens") if use_inc_active else cur_th.get("active_tokens")) or {},
+                "element_overrides": merged_ov,
+                "ui_groups": list(by_gid.values()),
+                "custom_themes": list(by_tid.values()),
+            })
+        else:
+            save_ui_themes_payload(inc_th)
         restored.append("ui_themes")
 
     if isinstance(srv.get("net_config"), dict):
@@ -10250,6 +10482,12 @@ class AppHandler(BaseHTTPRequestHandler):
             except Exception as exc:
                 return self.send_json({"error": str(exc)}, status=400)
 
+        if path == "/api/backup/save_device_file":
+            try:
+                return self.send_json(save_backup_file_to_device(payload))
+            except Exception as exc:
+                return self.send_json({"error": str(exc)}, status=500)
+
         if path == "/api/net_config":
             try:
                 cfg = set_net_config(payload)
@@ -10475,6 +10713,21 @@ class AppHandler(BaseHTTPRequestHandler):
                 return self.send_json(export_server_backup_data())
             except Exception as exc:
                 return self.send_json({"error": str(exc)}, status=500)
+
+        if path == "/api/backup/download_latest":
+            raw_b = _LAST_EXPORTED_BACKUP.get("bytes") or b""
+            fname = _LAST_EXPORTED_BACKUP.get("filename") or "PH-Explorer-Backup.phebackup"
+            if not raw_b:
+                bkp = export_server_backup_data()
+                raw_b = json.dumps(bkp, ensure_ascii=False, indent=2).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
+            self.send_header("Content-Length", str(len(raw_b)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(raw_b)
+            return
 
         if path == "/api/recommendations/profile":
             return self.send_json(get_taste_profile_status())
