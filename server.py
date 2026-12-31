@@ -93,7 +93,7 @@ _DOWNLOAD_LOCK = threading.RLock()
 _DOWNLOAD_JOBS = {}  # job_id -> dict
 MAX_ACTIVE_DOWNLOADS = 2
 
-_RECENT_ERRORS_LOCK = threading.Lock()
+_RECENT_ERRORS_LOCK = threading.RLock()
 _RECENT_SERVER_ERRORS = []  # last 30 sanitized error dicts
 
 
@@ -321,10 +321,10 @@ _KA_POOL_LOCK = threading.Lock()
 _KA_POOL = {}  # (scheme, host, port, doh_flag) -> list[(ts, conn)]
 _KA_IDLE_TTL = 45.0
 _SYS_PROXY_CACHE = {"ts": 0.0, "active": False, "opener": None, "noredir_opener": None}
-_NET_CFG_LOCK = threading.Lock()
+_NET_CFG_LOCK = threading.RLock()
 _NET_CFG_MEM = None
 _DOH_DNS_CACHE = {}  # host -> (ts, ip_str)
-_DOH_LOCK = threading.Lock()
+_DOH_LOCK = threading.RLock()
 _PHNCDN_SYS_DNS_HOSTS = {}  # host -> expire_ts when DoH Geo-POP triggers CDN HTTP 474/403
 
 
@@ -1379,6 +1379,27 @@ def _extract_balanced_ul_by_id(raw_html, ul_id):
     return raw_html[m.end() :]
 
 
+def _detect_pornhub_block_or_age_gate(page_html):
+    """Detect HTTP 200 regional age-verification / VPN / Cloudflare interstitial splash pages when 0 video cards parse."""
+    low = (page_html or "").lower()
+    if not low:
+        return "Empty response received from Pornhub."
+    if "cf-browser-verification" in low or "<title>just a moment" in low or "attention required! | cloudflare" in low:
+        return "Pornhub's anti-bot wall blocked this VPN / Cloudflare WARP IP. Disconnect WARP or switch to a residential network / different VPN server."
+    age_markers = (
+        "age verification",
+        "verify your age",
+        "law requires",
+        "elected officials",
+        "unavailable in your",
+        "restricted in your location",
+        "access to pornhub is restricted",
+    )
+    if any(m in low for m in age_markers):
+        return "Pornhub returned a regional age-verification block page for this IP/VPN location (common on Cloudflare WARP or restricted US/EU servers). Disconnect WARP or switch VPN country (e.g. Netherlands, Japan, Canada, Switzerland)."
+    return ""
+
+
 def parse_hottest_listing_html(page_html):
     """Extract country info and video listing items from Pornhub's ?o=ht HTML."""
     country = None
@@ -1392,6 +1413,11 @@ def parse_hottest_listing_html(page_html):
 
     cc_match = re.search(r"round-flag-([a-z]{2})", page_html, re.I)
     country_code = cc_match.group(1).upper() if cc_match else ""
+    if country_code == "WO":
+        country_code = "WW"
+        country = country or "Worldwide"
+    elif not country and country_code:
+        country = COUNTRY_NAMES.get(country_code)
 
     balanced_ul = _extract_balanced_ul_by_id(page_html, "videoCategory")
     search_scope = balanced_ul if balanced_ul is not None else page_html
@@ -1399,7 +1425,74 @@ def parse_hottest_listing_html(page_html):
     return {
         "country": country or "Worldwide",
         "country_code": country_code,
+        "trending_pills": [],
         "items": extract_listing_items_from_ul(search_scope),
+    }
+
+
+def parse_traditional_home_html(page_html):
+    """Extract localized Hot Porn Videos feed and trending pills from Pornhub's traditional root homepage."""
+    country = None
+    country_code = ""
+    m_hdr = re.search(
+        r"Hot(?:test)?\s+Porn\s+Videos(?:\s+in\s+([^<\n\r\"]+?))?\s*(?:<i[^>]*round-flag-([a-z]{2})[^>]*>)?",
+        page_html,
+        re.I,
+    )
+    if m_hdr:
+        if m_hdr.group(1):
+            country = html_lib.unescape(m_hdr.group(1)).strip()
+        if m_hdr.group(2):
+            country_code = m_hdr.group(2).upper()
+    if not country_code:
+        cc_match = re.search(r"Hot(?:test)?\s+Porn\s+Videos[\s\S]{0,180}?round-flag-([a-z]{2})", page_html, re.I)
+        if not cc_match:
+            cc_match = re.search(r"round-flag-([a-z]{2})", page_html, re.I)
+        if cc_match:
+            country_code = cc_match.group(1).upper()
+
+    if country_code == "WO":
+        country_code = "WW"
+        country = "Worldwide"
+    elif not country and country_code:
+        country = COUNTRY_NAMES.get(country_code)
+
+    trending_pills = []
+    m_pills = re.search(
+        r'<div[^>]*class=["\'][^"\']*trendingPillsContainer[^"\']*["\'][^>]*>([\s\S]{0,8000}?)</ul>',
+        page_html,
+        re.I,
+    )
+    if m_pills:
+        seen_p = set()
+        for raw_a in re.findall(r"<a\b[^>]*>([\s\S]*?)</a>", m_pills.group(1), re.I):
+            lbl = html_lib.unescape(re.sub(r"<[^>]+>", "", raw_a)).strip()
+            low_l = lbl.lower()
+            if lbl and len(lbl) <= 48 and low_l not in seen_p:
+                seen_p.add(low_l)
+                trending_pills.append(lbl)
+                if len(trending_pills) >= 16:
+                    break
+
+    balanced_ul = _extract_balanced_ul_by_id(page_html, "singleFeedSection")
+    if balanced_ul is None:
+        balanced_ul = _extract_balanced_ul_by_id(page_html, "videoCategory")
+    if balanced_ul is not None:
+        items = extract_listing_items_from_ul(balanced_ul)
+    else:
+        cleaned = re.sub(
+            r'<ul[^>]*\bid=["\'](?:hottestMenuSection|recommMenuSection)["\'][^>]*>[\s\S]*?</ul>',
+            "",
+            page_html,
+            flags=re.I,
+        )
+        items = extract_listing_items_from_ul(cleaned)
+
+    return {
+        "country": country or "Worldwide",
+        "country_code": country_code,
+        "trending_pills": trending_pills,
+        "items": items,
     }
 
 
@@ -1445,27 +1538,41 @@ def _swr_cache_dir():
     return d
 
 
-def _swr_hottest_path(cc_clean, page):
-    safe_cc = re.sub(r"[^a-z0-9]", "", cc_clean or "auto") or "auto"
-    return os.path.join(_swr_cache_dir(), f"hottest_{safe_cc}_p{int(page)}.json")
+def _swr_hottest_path(cc_clean, page=1, feed_style="accurate"):
+    safe_cc = re.sub(r"[^a-z0-9]", "", (cc_clean or "auto").lower()) or "auto"
+    prefix = "hottest_trad" if feed_style == "traditional" else "hottest"
+    return os.path.join(_swr_cache_dir(), f"{prefix}_{safe_cc}_p{int(page)}.json")
 
 
-def _fetch_and_cache_hottest(cc_clean, page, ck):
-    params = {"o": "ht", "page": str(page)}
+def _fetch_and_cache_hottest(cc_clean, page, ck, feed_style="accurate"):
+    is_trad = feed_style == "traditional"
     extra_headers = None
     if cc_clean:
         extra_headers = {"Cookie": f"accessAgeDisclaimerPH=1; overwriteCCVal={cc_clean}"}
 
-    url = "https://www.pornhub.com/video?" + urllib.parse.urlencode(params)
-    page_html = http_get_text(url, timeout=14, extra_headers=extra_headers)
-    parsed = parse_hottest_listing_html(page_html)
+    if is_trad:
+        url = "https://www.pornhub.com/" if page <= 1 else f"https://www.pornhub.com/?page={int(page)}"
+        page_html = http_get_text(url, timeout=14, extra_headers=extra_headers)
+        parsed = parse_traditional_home_html(page_html)
+    else:
+        params = {"o": "ht", "page": str(page)}
+        if cc_clean and cc_clean != "world":
+            params["cc"] = cc_clean
+        url = "https://www.pornhub.com/video?" + urllib.parse.urlencode(params)
+        page_html = http_get_text(url, timeout=14, extra_headers=extra_headers)
+        parsed = parse_hottest_listing_html(page_html)
+
     items = parsed["items"]
+    if not items:
+        block_msg = _detect_pornhub_block_or_age_gate(page_html)
+        if block_msg:
+            raise RuntimeError(block_msg)
 
     videos = []
     for idx, hint in enumerate(items, start=1):
         api_v = cache_get(f"vid:{hint['id']}", ttl=600) or {}
         norm = normalize_api_video(api_v, listing_hint=hint)
-        norm["rank"] = (page - 1) * max(len(items), 30) + idx
+        norm["rank"] = 0 if is_trad else ((page - 1) * max(len(items), 30) + idx)
         videos.append(norm)
 
     if cc_clean == "world":
@@ -1480,18 +1587,21 @@ def _fetch_and_cache_hottest(cc_clean, page, ck):
 
     result = {
         "mode": "hottest",
+        "feed_style": "traditional" if is_trad else "accurate",
         "country": country_name,
         "country_code": country_code,
         "selected_cc": cc_clean,
+        "trending_pills": parsed.get("trending_pills") or [],
         "page": page,
         "count": len(videos),
         "videos": videos,
         "swr_stale": False,
     }
-    cache_set(ck, result)
+    if videos:
+        cache_set(ck, result)
     if page == 1 and videos and get_net_config().get("swr_feed_cache", True):
         try:
-            sp = _swr_hottest_path(cc_clean, page)
+            sp = _swr_hottest_path(cc_clean, page, feed_style=result["feed_style"])
             tmp = f"{sp}.{threading.get_ident()}.tmp"
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump({"saved_at": int(time.time()), "payload": result}, f, ensure_ascii=False)
@@ -1501,22 +1611,24 @@ def _fetch_and_cache_hottest(cc_clean, page, ck):
     return result
 
 
-def get_hottest_videos(page=1, cc="", allow_swr=False, force_live=False):
+def get_hottest_videos(page=1, cc="", allow_swr=False, force_live=False, feed_style="accurate"):
     page = max(1, int(page))
+    style_clean = "traditional" if str(feed_style or "").strip().lower() == "traditional" else "accurate"
     raw_cc = (cc or "").strip().lower()
     if raw_cc == "world":
         cc_clean = "world"
     else:
         cc_clean = re.sub(r"[^a-z]", "", raw_cc)[:2]
 
-    ck = f"hottest:{cc_clean}:{page}"
-    if not force_live:
+    ck = f"hottest:{style_clean}:{cc_clean}:{page}"
+    # Pornhub's traditional root homepage rolls ~56 fresh videos on every visit/refresh, so do not serve stale 5-min RAM cache for it
+    if not force_live and style_clean != "traditional":
         cached = cache_get(ck)
         if cached is not None:
             return cached
 
     if allow_swr and not force_live and page == 1 and get_net_config().get("swr_feed_cache", True):
-        sp = _swr_hottest_path(cc_clean, page)
+        sp = _swr_hottest_path(cc_clean, page, feed_style=style_clean)
         if os.path.isfile(sp):
             try:
                 with open(sp, "r", encoding="utf-8") as f:
@@ -1525,19 +1637,19 @@ def get_hottest_videos(page=1, cc="", allow_swr=False, force_live=False):
                 payload = disk_obj.get("payload")
                 if isinstance(payload, dict) and payload.get("videos") and (time.time() - saved_at < 86400 * 3):
                     threading.Thread(
-                        target=lambda: _safe_bg_refresh_hottest(cc_clean, page, ck),
+                        target=lambda: _safe_bg_refresh_hottest(cc_clean, page, ck, style_clean),
                         daemon=True,
                     ).start()
                     return {**payload, "swr_stale": True, "swr_age_sec": max(0, int(time.time() - saved_at))}
             except Exception:
                 pass
 
-    return _fetch_and_cache_hottest(cc_clean, page, ck)
+    return _fetch_and_cache_hottest(cc_clean, page, ck, feed_style=style_clean)
 
 
-def _safe_bg_refresh_hottest(cc_clean, page, ck):
+def _safe_bg_refresh_hottest(cc_clean, page, ck, feed_style="accurate"):
     try:
-        _fetch_and_cache_hottest(cc_clean, page, ck)
+        _fetch_and_cache_hottest(cc_clean, page, ck, feed_style=feed_style)
     except Exception:
         pass
 
@@ -3210,7 +3322,7 @@ def list_downloads_and_jobs():
     }
 
 
-_DL_CONFIG_LOCK = threading.Lock()
+_DL_CONFIG_LOCK = threading.RLock()
 _DL_CONFIG_CACHE = None
 _DL_THROTTLE_LOCK = threading.Lock()
 _DL_NEXT_ALLOWED_TS = 0.0
@@ -5707,7 +5819,7 @@ def repair_offline_library(options=None):
 # v1.8.1: UNIVERSAL CARD PREVIEW RESOLVER, SILENT OTA HOT-PATCH, AI TASTE
 #         PERSONALIZATION ENGINE & DISK-BACKED UI THEME STUDIO
 # ============================================================================
-_PREVIEW_CACHE_LOCK = threading.Lock()
+_PREVIEW_CACHE_LOCK = threading.RLock()
 _PREVIEW_URL_CACHE = OrderedDict()
 
 
@@ -5793,7 +5905,7 @@ def resolve_video_preview_url(vkey, force_refresh=False):
 
 
 # --- SILENT REMOTE OTA HOT-PATCH ENGINE ($0 GitHub ota-hotpatch branch) ---
-_OTA_LOCK = threading.Lock()
+_OTA_LOCK = threading.RLock()
 _OTA_BRANCH = "ota-hotpatch"
 _OTA_LAST_CHECK_TS = 0.0
 
@@ -5866,6 +5978,10 @@ def _save_ota_state_unlocked(st):
 
 def _active_index_html_path():
     """Return OTA hot-patched index.html if active & valid for this base version, else bundled BASE_DIR/index.html."""
+    base_idx = os.path.join(BASE_DIR, "index.html")
+    # On the creator's local git dev workspace, always serve the live edited BASE_DIR/index.html
+    if (not IS_ANDROID) and DATA_DIR == BASE_DIR and os.path.isdir(os.path.join(BASE_DIR, ".git")) and _official_admin_key():
+        return base_idx
     try:
         with _OTA_LOCK:
             st = _load_ota_state_unlocked()
@@ -5875,7 +5991,7 @@ def _active_index_html_path():
                 return ota_idx
     except Exception:
         pass
-    return os.path.join(BASE_DIR, "index.html")
+    return base_idx
 
 
 def get_ota_status():
@@ -5932,14 +6048,22 @@ def reset_local_ota_patches():
 def check_and_apply_ota_hotpatch(force=False):
     """Silently check GitHub ota-hotpatch branch for verified SHA-256 micro-patches matching current base version."""
     global _OTA_LAST_CHECK_TS
+    if (not IS_ANDROID) and (not force) and DATA_DIR == BASE_DIR and os.path.isdir(os.path.join(BASE_DIR, ".git")) and _official_admin_key():
+        return {"ok": True, "skipped": True, "reason": "dev_workspace", "status": get_ota_status()}
     now = time.time()
+    skip_reason = ""
     with _OTA_LOCK:
         st = _load_ota_state_unlocked()
         if not st.get("enabled") and not force:
-            return {"ok": True, "skipped": True, "reason": "disabled", "status": get_ota_status()}
-        if not force and (now - _OTA_LAST_CHECK_TS < 300):
-            return {"ok": True, "cached": True, "updated": False, "status": get_ota_status()}
-        _OTA_LAST_CHECK_TS = now
+            skip_reason = "disabled"
+        elif not force and (now - _OTA_LAST_CHECK_TS < 300):
+            skip_reason = "cached"
+        else:
+            _OTA_LAST_CHECK_TS = now
+    if skip_reason == "disabled":
+        return {"ok": True, "skipped": True, "reason": "disabled", "status": get_ota_status()}
+    if skip_reason == "cached":
+        return {"ok": True, "cached": True, "updated": False, "status": get_ota_status()}
 
     manifest_url = f"https://raw.githubusercontent.com/{GITHUB_REPO}/{_OTA_BRANCH}/manifest.json?t={int(now)}"
     try:
@@ -6222,7 +6346,7 @@ def _boot_ota_check():
 
 
 # --- LOCAL AI TASTE PERSONALIZATION & "RECOMMENDED FOR YOU" ENGINE ---
-_TASTE_LOCK = threading.Lock()
+_TASTE_LOCK = threading.RLock()
 _TASTE_STOPWORDS = {
     "the", "and", "for", "with", "her", "his", "she", "him", "you", "your", "from", "that",
     "this", "gets", "get", "got", "big", "hot", "new", "video", "full", "hd", "1080p", "720p",
@@ -7119,7 +7243,7 @@ def get_personalized_shorties(seen_ids=None, count=14, pref_q=0):
 
 
 # --- DISK-BACKED CUSTOM UI THEMES STORE (Downloads/ui_themes.json) ---
-_THEMES_LOCK = threading.Lock()
+_THEMES_LOCK = threading.RLock()
 
 
 def _ui_themes_path():
@@ -7268,7 +7392,7 @@ def save_ui_themes_payload(payload):
 # FOLLOWED PERFORMERS & CHANNELS (ZERO-ACCOUNT LOCAL SUBSCRIPTIONS)
 # & 1-CLICK FULL BACKUP / RESTORE (.phebackup)
 # ============================================================================
-_SUBS_LOCK = threading.Lock()
+_SUBS_LOCK = threading.RLock()
 
 
 def _subscriptions_path():
@@ -7848,7 +7972,7 @@ def import_server_backup_data(payload):
 # ============================================================================
 # DISK-BACKED FAVORITES & CUSTOM VIDEO COLLECTIONS (Downloads/collections.json)
 # ============================================================================
-_COLLECTIONS_LOCK = threading.Lock()
+_COLLECTIONS_LOCK = threading.RLock()
 
 
 def _collections_path():
@@ -7988,7 +8112,7 @@ def toggle_collection_item(col_id, item):
 # ============================================================================
 # ANONYMOUS UID SUPPORT CHAT & "PH-EXPLORER OFFICIAL" DEV CONSOLE (OPTION B)
 # ============================================================================
-_SUPPORT_LOCK = threading.Lock()
+_SUPPORT_LOCK = threading.RLock()
 _UID_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 _UID_VALID_RE = re.compile(r"^PHE-[A-Z2-9]{4}-[A-Z2-9]{4}$")
 
@@ -8683,7 +8807,10 @@ WHISPER_MODELS = {
     "multi_small": os.path.join(TOOLS_DIR, "models", "ggml-small-q5_1.bin"),
     "multi_base": os.path.join(TOOLS_DIR, "models", "ggml-base-q5_1.bin"),
 }
-WHISPER_MODES = ("tiny", "base", "small", "multi", "translate")
+WHISPER_MODES = ("parakeet", "tiny", "base", "small", "multi", "translate")
+_PARAKEET_MODEL_ID = "nemo-parakeet-tdt-0.6b-v2"
+_PARAKEET_PIPELINE = None
+_ONNX_ASR_AVAILABLE = None
 AI_LOCAL_WINDOW = 26.0
 AI_HLS_MIN_WINDOW = 22.0
 _WHISPER_LOCK = threading.Lock()
@@ -8702,6 +8829,14 @@ _SUB_JUNK = {
     "(music)",
     "[applause]",
     "[laughter]",
+    "[moaning]",
+    "(moaning)",
+    "[sighs]",
+    "(sighs)",
+    "[groans]",
+    "(groans)",
+    "[heavy breathing]",
+    "(heavy breathing)",
 }
 _HALLUCINATION_RE = re.compile(
     r"^(?:"
@@ -8711,16 +8846,84 @@ _HALLUCINATION_RE = re.compile(
     r"subtitles?\s+(?:by|created\s+by|provided\s+by)\b.*|"
     r"transcribed\s+by\b.*|"
     r".*\bamara\.org\b.*|"
-    r"copyright\s+\d{4}\b.*"
+    r"copyright\s+\d{4}\b.*|"
+    r"www\.[a-z0-9.-]+\.[a-z]{2,}.*|"
+    r"see\s+you\s+(?:in\s+the\s+)?next\s+(?:video|time)[!.,\s]*"
     r")$",
     re.I,
 )
+_PURE_VOCALIZATION_RE = re.compile(
+    r"^(?:[\s,!.?…-]*(?:uh+|ah+|oh+|mm+|hmm+|mhm+|eh+|ha+|hah+|ugh+|ooh+|aah+|ay+|aye+))+[\s,!.?…-]*$",
+    re.I,
+)
 _NONSPEECH_TAG_RE = re.compile(
-    r"(?:\[\s*(?:music|applause|laughter|singing|sighs?|groans?|panting|silence|blank_audio|inaudible)[^\]]*\]"
-    r"|\(\s*(?:music|applause|laughter|singing|sighs?|groans?|panting|silence|inaudible)[^)]*\)"
+    r"(?:\[\s*(?:music|applause|laughter|singing|sighs?|groans?|moans?|moaning|panting|breathing|silence|blank_audio|inaudible)[^\]]*\]"
+    r"|\(\s*(?:music|applause|laughter|singing|sighs?|groans?|moans?|moaning|panting|breathing|silence|inaudible)[^)]*\)"
     r"|[♪♫♬♩]+)",
     re.I,
 )
+
+
+def _parakeet_hf_cache_dir():
+    return os.path.join(TOOLS_DIR, "models", "hf_cache")
+
+
+def _has_onnx_asr():
+    global _ONNX_ASR_AVAILABLE
+    if IS_ANDROID:
+        return False
+    if _ONNX_ASR_AVAILABLE is None:
+        try:
+            import importlib.util
+            _ONNX_ASR_AVAILABLE = bool(
+                importlib.util.find_spec("onnx_asr") is not None
+                and importlib.util.find_spec("onnxruntime") is not None
+            )
+        except Exception:
+            _ONNX_ASR_AVAILABLE = False
+    return _ONNX_ASR_AVAILABLE
+
+
+def _parakeet_model_ready():
+    if not _has_onnx_asr():
+        return False
+    hf_dir = _parakeet_hf_cache_dir()
+    p_repo = os.path.join(hf_dir, "models--istupakov--parakeet-tdt-0.6b-v2-onnx", "snapshots")
+    if not os.path.isdir(p_repo):
+        return False
+    for root, _, files in os.walk(p_repo):
+        for fn in files:
+            if "encoder" in fn and fn.endswith(".onnx") and os.path.getsize(os.path.join(root, fn)) > 50_000_000:
+                return True
+    return False
+
+
+def _is_non_lexical_moan_or_hallucination(txt, avg_prob=None):
+    """Filter non-lexical adult-audio vocalizations, single-syllable moan bursts, and Whisper boilerplate hallucinations."""
+    clean = (txt or "").strip()
+    if not clean:
+        return True
+    low = clean.lower().strip()
+    if low in _SUB_JUNK or "blank_audio" in low:
+        return True
+    if _HALLUCINATION_RE.match(low):
+        return True
+    # Drop 4+ consecutive word/syllable repetition loops (e.g. "oh oh oh oh", "yeah yeah yeah yeah")
+    if re.search(r"(\b\S+\b)(?:[\s,!.?…-]+\1){3,}", low):
+        return True
+    # Pure non-lexical breathing/moaning filler ("ah", "uh", "mm", "uh, ah, mm"):
+    # Keep short expressive "oh!" ONLY if confidence is high; drop multi-moan strings or low-confidence gasps
+    if _PURE_VOCALIZATION_RE.match(low):
+        words = re.findall(r"[a-z]+", low)
+        if not words:
+            return True
+        if all(w in ("uh", "uhh", "ah", "ahh", "aah", "mm", "mmm", "hmm", "eh", "ugh", "ha", "hah", "ay", "aye") for w in words):
+            return True
+        if len(words) >= 2:
+            return True
+        if avg_prob is not None and avg_prob < 0.58:
+            return True
+    return False
 
 
 def _resolve_ffmpeg():
@@ -8738,9 +8941,12 @@ def _resolve_whisper_cli():
 def ai_tools_ready():
     if IS_ANDROID:
         return False
+    if not _resolve_ffmpeg():
+        return False
+    if _parakeet_model_ready():
+        return True
     return bool(
-        _resolve_ffmpeg()
-        and _resolve_whisper_cli()
+        _resolve_whisper_cli()
         and any(os.path.isfile(p) for p in WHISPER_MODELS.values())
     )
 
@@ -8749,14 +8955,17 @@ def available_ai_modes():
     if not ai_tools_ready():
         return []
     modes = []
-    if os.path.isfile(WHISPER_MODELS["tiny"]):
-        modes.append("tiny")
-    if os.path.isfile(WHISPER_MODELS["base"]):
-        modes.append("base")
-    if os.path.isfile(WHISPER_MODELS["small"]):
-        modes.append("small")
-    if os.path.isfile(WHISPER_MODELS["multi_small"]) or os.path.isfile(WHISPER_MODELS["multi_base"]):
-        modes.extend(["multi", "translate"])
+    if _parakeet_model_ready():
+        modes.append("parakeet")
+    if _resolve_whisper_cli():
+        if os.path.isfile(WHISPER_MODELS["tiny"]):
+            modes.append("tiny")
+        if os.path.isfile(WHISPER_MODELS["base"]):
+            modes.append("base")
+        if os.path.isfile(WHISPER_MODELS["small"]):
+            modes.append("small")
+        if os.path.isfile(WHISPER_MODELS["multi_small"]) or os.path.isfile(WHISPER_MODELS["multi_base"]):
+            modes.extend(["multi", "translate"])
     return modes
 
 
@@ -8950,16 +9159,17 @@ def _run_whisper(wav_path, mode_key, out_prefix, prev_prompt="", cancel_check=No
         model_path = fallback_models[0]
 
     # Use physical core count (~half logical threads on SMT CPUs) to avoid OpenBLAS hyperthread contention
+    # -mc 0 disables Whisper autoregressive context feedback loops (WhisperJAV anti-hallucination best practice)
     threads = max(2, min(6, (os.cpu_count() or 4) // 2))
     cmd = [
         whisper_bin,
         "-m", model_path,
         "-f", wav_path,
         "-t", str(threads),
-        "-mc", "64",
-        "-nth", "0.58",
-        "-et", "2.20",
-        "-lpt", "-0.85",
+        "-mc", "0",
+        "-nth", "0.62",
+        "-et", "2.10",
+        "-lpt", "-0.80",
         "-sns",
         "-ojf",
         "-of", out_prefix,
@@ -8972,16 +9182,16 @@ def _run_whisper(wav_path, mode_key, out_prefix, prev_prompt="", cancel_check=No
         cmd.extend([
             "--vad",
             "-vm", VAD_MODEL_PATH,
-            "-vt", "0.50",
-            "-vspd", "250",
-            "-vsd", "250",
-            "-vmsd", "7.5",
-            "-vp", "120",
+            "-vt", "0.54",
+            "-vspd", "260",
+            "-vsd", "230",
+            "-vmsd", "6.5",
+            "-vp", "100",
         ])
 
     clean_prompt = re.sub(r"\s+", " ", (prev_prompt or "")).strip()
-    if clean_prompt:
-        cmd.extend(["--prompt", clean_prompt[-140:]])
+    if clean_prompt and len(clean_prompt.split()) >= 3:
+        cmd.extend(["--prompt", clean_prompt[-110:]])
 
     rc, _, err_b = _run_cancellable_subprocess(cmd, timeout=240, cancel_check=cancel_check)
     if rc != 0:
@@ -8991,23 +9201,176 @@ def _run_whisper(wav_path, mode_key, out_prefix, prev_prompt="", cancel_check=No
     return data.get("transcription") or []
 
 
+def _get_parakeet_pipeline():
+    """Lazy-load hot in-RAM NVIDIA Parakeet-TDT-0.6B-v2 INT8 + Silero ONNX VAD pipeline."""
+    global _PARAKEET_PIPELINE
+    if _PARAKEET_PIPELINE is not None:
+        return _PARAKEET_PIPELINE
+    hf_dir = _parakeet_hf_cache_dir()
+    os.makedirs(hf_dir, exist_ok=True)
+    os.environ["HF_HUB_CACHE"] = hf_dir
+    os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
+    import onnxruntime as ort
+    import onnx_asr
+
+    threads = max(2, min(6, (os.cpu_count() or 4) // 2))
+    so = ort.SessionOptions()
+    so.intra_op_num_threads = threads
+    so.inter_op_num_threads = 1
+    vad = onnx_asr.load_vad("silero", sess_options=so)
+    asr = onnx_asr.load_model(_PARAKEET_MODEL_ID, quantization="int8", sess_options=so)
+    _PARAKEET_PIPELINE = asr.with_vad(
+        vad,
+        threshold=0.52,
+        neg_threshold=0.36,
+        min_speech_duration_ms=260,
+        max_speech_duration_s=8.5,
+        min_silence_duration_ms=220,
+        speech_pad_ms=90,
+    ).with_timestamps()
+    return _PARAKEET_PIPELINE
+
+
+def _run_parakeet_cues(wav_path, offset, window_end, min_keep_start=0.0, cancel_check=None):
+    """Run Silero VAD + NVIDIA Parakeet-TDT-0.6B-v2 INT8 with word-level cue splitting & moan/noise filtering."""
+    pipe = _get_parakeet_pipeline()
+    cues = []
+    last_txt = None
+
+    for seg in pipe.recognize(wav_path):
+        if cancel_check and cancel_check():
+            raise ConnectionAbortedError("Subtitle request cancelled by client")
+        raw_seg_txt = _NONSPEECH_TAG_RE.sub(" ", getattr(seg, "text", "") or "")
+        seg_txt = re.sub(r"\s+", " ", raw_seg_txt).strip(" -–—♪♫")
+        if not seg_txt:
+            continue
+
+        logprobs = getattr(seg, "logprobs", None) or []
+        avg_prob = None
+        if logprobs:
+            valid_lp = [float(x) for x in logprobs if isinstance(x, (int, float))]
+            if valid_lp:
+                avg_prob = math.exp(max(-15.0, min(0.0, sum(valid_lp) / len(valid_lp))))
+
+        if avg_prob is not None and avg_prob < 0.20 and len(seg_txt.split()) <= 4:
+            continue
+        if _is_non_lexical_moan_or_hallucination(seg_txt, avg_prob=avg_prob):
+            continue
+
+        s_rel_start = float(getattr(seg, "start", 0.0) or 0.0)
+        s_rel_end = float(getattr(seg, "end", s_rel_start + 1.5) or (s_rel_start + 1.5))
+        toks = getattr(seg, "tokens", None) or []
+        ts_starts = getattr(seg, "timestamps", None) or []
+        ts_ends = getattr(seg, "end_timestamps", None) or []
+
+        # Reconstruct word-level spans from SentencePiece subword tokens when available
+        words = []
+        if toks and ts_starts and len(toks) == len(ts_starts):
+            first_ts = float(ts_starts[0] or 0.0)
+            ts_base = 0.0 if (s_rel_start > 0.65 and first_ts >= s_rel_start - 0.25) else s_rel_start
+            for idx_t, raw_tok in enumerate(toks):
+                tok_s = str(raw_tok or "")
+                if not tok_s:
+                    continue
+                t_st = ts_base + float(ts_starts[idx_t] or 0.0)
+                t_en = (
+                    ts_base + float(ts_ends[idx_t])
+                    if (idx_t < len(ts_ends) and ts_ends[idx_t] is not None)
+                    else (ts_base + float(ts_starts[idx_t + 1]) if idx_t + 1 < len(ts_starts) else min(s_rel_end, t_st + 0.28))
+                )
+                t_lp = float(logprobs[idx_t]) if (idx_t < len(logprobs) and isinstance(logprobs[idx_t], (int, float))) else -0.2
+                starts_new = tok_s.startswith((" ", "\u2581")) or not words
+                piece = tok_s.lstrip(" \u2581")
+                if not piece:
+                    continue
+                if starts_new:
+                    words.append({"w": piece, "st": t_st, "en": max(t_st + 0.06, t_en), "lps": [t_lp]})
+                else:
+                    words[-1]["w"] += piece
+                    words[-1]["en"] = max(words[-1]["en"], t_en)
+                    words[-1]["lps"].append(t_lp)
+
+        sub_spans = []
+        if len(words) >= 2:
+            buf = []
+            buf_chars = 0
+            for wi, wobj in enumerate(words):
+                buf.append(wobj)
+                buf_chars += len(wobj["w"]) + 1
+                next_gap = (words[wi + 1]["st"] - wobj["en"]) if (wi + 1 < len(words)) else 0.0
+                ends_sent = wobj["w"].endswith((".", "?", "!"))
+                ends_clause = wobj["w"].endswith((",", ";", ":"))
+                should_break = (
+                    (ends_sent and len(buf) >= 3)
+                    or (ends_clause and (len(buf) >= 6 or buf_chars >= 36))
+                    or (next_gap >= 0.55 and len(buf) >= 3)
+                    or len(buf) >= 10
+                    or buf_chars >= 50
+                )
+                if should_break and (wi < len(words) - 1):
+                    sub_spans.append(buf)
+                    buf = []
+                    buf_chars = 0
+            if buf:
+                sub_spans.append(buf)
+
+        raw_candidates = []
+        if sub_spans:
+            for sp in sub_spans:
+                c_txt = re.sub(r"\s+", " ", " ".join(x["w"] for x in sp)).strip()
+                all_lps = [lp for x in sp for lp in x["lps"]]
+                c_prob = math.exp(max(-15.0, min(0.0, sum(all_lps) / len(all_lps)))) if all_lps else avg_prob
+                raw_candidates.append((offset + max(s_rel_start, sp[0]["st"] - 0.05), offset + min(s_rel_end + 0.15, sp[-1]["en"] + 0.18), c_txt, c_prob))
+        else:
+            raw_candidates.append((offset + s_rel_start, offset + s_rel_end, seg_txt, avg_prob))
+
+        for c_st, c_en, c_txt, c_prob in raw_candidates:
+            c_txt = _NONSPEECH_TAG_RE.sub(" ", c_txt)
+            c_txt = re.sub(r"\s+", " ", c_txt).strip(" -–—♪♫")
+            if _is_non_lexical_moan_or_hallucination(c_txt, avg_prob=c_prob):
+                continue
+            w_cnt = max(1, len(c_txt.split()))
+            max_dur = max(2.0, w_cnt * 0.62 + 1.1)
+            if c_en <= c_st:
+                c_en = c_st + min(1.8, max_dur)
+            elif c_en - c_st > max_dur:
+                c_en = c_st + max_dur
+            c_en = min(c_en, window_end + 0.35)
+            mid = 0.5 * (c_st + c_en)
+            if min_keep_start > 0.05 and mid < (min_keep_start - 0.12):
+                continue
+            c_st = max(c_st, min_keep_start - 0.25) if min_keep_start > 0.05 else max(0.0, c_st)
+            if c_en <= c_st + 0.12:
+                continue
+            if cues and c_txt.lower() == (last_txt or "").lower() and c_st - cues[-1]["end"] < 1.2:
+                cues[-1]["end"] = round(min(c_en, cues[-1]["start"] + max_dur + 1.0), 3)
+                continue
+            last_txt = c_txt
+            cues.append({"start": round(c_st, 3), "end": round(c_en, 3), "text": c_txt})
+
+    return cues
+
+
 def _decode_to_wav(src_args, wav_path, cancel_check=None):
     ffmpeg_bin = _resolve_ffmpeg()
     if not ffmpeg_bin:
         raise RuntimeError("ffmpeg not found. Run python setup_ai.py first.")
-    # Bandpass (85Hz-7.8kHz) + gentle dynamic speech normalization cuts rumble/music & clarifies quiet speech
-    cmd = [ffmpeg_bin, "-y", "-loglevel", "error"] + src_args + [
-        "-vn",
-        "-af", "highpass=f=85,lowpass=f=7800,dynaudnorm=f=150:g=11",
-        "-ar", "16000",
-        "-ac", "1",
-        "-c:a", "pcm_s16le",
-        wav_path,
-    ]
-    rc, _, err_b = _run_cancellable_subprocess(cmd, timeout=120, cancel_check=cancel_check)
-    if rc != 0 or not os.path.isfile(wav_path):
-        raise RuntimeError("FFmpeg audio decode failed: " + err_b.decode("utf-8", "ignore")[-300:])
-    return max(0.0, (os.path.getsize(wav_path) - 44) / 32000.0)
+    # Speech-isolation bandpass (95Hz-7.6kHz) + stationary FFT noise reduction + dynamic leveler
+    af_primary = "highpass=f=95,lowpass=f=7600,afftdn=nf=-22,dynaudnorm=f=150:g=11"
+    af_fallback = "highpass=f=95,lowpass=f=7600,dynaudnorm=f=150:g=11"
+    for af_chain in (af_primary, af_fallback):
+        cmd = [ffmpeg_bin, "-y", "-loglevel", "error"] + src_args + [
+            "-vn",
+            "-af", af_chain,
+            "-ar", "16000",
+            "-ac", "1",
+            "-c:a", "pcm_s16le",
+            wav_path,
+        ]
+        rc, _, err_b = _run_cancellable_subprocess(cmd, timeout=120, cancel_check=cancel_check)
+        if rc == 0 and os.path.isfile(wav_path):
+            return max(0.0, (os.path.getsize(wav_path) - 44) / 32000.0)
+    raise RuntimeError("FFmpeg audio decode failed: " + err_b.decode("utf-8", "ignore")[-300:])
 
 
 def _clean_whisper_cues(trans, offset, window_end, min_keep_start=0.0):
@@ -9015,13 +9378,7 @@ def _clean_whisper_cues(trans, offset, window_end, min_keep_start=0.0):
     for seg in trans:
         raw_txt = _NONSPEECH_TAG_RE.sub(" ", seg.get("text") or "")
         txt = re.sub(r"\s+", " ", raw_txt).strip(" -–—♪♫")
-        low = txt.lower().strip()
-        if not txt or low in _SUB_JUNK or "blank_audio" in low:
-            continue
-        if _HALLUCINATION_RE.match(low):
-            continue
-        # Drop Whisper repetition-loop hallucinations on music/non-speech (e.g. "oh oh oh oh")
-        if re.search(r"(\b\S+\b)(?:[\s,!.?]+\1){3,}", low):
+        if _is_non_lexical_moan_or_hallucination(txt):
             continue
 
         o = seg.get("offsets") or {}
@@ -9087,7 +9444,7 @@ def _subs_disk_cache_dir():
 
 
 def _subs_sidecar_path(target_id, model):
-    h = hashlib.sha1(f"{target_id}:{model}".encode("utf-8", "ignore")).hexdigest()[:20]
+    h = hashlib.sha1(f"v3:{target_id}:{model}".encode("utf-8", "ignore")).hexdigest()[:20]
     return os.path.join(_subs_disk_cache_dir(), f"ai_{h}.json")
 
 
@@ -9190,9 +9547,32 @@ def _cache_ai_result(key, res, disk_target="", model="", win_key=""):
 def get_ai_subtitle_window(vkey="", local_file="", start=0.0, model="base", cancel_check=None):
     if not ai_tools_ready():
         raise RuntimeError("Local AI subtitle tools are only available on Desktop (run setup_ai.py)")
-    model = model if model in WHISPER_MODES else "base"
+    avail_modes = available_ai_modes()
+    default_mode = "parakeet" if "parakeet" in avail_modes else (avail_modes[0] if avail_modes else "base")
+    if model not in WHISPER_MODES or (model == "parakeet" and "parakeet" not in avail_modes):
+        model = default_mode
     start = max(0.0, float(start))
     t0 = time.time()
+
+    def _transcribe_wav_to_cues(wav_path, actual_dur, td_dir, dec_start_s, win_end_s, min_keep_s, prev_p_txt):
+        if actual_dur <= 0.3:
+            return []
+        if model == "parakeet":
+            return _run_parakeet_cues(
+                wav_path,
+                dec_start_s,
+                win_end_s,
+                min_keep_start=min_keep_s,
+                cancel_check=cancel_check,
+            )
+        trans = _run_whisper(
+            wav_path,
+            model,
+            os.path.join(td_dir, "out"),
+            prev_prompt=prev_p_txt,
+            cancel_check=cancel_check,
+        )
+        return _clean_whisper_cues(trans, dec_start_s, win_end_s, min_keep_start=min_keep_s)
 
     # ---------- Offline downloaded file ----------
     if local_file:
@@ -9201,7 +9581,7 @@ def get_ai_subtitle_window(vkey="", local_file="", start=0.0, model="base", canc
         if not os.path.isfile(fpath):
             raise RuntimeError("Local file not found")
         win_start = math.floor(start / AI_LOCAL_WINDOW) * AI_LOCAL_WINDOW
-        key = f"file_v2:{safe}:{model}:{win_start}"
+        key = f"file_v3:{safe}:{model}:{win_start}"
         disk_target = f"file:{safe}"
         with _CACHE_LOCK:
             if key in _AI_SUBS_CACHE:
@@ -9227,14 +9607,9 @@ def get_ai_subtitle_window(vkey="", local_file="", start=0.0, model="base", canc
                     wav,
                     cancel_check=cancel_check,
                 )
-                trans = (
-                    _run_whisper(wav, model, os.path.join(td, "out"), prev_prompt=prev_p, cancel_check=cancel_check)
-                    if actual > 0.3
-                    else []
-                )
-            eff_len = max(0.1, actual - overlap)
-            win_end = win_start + eff_len
-            cues = _clean_whisper_cues(trans, dec_start, win_end, min_keep_start=win_start)
+                eff_len = max(0.1, actual - overlap)
+                win_end = win_start + eff_len
+                cues = _transcribe_wav_to_cues(wav, actual, td, dec_start, win_end, win_start, prev_p)
             if cues:
                 _AI_LAST_PROMPT[(disk_target, model)] = cues[-1]["text"]
             res = {
@@ -9270,7 +9645,7 @@ def get_ai_subtitle_window(vkey="", local_file="", start=0.0, model="base", canc
             lowest_q = min(raw_mp4s.keys())
             mp4_url = raw_mp4s[lowest_q]
             win_start = math.floor(start / AI_LOCAL_WINDOW) * AI_LOCAL_WINDOW
-            key = f"mp4_v2:{vkey}:{model}:{win_start}"
+            key = f"mp4_v3:{vkey}:{model}:{win_start}"
             with _CACHE_LOCK:
                 if key in _AI_SUBS_CACHE:
                     return _AI_SUBS_CACHE[key]
@@ -9297,14 +9672,9 @@ def get_ai_subtitle_window(vkey="", local_file="", start=0.0, model="base", canc
                         wav,
                         cancel_check=cancel_check,
                     )
-                    trans = (
-                        _run_whisper(wav, model, os.path.join(td, "out"), prev_prompt=prev_p, cancel_check=cancel_check)
-                        if actual > 0.3
-                        else []
-                    )
-                eff_len = max(0.1, actual - overlap)
-                win_end = win_start + eff_len
-                cues = _clean_whisper_cues(trans, dec_start, win_end, min_keep_start=win_start)
+                    eff_len = max(0.1, actual - overlap)
+                    win_end = win_start + eff_len
+                    cues = _transcribe_wav_to_cues(wav, actual, td, dec_start, win_end, win_start, prev_p)
                 if cues:
                     _AI_LAST_PROMPT[(disk_target, model)] = cues[-1]["text"]
                 res = {
@@ -9332,7 +9702,7 @@ def get_ai_subtitle_window(vkey="", local_file="", start=0.0, model="base", canc
             j += 1
         j = min(j, len(segs) - 1)
         win_start, win_end = segs[idx]["start"], segs[j]["end"]
-        key = f"hls_v2:{vkey}:{model}:{idx}"
+        key = f"hls_v3:{vkey}:{model}:{idx}"
         with _CACHE_LOCK:
             if key in _AI_SUBS_CACHE:
                 return _AI_SUBS_CACHE[key]
@@ -9361,6 +9731,7 @@ def get_ai_subtitle_window(vkey="", local_file="", start=0.0, model="base", canc
             if cancel_check and cancel_check():
                 raise ConnectionAbortedError("Subtitle request cancelled by client")
             prev_p = _AI_LAST_PROMPT.get((disk_target, model), "") if idx > 0 else ""
+            min_keep = win_start if lead_idx < idx else 0.0
             with tempfile.TemporaryDirectory() as td:
                 media = os.path.join(td, "slice.mp4")
                 with open(media, "wb") as f:
@@ -9368,17 +9739,7 @@ def get_ai_subtitle_window(vkey="", local_file="", start=0.0, model="base", canc
                         f.write(b)
                 wav = os.path.join(td, "a.wav")
                 actual = _decode_to_wav(["-i", media], wav, cancel_check=cancel_check)
-                trans = (
-                    _run_whisper(wav, model, os.path.join(td, "out"), prev_prompt=prev_p, cancel_check=cancel_check)
-                    if actual > 0.3
-                    else []
-                )
-            cues = _clean_whisper_cues(
-                trans,
-                dec_start,
-                win_end,
-                min_keep_start=win_start if lead_idx < idx else 0.0,
-            )
+                cues = _transcribe_wav_to_cues(wav, actual, td, dec_start, win_end, min_keep, prev_p)
             if cues:
                 _AI_LAST_PROMPT[(disk_target, model)] = cues[-1]["text"]
             res = {
@@ -9487,7 +9848,7 @@ _HLS_SEG_CACHE_BYTES = 0
 _HLS_SEG_CACHE_MAX_BYTES = (28 if IS_ANDROID else 96) * 1024 * 1024
 _HLS_SEG_SINGLE_MAX_BYTES = (12 if IS_ANDROID else 24) * 1024 * 1024
 _HLS_SEG_CACHE_TTL = 600.0
-_HLS_SEG_LOCK = threading.Lock()
+_HLS_SEG_LOCK = threading.RLock()
 _HLS_NEXT_SEG_MAP = OrderedDict()  # seg_url -> next_seg_url
 _HLS_INFLIGHT = {}  # seg_url -> threading.Event
 _HLS_LOOKAHEAD_POOL = ThreadPoolExecutor(max_workers=3)
@@ -9673,6 +10034,7 @@ _ALLOWED_ORIGINS_RE = re.compile(r"^https?://(?:127\.0\.0\.1|localhost)(?::\d+)?
 
 class AppHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    timeout = 30
 
     def _is_trusted_local_request(self):
         origin = (self.headers.get("Origin") or "").strip()
@@ -10804,10 +11166,19 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/hottest":
             page = _safe_int(qs.get("page", ["1"])[0], 1, 1)
             cc = qs.get("cc", [""])[0]
+            feed_style = (qs.get("feed_style", ["accurate"])[0] or "accurate").strip().lower()
             allow_swr = qs.get("swr", ["0"])[0] == "1"
             force_live = qs.get("live", ["0"])[0] == "1"
             try:
-                return self.send_json(get_hottest_videos(page=page, cc=cc, allow_swr=allow_swr, force_live=force_live))
+                return self.send_json(
+                    get_hottest_videos(
+                        page=page,
+                        cc=cc,
+                        allow_swr=allow_swr,
+                        force_live=force_live,
+                        feed_style=feed_style,
+                    )
+                )
             except Exception as exc:
                 record_server_error(path, exc, 502)
                 return self.send_json({"error": str(exc)}, status=502)
@@ -11220,6 +11591,7 @@ class AppHandler(BaseHTTPRequestHandler):
 
 class ExclusiveThreadingHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
+    request_queue_size = 64
     allow_reuse_address = os.name != "nt"
 
     def server_bind(self):
@@ -11312,8 +11684,27 @@ def _reclaim_local_port(port):
             pass
 
 
+def _disable_windows_console_quickedit():
+    """Prevent accidental mouse clicks inside cmd.exe (Windows QuickEdit Mode) from freezing server stdout/stderr."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        h_in = kernel32.GetStdHandle(-10)  # STD_INPUT_HANDLE
+        if h_in and h_in != -1:
+            mode = ctypes.c_uint32()
+            if kernel32.GetConsoleMode(h_in, ctypes.byref(mode)):
+                # Clear ENABLE_QUICK_EDIT_MODE (0x0040), set ENABLE_EXTENDED_FLAGS (0x0080)
+                new_mode = (mode.value & ~0x0040) | 0x0080
+                kernel32.SetConsoleMode(h_in, new_mode)
+    except Exception:
+        pass
+
+
 if __name__ == "__main__":
     os.chdir(BASE_DIR)
+    _disable_windows_console_quickedit()
     _reclaim_local_port(PORT)
     _cleanup_old_staging_files()
     _restore_unfinished_downloads_on_boot()

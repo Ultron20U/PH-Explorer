@@ -1,19 +1,19 @@
 {
   "active": true,
-  "patch_id": "1.8.1-p1-1798580738",
-  "patch_number": 1,
+  "patch_id": "1.8.1-p2-1798740216",
+  "patch_number": 2,
   "target_version": "1.8.1",
-  "note": "Fix Android .phebackup export/import, add PC <-> Android merge & UID sync + Watched thumbnail tag",
+  "note": "Fix localhost _OTA_LOCK deadlock, add PHExplorer-Accurate vs PHub-Traditional Home Feed + fresh refresh rotation, WARP block detector & Parakeet-TDT/VAD CC pipeline",
   "reload_ui": true,
-  "published_at": 1798580739,
+  "published_at": 1798740217,
   "files": {
     "index.html": {
-      "sha256": "c708040466a576673fd6cbaecd6b49f6718cf8b837bba88214c24869cf58fbdc",
-      "size": 888513
+      "sha256": "a92c80e37c44200a441cfe6b6c468cb5afeddcd0edc126ad577cb0cd796f0fbf",
+      "size": 896872
     },
     "server.py": {
-      "sha256": "3ad2ffc799446a026ead0067542adc739582fadc722b51b71f329a500ebc2ac5",
-      "size": 456864
+      "sha256": "303647c06aa91ed852cce7ea847fa698399974d7c630652b6be727c532c3752b",
+      "size": 473787
     }
   }
 }
