@@ -5944,7 +5944,7 @@ def _load_ota_state_unlocked():
             if isinstance(d, dict):
                 saved_base = str(d.get("base_version") or "").strip()
                 if saved_base and saved_base != _base_app_version():
-                    for fn in ("index.html", "server.py"):
+                    for fn in ("index.html", "server.py", "server.py.base.bak", ".boot_crash_guard"):
                         fp = os.path.join(_ota_dir(), fn)
                         if os.path.isfile(fp):
                             try:
@@ -6023,11 +6023,29 @@ def set_ota_enabled(enabled):
     return get_ota_status()
 
 
+_OTA_APPLY_LOCK = threading.Lock()
+
+
 def reset_local_ota_patches():
     with _OTA_LOCK:
         st = _load_ota_state_unlocked()
-        for fn in ("index.html", "server.py", ".boot_crash_guard"):
-            fp = os.path.join(_ota_dir(), fn)
+        odir = _ota_dir()
+        bak_srv = os.path.join(odir, "server.py.base.bak")
+        is_dev_git_repo = (not IS_ANDROID) and os.path.isdir(os.path.join(BASE_DIR, ".git"))
+        if (not IS_ANDROID) and (not is_dev_git_repo) and os.path.isfile(bak_srv):
+            root_srv = os.path.join(BASE_DIR, "server.py")
+            tmp_restore = root_srv + ".restore.tmp"
+            try:
+                shutil.copy2(bak_srv, tmp_restore)
+                os.replace(tmp_restore, root_srv)
+            except OSError:
+                try:
+                    if os.path.isfile(tmp_restore):
+                        os.remove(tmp_restore)
+                except OSError:
+                    pass
+        for fn in ("index.html", "server.py", "server.py.base.bak", ".boot_crash_guard"):
+            fp = os.path.join(odir, fn)
             if os.path.isfile(fp):
                 try:
                     os.remove(fp)
@@ -6050,6 +6068,12 @@ def check_and_apply_ota_hotpatch(force=False):
     global _OTA_LAST_CHECK_TS
     if (not IS_ANDROID) and (not force) and DATA_DIR == BASE_DIR and os.path.isdir(os.path.join(BASE_DIR, ".git")) and _official_admin_key():
         return {"ok": True, "skipped": True, "reason": "dev_workspace", "status": get_ota_status()}
+    with _OTA_APPLY_LOCK:
+        return _check_and_apply_ota_hotpatch_locked(force=force)
+
+
+def _check_and_apply_ota_hotpatch_locked(force=False):
+    global _OTA_LAST_CHECK_TS
     now = time.time()
     skip_reason = ""
     with _OTA_LOCK:
@@ -6672,7 +6696,7 @@ def sync_local_history_to_taste(payload, force_rebuild=False):
         for idx, item in enumerate(watch_list[:250]):
             if not isinstance(item, dict):
                 continue
-            ts_ms = int(item.get("watchedAt") or item.get("ts") or 0)
+            ts_ms = int(item.get("watched_at") or item.get("watchedAt") or item.get("ts") or 0)
             if wiped_at_ms and ts_ms and (ts_ms <= wiped_at_ms):
                 continue
             vid = str(item.get("id") or "").strip()
@@ -7435,12 +7459,23 @@ def list_followed_creators():
 
 def toggle_follow_creator(payload):
     data = payload if isinstance(payload, dict) else {}
-    raw_name = str(data.get("name") or "").strip()[:80]
+    raw_in_name = str(data.get("name") or "").strip()
     raw_path = sanitize_profile_path(str(data.get("path") or "")) if data.get("path") else ""
+    # If the user pasted a Pornhub performer/channel URL or path into Quick-Add, extract clean path & name
+    if not raw_path and raw_in_name and ("://" in raw_in_name or raw_in_name.startswith("/") or "pornhub.com/" in raw_in_name.lower()):
+        cand = raw_in_name
+        if "pornhub.com/" in cand.lower():
+            cand = "/" + cand.split("pornhub.com/", 1)[1].lstrip("/")
+        extracted_p = sanitize_profile_path(cand.split("?", 1)[0].split("#", 1)[0])
+        if extracted_p:
+            raw_path = extracted_p
+            raw_in_name = ""
+    raw_name = raw_in_name[:80]
     if not raw_name and not raw_path:
         raise ValueError("Missing performer or channel name")
     if not raw_name and raw_path:
-        raw_name = raw_path.strip("/").split("/")[-1].replace("-", " ").title()
+        slug_tail = urllib.parse.unquote(raw_path.strip("/").split("/")[-1])
+        raw_name = re.sub(r"[-_]+", " ", slug_tail).strip().title()[:80]
 
     p_key, n_key = _creator_match_key(raw_name, raw_path)
     followed = False
@@ -7558,8 +7593,7 @@ def get_following_feed(creator_filter="", sort="newest", page=1, force_refresh=F
     if not force_refresh:
         cached = cache_get(cache_k, ttl=300)
         if cached:
-            cached["creators"] = creators
-            return cached
+            return {**cached, "creators": creators}
 
     avatar_updates = {}
 
@@ -7640,7 +7674,8 @@ def get_following_feed(creator_filter="", sort="newest", page=1, force_refresh=F
         "count": len(final_vids),
         "videos": final_vids,
     }
-    cache_set(cache_k, out)
+    if final_vids:
+        cache_set(cache_k, out)
     return out
 
 
@@ -7824,12 +7859,50 @@ def import_server_backup_data(payload):
                 for b in ("stars", "uploaders", "tags", "categories", "phrases", "keywords"):
                     if isinstance(in_t.get(b), dict):
                         dst_map = dict(base_t.get(b) or {})
+                        now_merge_ts = int(time.time())
                         for tk, tv in in_t[b].items():
+                            clean_k = str(tk or "").strip()[:70]
+                            if not clean_k:
+                                continue
                             try:
-                                fv = float(tv)
+                                if isinstance(tv, dict):
+                                    inc_sc = float(tv.get("score") or 0.0)
+                                    inc_ts = int(tv.get("ts") or now_merge_ts)
+                                    inc_hits = max(1, int(tv.get("hits") or 1))
+                                    inc_path = str(tv.get("path") or "")
+                                else:
+                                    inc_sc = float(tv)
+                                    inc_ts = now_merge_ts
+                                    inc_hits = 1
+                                    inc_path = ""
                             except Exception:
                                 continue
-                            dst_map[tk] = round(min(250.0, max(float(dst_map.get(tk) or 0.0), fv) + min(float(dst_map.get(tk) or 0.0), fv) * 0.35), 3)
+                            if inc_sc <= 0:
+                                continue
+                            match_k = next((ek for ek in dst_map if str(ek).lower() == clean_k.lower()), clean_k)
+                            cur_v = dst_map.get(match_k)
+                            try:
+                                if isinstance(cur_v, dict):
+                                    cur_sc = float(cur_v.get("score") or 0.0)
+                                    cur_ts = int(cur_v.get("ts") or 0)
+                                    cur_hits = max(0, int(cur_v.get("hits") or 1))
+                                    cur_path = str(cur_v.get("path") or "")
+                                else:
+                                    cur_sc = float(cur_v or 0.0)
+                                    cur_ts = 0
+                                    cur_hits = 1 if cur_sc > 0 else 0
+                                    cur_path = ""
+                            except Exception:
+                                cur_sc, cur_ts, cur_hits, cur_path = 0.0, 0, 0, ""
+                            merged_sc = round(min(250.0, max(cur_sc, inc_sc) + min(cur_sc, inc_sc) * 0.35), 3)
+                            entry_d = {
+                                "score": merged_sc,
+                                "ts": max(cur_ts, inc_ts, now_merge_ts),
+                                "hits": max(1, cur_hits + inc_hits),
+                            }
+                            if cur_path or inc_path:
+                                entry_d["path"] = cur_path or inc_path
+                            dst_map[match_k] = entry_d
                         base_t[b] = dst_map
                 if isinstance(in_t.get("watched_meta"), dict):
                     wm = dict(base_t.get("watched_meta") or {})
@@ -8807,10 +8880,41 @@ WHISPER_MODELS = {
     "multi_small": os.path.join(TOOLS_DIR, "models", "ggml-small-q5_1.bin"),
     "multi_base": os.path.join(TOOLS_DIR, "models", "ggml-base-q5_1.bin"),
 }
-WHISPER_MODES = ("parakeet", "tiny", "base", "small", "multi", "translate")
-_PARAKEET_MODEL_ID = "nemo-parakeet-tdt-0.6b-v2"
+WHISPER_MODES = ("super", "parakeet", "tiny", "base", "small", "multi", "translate")
+_PARAKEET_V3_MODEL_ID = "nemo-parakeet-tdt-0.6b-v3"
+_PARAKEET_V2_MODEL_ID = "nemo-parakeet-tdt-0.6b-v2"
 _PARAKEET_PIPELINE = None
+_PARAKEET_LOADED_ID = ""
 _ONNX_ASR_AVAILABLE = None
+_ALLOWED_SUB_LANGS = {
+    "same", "en", "ru", "ar", "es", "de", "fr", "pt", "it",
+    "pl", "uk", "tr", "nl", "ja", "ko", "zh-CN", "zh", "hi",
+}
+_SUB_LANG_FULL_NAMES = {
+    "en": "English",
+    "ru": "Russian",
+    "ar": "Arabic",
+    "es": "Spanish",
+    "de": "German",
+    "fr": "French",
+    "pt": "Portuguese",
+    "it": "Italian",
+    "pl": "Polish",
+    "uk": "Ukrainian",
+    "tr": "Turkish",
+    "nl": "Dutch",
+    "ja": "Japanese",
+    "ko": "Korean",
+    "zh-CN": "Simplified Chinese",
+    "hi": "Hindi",
+}
+_LLAMA_LLM_LOCK = threading.RLock()
+_LLAMA_LLM_PROC = None
+_LLAMA_LLM_PORT = 0
+_LLAMA_LAST_USED_TS = 0.0
+_LLAMA_IDLE_WATCHDOG_STARTED = False
+_LLAMA_IDLE_TIMEOUT_SEC = 900.0
+_LOOPBACK_NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 AI_LOCAL_WINDOW = 26.0
 AI_HLS_MIN_WINDOW = 22.0
 _WHISPER_LOCK = threading.Lock()
@@ -8884,18 +8988,287 @@ def _has_onnx_asr():
     return _ONNX_ASR_AVAILABLE
 
 
-def _parakeet_model_ready():
+def _detect_cached_parakeet_model_id():
     if not _has_onnx_asr():
-        return False
+        return ""
     hf_dir = _parakeet_hf_cache_dir()
-    p_repo = os.path.join(hf_dir, "models--istupakov--parakeet-tdt-0.6b-v2-onnx", "snapshots")
-    if not os.path.isdir(p_repo):
-        return False
-    for root, _, files in os.walk(p_repo):
-        for fn in files:
-            if "encoder" in fn and fn.endswith(".onnx") and os.path.getsize(os.path.join(root, fn)) > 50_000_000:
-                return True
-    return False
+    for repo_dir, model_id in (
+        ("models--istupakov--parakeet-tdt-0.6b-v3-onnx", _PARAKEET_V3_MODEL_ID),
+        ("models--istupakov--parakeet-tdt-0.6b-v2-onnx", _PARAKEET_V2_MODEL_ID),
+    ):
+        p_repo = os.path.join(hf_dir, repo_dir, "snapshots")
+        if not os.path.isdir(p_repo):
+            continue
+        for root, _, files in os.walk(p_repo):
+            for fn in files:
+                if "encoder" in fn and fn.endswith(".onnx") and os.path.getsize(os.path.join(root, fn)) > 50_000_000:
+                    return model_id
+    return ""
+
+
+def _parakeet_model_ready():
+    return bool(_detect_cached_parakeet_model_id())
+
+
+def _normalize_sub_target_lang(tl):
+    raw = str(tl or "same").strip()
+    if not raw or raw.lower() in ("same", "orig", "original", "auto"):
+        return "same"
+    if raw.lower() in ("zh-cn", "zh_cn", "zh"):
+        return "zh-CN"
+    low = raw.lower()
+    return low if low in _ALLOWED_SUB_LANGS else "same"
+
+
+def _resolve_llama_server_and_gguf():
+    if IS_ANDROID:
+        return "", ""
+    local_srv = os.path.join(TOOLS_DIR, "llama", "llama-server.exe" if os.name == "nt" else "llama-server")
+    srv_bin = local_srv if os.path.isfile(local_srv) else (shutil.which("llama-server") or "")
+    gguf_p = os.path.join(TOOLS_DIR, "models", "Qwen3-1.7B-Q4_K_M.gguf")
+    if not (srv_bin and os.path.isfile(gguf_p) and os.path.getsize(gguf_p) > 500_000_000):
+        return "", ""
+    return srv_bin, gguf_p
+
+
+def _stop_local_dialogue_llm():
+    global _LLAMA_LLM_PROC, _LLAMA_LLM_PORT
+    with _LLAMA_LLM_LOCK:
+        proc = _LLAMA_LLM_PROC
+        _LLAMA_LLM_PROC = None
+        _LLAMA_LLM_PORT = 0
+        if proc is not None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=2)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+
+
+import atexit as _atexit_mod
+_atexit_mod.register(_stop_local_dialogue_llm)
+
+
+def _llama_idle_watchdog_loop():
+    while True:
+        time.sleep(60.0)
+        with _LLAMA_LLM_LOCK:
+            if (
+                _LLAMA_LLM_PROC is not None
+                and _LLAMA_LLM_PROC.poll() is None
+                and _LLAMA_LAST_USED_TS > 0
+                and (time.time() - _LLAMA_LAST_USED_TS) > _LLAMA_IDLE_TIMEOUT_SEC
+            ):
+                _stop_local_dialogue_llm()
+
+
+def _ensure_local_dialogue_llm_port():
+    """Lazy-start a local loopback-only llama-server hosting Qwen3-1.7B for context-aware colloquial subtitle translation."""
+    global _LLAMA_LLM_PROC, _LLAMA_LLM_PORT, _LLAMA_LAST_USED_TS, _LLAMA_IDLE_WATCHDOG_STARTED
+    srv_bin, gguf_p = _resolve_llama_server_and_gguf()
+    if not srv_bin or not gguf_p:
+        return 0
+    with _LLAMA_LLM_LOCK:
+        _LLAMA_LAST_USED_TS = time.time()
+        if not _LLAMA_IDLE_WATCHDOG_STARTED:
+            _LLAMA_IDLE_WATCHDOG_STARTED = True
+            threading.Thread(target=_llama_idle_watchdog_loop, name="LlamaIdleWatchdog", daemon=True).start()
+        if _LLAMA_LLM_PROC is not None and _LLAMA_LLM_PROC.poll() is None and _LLAMA_LLM_PORT > 0:
+            return _LLAMA_LLM_PORT
+        _stop_local_dialogue_llm()
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", 0))
+            port = int(s.getsockname()[1])
+        threads = max(2, min(6, max(2, (os.cpu_count() or 4) - 2)))
+        cmd = [
+            srv_bin,
+            "--host", "127.0.0.1",
+            "--port", str(port),
+            "-m", gguf_p,
+            "-c", "2048",
+            "-t", str(threads),
+            "-np", "1",
+            "--reasoning-budget", "0",
+        ]
+        kw = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+        if os.name == "nt":
+            kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        proc = subprocess.Popen(cmd, **kw)
+        deadline = time.time() + 24.0
+        ready = False
+        while time.time() < deadline:
+            if proc.poll() is not None:
+                break
+            try:
+                with _LOOPBACK_NO_PROXY_OPENER.open(f"http://127.0.0.1:{port}/health", timeout=0.6) as hr:
+                    if hr.status == 200:
+                        ready = True
+                        break
+            except Exception:
+                pass
+            time.sleep(0.22)
+        if not ready:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+            return 0
+        _LLAMA_LLM_PROC = proc
+        _LLAMA_LLM_PORT = port
+        _LLAMA_LAST_USED_TS = time.time()
+        return port
+
+
+def _heal_parakeet_token_or_text(s):
+    """Restore Cyrillic 'ё' where Parakeet-TDT-0.6B-v3's SentencePiece vocab emitted <unk> inside Russian words."""
+    if not s or "<unk>" not in s:
+        return s
+    # Inside/adjacent to uppercase Cyrillic -> 'Ё', lowercase Cyrillic -> 'ё'
+    s = re.sub(r"(?<=[\u0410-\u042F\u0401])<unk>(?=[\u0410-\u042F\u0401])", "\u0401", s)
+    s = re.sub(r"(?<=[\u0400-\u04FF])<unk>|(?<!\w)<unk>(?=[\u0400-\u04FF])", "\u0451", s)
+    s = s.replace("<unk>", "")
+    return s
+
+
+def _llm_translate_dialogue_chunk(sub_lines, target_lang, prev_context=""):
+    """Translate a dialogue window with Qwen3-1.7B using full scene context so idioms, slang & arguments sound native."""
+    port = _ensure_local_dialogue_llm_port()
+    if not port or not sub_lines:
+        return None
+    lang_name = _SUB_LANG_FULL_NAMES.get(target_lang, target_lang.upper())
+    numbered_in = "\n".join(f"[{i + 1}] {ln}" for i, ln in enumerate(sub_lines))
+    ctx_line = f"Previous spoken line for context only (do NOT include in output): {prev_context}\n" if prev_context else ""
+    sys_msg = (
+        f"Translate each numbered spoken dialogue line into natural, idiomatic, uncensored conversational {lang_name} subtitles "
+        f"as real native speakers talk (never literal word-for-word dictionary mush; e.g. Russian 'не надо!' = 'don\\'t!' or 'stop!', "
+        f"'вообще' at end = 'anyway!', 'чё роешься?' = 'what are you digging around for?', 'мои/моей девушки' = 'my girlfriend\\'s'; "
+        f"keep slang & profanity natural; fix minor phonetic speech-to-text slips from context). "
+        f"Output ONLY `[1] ...` through `[N] ...`, one per line."
+    )
+    user_msg = f"{ctx_line}Translate to {lang_name}:\n{numbered_in}"
+    req_body = json.dumps({
+        "messages": [
+            {"role": "system", "content": sys_msg},
+            {"role": "user", "content": user_msg},
+        ],
+        "chat_template_kwargs": {"enable_thinking": False},
+        "temperature": 0.15,
+        "top_p": 0.9,
+        "max_tokens": min(520, 38 * len(sub_lines) + 60),
+        "stream": False,
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}/v1/chat/completions",
+        data=req_body,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with _LOOPBACK_NO_PROXY_OPENER.open(req, timeout=28) as resp:
+        data = json.loads(resp.read().decode("utf-8", "replace"))
+    raw_out = (((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+    raw_out = re.sub(r"<think>[\s\S]*?</think>", "", raw_out, flags=re.I).strip()
+    parsed_map = {}
+    for ln in raw_out.splitlines():
+        m = re.match(r"^\s*\[?\s*(\d{1,3})\s*[\].):-]\s*(.+?)\s*$", ln)
+        if m:
+            idx_n = int(m.group(1)) - 1
+            val_s = m.group(2).strip().strip('"')
+            if 0 <= idx_n < len(sub_lines) and val_s:
+                parsed_map[idx_n] = val_s
+    if not parsed_map:
+        return None
+    return parsed_map
+
+
+def _translate_text_batch(lines, target_lang, prev_context=""):
+    """Context-aware colloquial dialogue translator (Local Qwen3-1.7B LLM primary + fast GTX fallback for any missing line)."""
+    tl = _normalize_sub_target_lang(target_lang)
+    if tl == "same" or not lines:
+        return lines
+    clean_lines = [re.sub(r"[\r\n]+", " ", _heal_parakeet_token_or_text(str(s or ""))).strip() for s in lines]
+    if not any(clean_lines):
+        return lines
+
+    def _call_gtx(query_text):
+        url = "https://translate.googleapis.com/translate_a/single?" + urllib.parse.urlencode({
+            "client": "gtx",
+            "sl": "auto",
+            "tl": tl,
+            "dt": "t",
+            "q": query_text,
+        })
+        raw_b, _ = ka_fetch_bytes(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=9, retries=1)
+        data = json.loads(raw_b.decode("utf-8", "replace"))
+        detected_sl = str(data[2] if (isinstance(data, list) and len(data) > 2 and data[2]) else "").lower()
+        full_txt = "".join(seg[0] for seg in ((data[0] if isinstance(data, list) and data else []) or []) if seg and seg[0])
+        return full_txt, detected_sl
+
+    out = list(clean_lines)
+    # Use local Qwen3-1.7B Contextual Dialogue LLM on live subtitle windows (up to 36 cues); GTX fills any missing line or huge 300-cue VTT dumps
+    use_local_llm = len(clean_lines) <= 36 and bool(_resolve_llama_server_and_gguf()[0])
+    chunk_size = 14 if use_local_llm else 28
+    rolling_ctx = prev_context
+
+    for base_i in range(0, len(clean_lines), chunk_size):
+        sub = clean_lines[base_i : base_i + chunk_size]
+        missing_indices = list(range(len(sub)))
+
+        if use_local_llm:
+            try:
+                llm_map = _llm_translate_dialogue_chunk(sub, tl, prev_context=rolling_ctx)
+                if llm_map:
+                    missing_indices = []
+                    for k in range(len(sub)):
+                        if k in llm_map and llm_map[k]:
+                            out[base_i + k] = llm_map[k]
+                        elif sub[k]:
+                            missing_indices.append(k)
+            except Exception:
+                missing_indices = list(range(len(sub)))
+
+        if missing_indices:
+            try:
+                if len(missing_indices) == len(sub):
+                    joined = "\n".join(sub)
+                    trans_txt, det_sl = _call_gtx(joined)
+                    if not (det_sl and det_sl.split("-")[0] == tl.lower().split("-")[0]):
+                        parts = [p.strip() for p in trans_txt.split("\n")]
+                        if len(parts) == len(sub) and all(parts):
+                            for k, val in enumerate(parts):
+                                out[base_i + k] = val
+                            missing_indices = []
+                for k in missing_indices:
+                    single_ln = sub[k]
+                    if not single_ln:
+                        continue
+                    t1, d1 = _call_gtx(single_ln)
+                    if d1 and d1.split("-")[0] == tl.lower().split("-")[0]:
+                        continue
+                    if t1.strip():
+                        out[base_i + k] = t1.strip()
+            except Exception:
+                pass
+
+        if sub:
+            rolling_ctx = sub[-1]
+    return out
+
+
+def _translate_subtitle_cues(cues, target_lang, prev_context=""):
+    tl = _normalize_sub_target_lang(target_lang)
+    if tl == "same" or not cues:
+        return cues
+    texts = [str(c.get("text") or "") for c in cues]
+    translated = _translate_text_batch(texts, tl, prev_context=prev_context)
+    out_cues = []
+    for c, new_txt in zip(cues, translated):
+        cp = dict(c)
+        cp["text"] = new_txt or c.get("text") or ""
+        out_cues.append(cp)
+    return out_cues
 
 
 def _is_non_lexical_moan_or_hallucination(txt, avg_prob=None):
@@ -8954,19 +9327,7 @@ def ai_tools_ready():
 def available_ai_modes():
     if not ai_tools_ready():
         return []
-    modes = []
-    if _parakeet_model_ready():
-        modes.append("parakeet")
-    if _resolve_whisper_cli():
-        if os.path.isfile(WHISPER_MODELS["tiny"]):
-            modes.append("tiny")
-        if os.path.isfile(WHISPER_MODELS["base"]):
-            modes.append("base")
-        if os.path.isfile(WHISPER_MODELS["small"]):
-            modes.append("small")
-        if os.path.isfile(WHISPER_MODELS["multi_small"]) or os.path.isfile(WHISPER_MODELS["multi_base"]):
-            modes.extend(["multi", "translate"])
-    return modes
+    return ["super"]
 
 
 def _pick_whisper_model_and_flags(mode_key):
@@ -9031,32 +9392,48 @@ def parse_srt_or_vtt(text):
     return cues
 
 
-def get_ph_subtitles(vkey):
+def get_ph_subtitles(vkey, target_lang="same"):
     vkey = (vkey or "").strip()
+    tl = _normalize_sub_target_lang(target_lang)
     if not vkey:
         return {"available": False, "cues": []}
-    ck = f"phsubs:{vkey}"
-    cached = cache_get(ck, ttl=3600)
-    if cached is not None:
-        return cached
+    ck_trans = f"phsubs:{vkey}:{tl}"
+    cached_t = cache_get(ck_trans, ttl=3600)
+    if cached_t is not None:
+        return cached_t
 
-    w = get_video_watch_details(vkey)
-    cc_path = w.get("_cc_path") or ""
-    if not cc_path:
-        res = {"available": False, "cues": []}
-        cache_set(ck, res)
-        return res
+    ck_raw = f"phsubs:{vkey}:same"
+    base_res = cache_get(ck_raw, ttl=3600)
+    if base_res is None:
+        w = get_video_watch_details(vkey)
+        cc_path = w.get("_cc_path") or ""
+        if not cc_path:
+            res = {"available": False, "cues": []}
+            cache_set(ck_raw, res)
+            return res
+        url = urllib.parse.urljoin("https://www.pornhub.com/", cc_path)
+        raw = http_get_text(
+            url,
+            timeout=12,
+            extra_headers={"Referer": f"https://www.pornhub.com/view_video.php?viewkey={vkey}"},
+        )
+        cues = parse_srt_or_vtt(raw)
+        base_res = {"available": bool(cues), "source": "pornhub", "label": "Official (Pornhub)", "cues": cues}
+        cache_set(ck_raw, base_res)
 
-    url = urllib.parse.urljoin("https://www.pornhub.com/", cc_path)
-    raw = http_get_text(
-        url,
-        timeout=12,
-        extra_headers={"Referer": f"https://www.pornhub.com/view_video.php?viewkey={vkey}"},
-    )
-    cues = parse_srt_or_vtt(raw)
-    res = {"available": bool(cues), "source": "pornhub", "label": "English (Pornhub)", "cues": cues}
-    cache_set(ck, res)
-    return res
+    if not base_res.get("available") or tl == "same":
+        return base_res
+
+    trans_cues = _translate_subtitle_cues(base_res.get("cues") or [], tl)
+    out_res = {
+        "available": True,
+        "source": "pornhub",
+        "target_lang": tl,
+        "label": f"Official (Pornhub -> {tl.upper()})",
+        "cues": trans_cues,
+    }
+    cache_set(ck_trans, out_res)
+    return out_res
 
 
 def _fetch_media_bytes(url, retries=2):
@@ -9202,9 +9579,10 @@ def _run_whisper(wav_path, mode_key, out_prefix, prev_prompt="", cancel_check=No
 
 
 def _get_parakeet_pipeline():
-    """Lazy-load hot in-RAM NVIDIA Parakeet-TDT-0.6B-v2 INT8 + Silero ONNX VAD pipeline."""
-    global _PARAKEET_PIPELINE
-    if _PARAKEET_PIPELINE is not None:
+    """Lazy-load hot in-RAM NVIDIA Parakeet-TDT-0.6B-v3 (or v2 fallback) INT8 + Silero ONNX VAD pipeline."""
+    global _PARAKEET_PIPELINE, _PARAKEET_LOADED_ID
+    target_id = _detect_cached_parakeet_model_id() or _PARAKEET_V3_MODEL_ID
+    if _PARAKEET_PIPELINE is not None and _PARAKEET_LOADED_ID == target_id:
         return _PARAKEET_PIPELINE
     hf_dir = _parakeet_hf_cache_dir()
     os.makedirs(hf_dir, exist_ok=True)
@@ -9218,7 +9596,7 @@ def _get_parakeet_pipeline():
     so.intra_op_num_threads = threads
     so.inter_op_num_threads = 1
     vad = onnx_asr.load_vad("silero", sess_options=so)
-    asr = onnx_asr.load_model(_PARAKEET_MODEL_ID, quantization="int8", sess_options=so)
+    asr = onnx_asr.load_model(target_id, quantization="int8", sess_options=so)
     _PARAKEET_PIPELINE = asr.with_vad(
         vad,
         threshold=0.52,
@@ -9228,6 +9606,7 @@ def _get_parakeet_pipeline():
         min_silence_duration_ms=220,
         speech_pad_ms=90,
     ).with_timestamps()
+    _PARAKEET_LOADED_ID = target_id
     return _PARAKEET_PIPELINE
 
 
@@ -9240,7 +9619,7 @@ def _run_parakeet_cues(wav_path, offset, window_end, min_keep_start=0.0, cancel_
     for seg in pipe.recognize(wav_path):
         if cancel_check and cancel_check():
             raise ConnectionAbortedError("Subtitle request cancelled by client")
-        raw_seg_txt = _NONSPEECH_TAG_RE.sub(" ", getattr(seg, "text", "") or "")
+        raw_seg_txt = _heal_parakeet_token_or_text(_NONSPEECH_TAG_RE.sub(" ", getattr(seg, "text", "") or ""))
         seg_txt = re.sub(r"\s+", " ", raw_seg_txt).strip(" -–—♪♫")
         if not seg_txt:
             continue
@@ -9325,7 +9704,7 @@ def _run_parakeet_cues(wav_path, offset, window_end, min_keep_start=0.0, cancel_
             raw_candidates.append((offset + s_rel_start, offset + s_rel_end, seg_txt, avg_prob))
 
         for c_st, c_en, c_txt, c_prob in raw_candidates:
-            c_txt = _NONSPEECH_TAG_RE.sub(" ", c_txt)
+            c_txt = _heal_parakeet_token_or_text(_NONSPEECH_TAG_RE.sub(" ", c_txt))
             c_txt = re.sub(r"\s+", " ", c_txt).strip(" -–—♪♫")
             if _is_non_lexical_moan_or_hallucination(c_txt, avg_prob=c_prob):
                 continue
@@ -9355,22 +9734,19 @@ def _decode_to_wav(src_args, wav_path, cancel_check=None):
     ffmpeg_bin = _resolve_ffmpeg()
     if not ffmpeg_bin:
         raise RuntimeError("ffmpeg not found. Run python setup_ai.py first.")
-    # Speech-isolation bandpass (95Hz-7.6kHz) + stationary FFT noise reduction + dynamic leveler
-    af_primary = "highpass=f=95,lowpass=f=7600,afftdn=nf=-22,dynaudnorm=f=150:g=11"
-    af_fallback = "highpass=f=95,lowpass=f=7600,dynaudnorm=f=150:g=11"
-    for af_chain in (af_primary, af_fallback):
-        cmd = [ffmpeg_bin, "-y", "-loglevel", "error"] + src_args + [
-            "-vn",
-            "-af", af_chain,
-            "-ar", "16000",
-            "-ac", "1",
-            "-c:a", "pcm_s16le",
-            wav_path,
-        ]
-        rc, _, err_b = _run_cancellable_subprocess(cmd, timeout=120, cancel_check=cancel_check)
-        if rc == 0 and os.path.isfile(wav_path):
-            return max(0.0, (os.path.getsize(wav_path) - 44) / 32000.0)
-    raise RuntimeError("FFmpeg audio decode failed: " + err_b.decode("utf-8", "ignore")[-300:])
+    # Crisp consonant-preserving speech filter (75Hz-7.9kHz + gentle leveler; no afftdn spectral smearing!)
+    cmd = [ffmpeg_bin, "-y", "-loglevel", "error"] + src_args + [
+        "-vn",
+        "-af", "highpass=f=75,lowpass=f=7900,dynaudnorm=f=150:g=9",
+        "-ar", "16000",
+        "-ac", "1",
+        "-c:a", "pcm_s16le",
+        wav_path,
+    ]
+    rc, _, err_b = _run_cancellable_subprocess(cmd, timeout=120, cancel_check=cancel_check)
+    if rc != 0 or not os.path.isfile(wav_path):
+        raise RuntimeError("FFmpeg audio decode failed: " + err_b.decode("utf-8", "ignore")[-300:])
+    return max(0.0, (os.path.getsize(wav_path) - 44) / 32000.0)
 
 
 def _clean_whisper_cues(trans, offset, window_end, min_keep_start=0.0):
@@ -9443,13 +9819,14 @@ def _subs_disk_cache_dir():
     return d
 
 
-def _subs_sidecar_path(target_id, model):
-    h = hashlib.sha1(f"v3:{target_id}:{model}".encode("utf-8", "ignore")).hexdigest()[:20]
+def _subs_sidecar_path(target_id, model, target_lang="same"):
+    tl = _normalize_sub_target_lang(target_lang)
+    h = hashlib.sha1(f"v6:{target_id}:super:{tl}".encode("utf-8", "ignore")).hexdigest()[:20]
     return os.path.join(_subs_disk_cache_dir(), f"ai_{h}.json")
 
 
-def _load_disk_ai_window(target_id, model, win_key):
-    p = _subs_sidecar_path(target_id, model)
+def _load_disk_ai_window(target_id, model, win_key, target_lang="same"):
+    p = _subs_sidecar_path(target_id, model, target_lang=target_lang)
     if not os.path.isfile(p):
         return None
     try:
@@ -9460,10 +9837,10 @@ def _load_disk_ai_window(target_id, model, win_key):
         return None
 
 
-def _save_disk_ai_window(target_id, model, win_key, res):
-    p = _subs_sidecar_path(target_id, model)
+def _save_disk_ai_window(target_id, model, win_key, res, target_lang="same"):
+    p = _subs_sidecar_path(target_id, model, target_lang=target_lang)
     try:
-        d = {"target": target_id, "model": model, "windows": {}}
+        d = {"target": target_id, "model": "super", "target_lang": _normalize_sub_target_lang(target_lang), "windows": {}}
         if os.path.isfile(p):
             try:
                 with open(p, "r", encoding="utf-8") as f:
@@ -9489,23 +9866,24 @@ def _fmt_srt_ts(sec):
     return f"{hh:02d}:{mm:02d}:{ss:02d},{ms:03d}"
 
 
-def export_subtitles_srt(vkey="", local_file="", model="base", source="auto"):
-    """Export official Pornhub captions or accumulated disk-cached AI subtitles as a clean .srt file."""
+def export_subtitles_srt(vkey="", local_file="", model="super", source="auto", target_lang="same"):
+    """Export official Pornhub captions or accumulated disk-cached Super AI subtitles as a clean .srt file."""
+    tl = _normalize_sub_target_lang(target_lang)
     cues = []
     fname_stem = "subtitles"
     if source in ("ph", "auto") and vkey:
         try:
-            ph = get_ph_subtitles(vkey)
+            ph = get_ph_subtitles(vkey, target_lang=tl)
             if ph.get("available") and ph.get("cues"):
                 cues = ph["cues"]
-                fname_stem = f"{vkey}_pornhub"
+                fname_stem = f"{vkey}_pornhub_{tl}"
         except Exception:
             pass
     if not cues:
         target_id = f"file:{os.path.basename(local_file)}" if local_file else f"vkey:{vkey}"
         fname_stem = os.path.splitext(os.path.basename(local_file))[0] if local_file else (vkey or "subtitles")
-        fname_stem = f"{fname_stem}_{model}"
-        p = _subs_sidecar_path(target_id, model)
+        fname_stem = f"{fname_stem}_ai_{tl}"
+        p = _subs_sidecar_path(target_id, "super", target_lang=tl)
         if os.path.isfile(p):
             try:
                 with open(p, "r", encoding="utf-8") as f:
@@ -9535,44 +9913,94 @@ def export_subtitles_srt(vkey="", local_file="", model="base", source="auto"):
     return "\n\n".join(blocks) + "\n", f"{safe_dl}.srt"
 
 
-def _cache_ai_result(key, res, disk_target="", model="", win_key=""):
+def _cache_ai_result(key, res, disk_target="", model="super", win_key="", target_lang="same"):
     with _CACHE_LOCK:
         if len(_AI_SUBS_CACHE) > 3000:
             _AI_SUBS_CACHE.clear()
         _AI_SUBS_CACHE[key] = res
     if disk_target:
-        _save_disk_ai_window(disk_target, model, win_key, res)
+        _save_disk_ai_window(disk_target, model, win_key, res, target_lang=target_lang)
 
 
-def get_ai_subtitle_window(vkey="", local_file="", start=0.0, model="base", cancel_check=None):
+def get_ai_subtitle_window(vkey="", local_file="", start=0.0, model="super", target_lang="same", cancel_check=None):
     if not ai_tools_ready():
         raise RuntimeError("Local AI subtitle tools are only available on Desktop (run setup_ai.py)")
-    avail_modes = available_ai_modes()
-    default_mode = "parakeet" if "parakeet" in avail_modes else (avail_modes[0] if avail_modes else "base")
-    if model not in WHISPER_MODES or (model == "parakeet" and "parakeet" not in avail_modes):
-        model = default_mode
+    tl = _normalize_sub_target_lang(target_lang)
+    # Legacy callers passing model="translate" automatically map to target_lang="en"
+    if model == "translate" and tl == "same":
+        tl = "en"
+    use_parakeet = _parakeet_model_ready()
+    fallback_whisper_mode = (
+        "multi"
+        if (os.path.isfile(WHISPER_MODELS["multi_small"]) or os.path.isfile(WHISPER_MODELS["multi_base"]))
+        else ("small" if os.path.isfile(WHISPER_MODELS["small"]) else ("base" if os.path.isfile(WHISPER_MODELS["base"]) else "tiny"))
+    )
     start = max(0.0, float(start))
     t0 = time.time()
 
     def _transcribe_wav_to_cues(wav_path, actual_dur, td_dir, dec_start_s, win_end_s, min_keep_s, prev_p_txt):
         if actual_dur <= 0.3:
-            return []
-        if model == "parakeet":
-            return _run_parakeet_cues(
+            return [], []
+        if use_parakeet:
+            base_cues = _run_parakeet_cues(
                 wav_path,
                 dec_start_s,
                 win_end_s,
                 min_keep_start=min_keep_s,
                 cancel_check=cancel_check,
             )
-        trans = _run_whisper(
-            wav_path,
-            model,
-            os.path.join(td_dir, "out"),
-            prev_prompt=prev_p_txt,
-            cancel_check=cancel_check,
+        else:
+            trans = _run_whisper(
+                wav_path,
+                fallback_whisper_mode,
+                os.path.join(td_dir, "out"),
+                prev_prompt=prev_p_txt,
+                cancel_check=cancel_check,
+            )
+            base_cues = _clean_whisper_cues(trans, dec_start_s, win_end_s, min_keep_start=min_keep_s)
+        if tl != "same" and base_cues:
+            return _translate_subtitle_cues(base_cues, tl, prev_context=prev_p_txt), base_cues
+        return base_cues, base_cues
+
+    def _persist_same_and_final_window(key_prefix, win_key_id, win_start_v, win_end_v, is_last_v, final_cues, base_cues):
+        if base_cues:
+            _AI_LAST_PROMPT[(disk_target, "super")] = base_cues[-1]["text"]
+        if tl != "same" and base_cues is not None:
+            same_res = {
+                "window_start": round(win_start_v, 3),
+                "window_end": round(win_end_v, 3),
+                "is_last": is_last_v,
+                "model": "super",
+                "target_lang": "same",
+                "cues": base_cues,
+                "elapsed": round(time.time() - t0, 2),
+            }
+            _cache_ai_result(
+                f"{key_prefix}:same:{win_key_id}",
+                same_res,
+                disk_target=disk_target,
+                model="super",
+                win_key=win_key_id,
+                target_lang="same",
+            )
+        res_out = {
+            "window_start": round(win_start_v, 3),
+            "window_end": round(win_end_v, 3),
+            "is_last": is_last_v,
+            "model": "super",
+            "target_lang": tl,
+            "cues": final_cues,
+            "elapsed": round(time.time() - t0, 2),
+        }
+        _cache_ai_result(
+            f"{key_prefix}:{tl}:{win_key_id}",
+            res_out,
+            disk_target=disk_target,
+            model="super",
+            win_key=win_key_id,
+            target_lang=tl,
         )
-        return _clean_whisper_cues(trans, dec_start_s, win_end_s, min_keep_start=min_keep_s)
+        return res_out
 
     # ---------- Offline downloaded file ----------
     if local_file:
@@ -9581,15 +10009,23 @@ def get_ai_subtitle_window(vkey="", local_file="", start=0.0, model="base", canc
         if not os.path.isfile(fpath):
             raise RuntimeError("Local file not found")
         win_start = math.floor(start / AI_LOCAL_WINDOW) * AI_LOCAL_WINDOW
-        key = f"file_v3:{safe}:{model}:{win_start}"
+        key_prefix = f"file_v6:{safe}:super"
+        key = f"{key_prefix}:{tl}:{win_start}"
         disk_target = f"file:{safe}"
         with _CACHE_LOCK:
             if key in _AI_SUBS_CACHE:
                 return _AI_SUBS_CACHE[key]
-        disk_hit = _load_disk_ai_window(disk_target, model, win_start)
+        disk_hit = _load_disk_ai_window(disk_target, "super", win_start, target_lang=tl)
         if disk_hit:
             _cache_ai_result(key, disk_hit)
             return disk_hit
+        if tl != "same":
+            same_hit = _load_disk_ai_window(disk_target, "super", win_start, target_lang="same")
+            if same_hit and isinstance(same_hit.get("cues"), list):
+                tr_cues = _translate_subtitle_cues(same_hit["cues"], tl) if same_hit["cues"] else []
+                res = {**same_hit, "target_lang": tl, "cues": tr_cues, "elapsed": round(time.time() - t0, 2)}
+                _cache_ai_result(key, res, disk_target=disk_target, model="super", win_key=win_start, target_lang=tl)
+                return res
         with _WHISPER_LOCK:
             with _CACHE_LOCK:
                 if key in _AI_SUBS_CACHE:
@@ -9599,7 +10035,7 @@ def get_ai_subtitle_window(vkey="", local_file="", start=0.0, model="base", canc
             overlap = 1.5 if win_start >= 1.5 else 0.0
             dec_start = win_start - overlap
             dec_dur = AI_LOCAL_WINDOW + overlap
-            prev_p = _AI_LAST_PROMPT.get((disk_target, model), "") if win_start > 0 else ""
+            prev_p = _AI_LAST_PROMPT.get((disk_target, "super"), "") if win_start > 0 else ""
             with tempfile.TemporaryDirectory() as td:
                 wav = os.path.join(td, "a.wav")
                 actual = _decode_to_wav(
@@ -9609,19 +10045,16 @@ def get_ai_subtitle_window(vkey="", local_file="", start=0.0, model="base", canc
                 )
                 eff_len = max(0.1, actual - overlap)
                 win_end = win_start + eff_len
-                cues = _transcribe_wav_to_cues(wav, actual, td, dec_start, win_end, win_start, prev_p)
-            if cues:
-                _AI_LAST_PROMPT[(disk_target, model)] = cues[-1]["text"]
-            res = {
-                "window_start": win_start,
-                "window_end": round(win_end, 3),
-                "is_last": eff_len < AI_LOCAL_WINDOW - 0.5,
-                "model": model,
-                "cues": cues,
-                "elapsed": round(time.time() - t0, 2),
-            }
-            _cache_ai_result(key, res, disk_target=disk_target, model=model, win_key=win_start)
-            return res
+                cues, base_cues = _transcribe_wav_to_cues(wav, actual, td, dec_start, win_end, win_start, prev_p)
+            return _persist_same_and_final_window(
+                key_prefix,
+                win_start,
+                win_start,
+                win_end,
+                eff_len < AI_LOCAL_WINDOW - 0.5,
+                cues,
+                base_cues,
+            )
 
     # ---------- Online video via HLS segments (with MP4 range fallback!) ----------
     vkey = (vkey or "").strip()
@@ -9637,7 +10070,6 @@ def get_ai_subtitle_window(vkey="", local_file="", start=0.0, model="base", canc
             plan = None
 
         if not plan:
-            # Fallback to direct MP4 stream via FFmpeg HTTP range seeking when HLS is unavailable
             w = get_video_watch_details(vkey, force_refresh=(attempt == 1))
             raw_mp4s = w["streams"].get("_raw_mp4_map") or {}
             if not raw_mp4s:
@@ -9645,21 +10077,33 @@ def get_ai_subtitle_window(vkey="", local_file="", start=0.0, model="base", canc
             lowest_q = min(raw_mp4s.keys())
             mp4_url = raw_mp4s[lowest_q]
             win_start = math.floor(start / AI_LOCAL_WINDOW) * AI_LOCAL_WINDOW
-            key = f"mp4_v3:{vkey}:{model}:{win_start}"
+            mp4_win_id = f"mp4_{win_start}"
+            key_prefix = f"mp4_v6:{vkey}:super"
+            key = f"{key_prefix}:{tl}:{mp4_win_id}"
             with _CACHE_LOCK:
                 if key in _AI_SUBS_CACHE:
                     return _AI_SUBS_CACHE[key]
-            disk_hit = _load_disk_ai_window(disk_target, model, f"mp4_{win_start}")
+            disk_hit = _load_disk_ai_window(disk_target, "super", mp4_win_id, target_lang=tl)
             if disk_hit:
                 _cache_ai_result(key, disk_hit)
                 return disk_hit
+            if tl != "same":
+                same_hit = _load_disk_ai_window(disk_target, "super", mp4_win_id, target_lang="same")
+                if same_hit and isinstance(same_hit.get("cues"), list):
+                    tr_cues = _translate_subtitle_cues(same_hit["cues"], tl) if same_hit["cues"] else []
+                    res = {**same_hit, "target_lang": tl, "cues": tr_cues, "elapsed": round(time.time() - t0, 2)}
+                    _cache_ai_result(key, res, disk_target=disk_target, model="super", win_key=mp4_win_id, target_lang=tl)
+                    return res
             with _WHISPER_LOCK:
+                with _CACHE_LOCK:
+                    if key in _AI_SUBS_CACHE:
+                        return _AI_SUBS_CACHE[key]
                 if cancel_check and cancel_check():
                     raise ConnectionAbortedError("Subtitle request cancelled by client")
                 overlap = 1.5 if win_start >= 1.5 else 0.0
                 dec_start = win_start - overlap
                 dec_dur = AI_LOCAL_WINDOW + overlap
-                prev_p = _AI_LAST_PROMPT.get((disk_target, model), "") if win_start > 0 else ""
+                prev_p = _AI_LAST_PROMPT.get((disk_target, "super"), "") if win_start > 0 else ""
                 with tempfile.TemporaryDirectory() as td:
                     wav = os.path.join(td, "a.wav")
                     actual = _decode_to_wav(
@@ -9674,19 +10118,16 @@ def get_ai_subtitle_window(vkey="", local_file="", start=0.0, model="base", canc
                     )
                     eff_len = max(0.1, actual - overlap)
                     win_end = win_start + eff_len
-                    cues = _transcribe_wav_to_cues(wav, actual, td, dec_start, win_end, win_start, prev_p)
-                if cues:
-                    _AI_LAST_PROMPT[(disk_target, model)] = cues[-1]["text"]
-                res = {
-                    "window_start": win_start,
-                    "window_end": round(win_end, 3),
-                    "is_last": eff_len < AI_LOCAL_WINDOW - 0.5,
-                    "model": model,
-                    "cues": cues,
-                    "elapsed": round(time.time() - t0, 2),
-                }
-                _cache_ai_result(key, res, disk_target=disk_target, model=model, win_key=f"mp4_{win_start}")
-                return res
+                    cues, base_cues = _transcribe_wav_to_cues(wav, actual, td, dec_start, win_end, win_start, prev_p)
+                return _persist_same_and_final_window(
+                    key_prefix,
+                    mp4_win_id,
+                    win_start,
+                    win_end,
+                    eff_len < AI_LOCAL_WINDOW - 0.5,
+                    cues,
+                    base_cues,
+                )
 
         segs = plan["segments"]
         idx = len(segs) - 1
@@ -9702,16 +10143,24 @@ def get_ai_subtitle_window(vkey="", local_file="", start=0.0, model="base", canc
             j += 1
         j = min(j, len(segs) - 1)
         win_start, win_end = segs[idx]["start"], segs[j]["end"]
-        key = f"hls_v3:{vkey}:{model}:{idx}"
+        hls_win_id = f"hls_{idx}"
+        key_prefix = f"hls_v6:{vkey}:super"
+        key = f"{key_prefix}:{tl}:{hls_win_id}"
         with _CACHE_LOCK:
             if key in _AI_SUBS_CACHE:
                 return _AI_SUBS_CACHE[key]
-        disk_hit = _load_disk_ai_window(disk_target, model, f"hls_{idx}")
+        disk_hit = _load_disk_ai_window(disk_target, "super", hls_win_id, target_lang=tl)
         if disk_hit:
             _cache_ai_result(key, disk_hit)
             return disk_hit
+        if tl != "same":
+            same_hit = _load_disk_ai_window(disk_target, "super", hls_win_id, target_lang="same")
+            if same_hit and isinstance(same_hit.get("cues"), list):
+                tr_cues = _translate_subtitle_cues(same_hit["cues"], tl) if same_hit["cues"] else []
+                res = {**same_hit, "target_lang": tl, "cues": tr_cues, "elapsed": round(time.time() - t0, 2)}
+                _cache_ai_result(key, res, disk_target=disk_target, model="super", win_key=hls_win_id, target_lang=tl)
+                return res
 
-        # Prepend 1 short preceding segment when available so cross-segment words aren't clipped
         lead_idx = idx - 1 if (idx > 0 and (segs[idx - 1]["end"] - segs[idx - 1]["start"]) <= 6.5) else idx
         dec_start = segs[lead_idx]["start"]
 
@@ -9721,7 +10170,7 @@ def get_ai_subtitle_window(vkey="", local_file="", start=0.0, model="base", canc
                 blobs = list(pool.map(_fetch_media_bytes, urls))
         except Exception:
             if attempt == 0:
-                continue  # signed URLs may have expired -> refresh plan once
+                continue
             raise
 
         with _WHISPER_LOCK:
@@ -9730,7 +10179,7 @@ def get_ai_subtitle_window(vkey="", local_file="", start=0.0, model="base", canc
                     return _AI_SUBS_CACHE[key]
             if cancel_check and cancel_check():
                 raise ConnectionAbortedError("Subtitle request cancelled by client")
-            prev_p = _AI_LAST_PROMPT.get((disk_target, model), "") if idx > 0 else ""
+            prev_p = _AI_LAST_PROMPT.get((disk_target, "super"), "") if idx > 0 else ""
             min_keep = win_start if lead_idx < idx else 0.0
             with tempfile.TemporaryDirectory() as td:
                 media = os.path.join(td, "slice.mp4")
@@ -9739,19 +10188,16 @@ def get_ai_subtitle_window(vkey="", local_file="", start=0.0, model="base", canc
                         f.write(b)
                 wav = os.path.join(td, "a.wav")
                 actual = _decode_to_wav(["-i", media], wav, cancel_check=cancel_check)
-                cues = _transcribe_wav_to_cues(wav, actual, td, dec_start, win_end, min_keep, prev_p)
-            if cues:
-                _AI_LAST_PROMPT[(disk_target, model)] = cues[-1]["text"]
-            res = {
-                "window_start": round(win_start, 3),
-                "window_end": round(win_end, 3),
-                "is_last": j >= len(segs) - 1,
-                "model": model,
-                "cues": cues,
-                "elapsed": round(time.time() - t0, 2),
-            }
-            _cache_ai_result(key, res, disk_target=disk_target, model=model, win_key=f"hls_{idx}")
-            return res
+                cues, base_cues = _transcribe_wav_to_cues(wav, actual, td, dec_start, win_end, min_keep, prev_p)
+            return _persist_same_and_final_window(
+                key_prefix,
+                hls_win_id,
+                win_start,
+                win_end,
+                j >= len(segs) - 1,
+                cues,
+                base_cues,
+            )
 
     raise RuntimeError("Could not transcribe this window")
 
@@ -10871,6 +11317,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 if res.get("restart_recommended") and not IS_ANDROID:
                     def _hot_restart_proc():
                         time.sleep(0.35)
+                        _stop_local_dialogue_llm()
                         try:
                             self.server.shutdown()
                             self.server.server_close()
@@ -11021,7 +11468,12 @@ class AppHandler(BaseHTTPRequestHandler):
             client_ip = (self.client_address[0] if self.client_address else "")
             if client_ip in ("127.0.0.1", "::1"):
                 self.send_json({"ok": True, "shutting_down": True})
-                threading.Thread(target=self.server.shutdown, daemon=True).start()
+
+                def _clean_shutdown():
+                    _stop_local_dialogue_llm()
+                    self.server.shutdown()
+
+                threading.Thread(target=_clean_shutdown, daemon=True).start()
                 return
             return self.send_json({"error": "Forbidden"}, status=403)
 
@@ -11307,17 +11759,19 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/subs/ph":
             vkey = qs.get("vkey", [""])[0]
             try:
-                return self.send_json(get_ph_subtitles(vkey))
+                tl_ph = qs.get("tl", ["same"])[0]
+                return self.send_json(get_ph_subtitles(vkey, target_lang=tl_ph))
             except Exception as exc:
                 return self.send_json({"available": False, "cues": [], "error": str(exc)}, status=502)
 
         if path == "/api/subs/export_srt":
             vkey = qs.get("vkey", [""])[0]
             local_file = qs.get("file", [""])[0]
-            model = qs.get("model", ["base"])[0]
+            model = qs.get("model", ["super"])[0]
             source = qs.get("source", ["auto"])[0]
+            tl_srt = qs.get("tl", ["same"])[0]
             try:
-                srt_txt, srt_name = export_subtitles_srt(vkey=vkey, local_file=local_file, model=model, source=source)
+                srt_txt, srt_name = export_subtitles_srt(vkey=vkey, local_file=local_file, model=model, source=source, target_lang=tl_srt)
                 srt_bytes = srt_txt.encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/x-subrip; charset=utf-8")
@@ -11335,7 +11789,8 @@ class AppHandler(BaseHTTPRequestHandler):
         if path == "/api/subs/ai":
             vkey = qs.get("vkey", [""])[0]
             local_file = qs.get("file", [""])[0]
-            model = qs.get("model", ["base"])[0]
+            model = qs.get("model", ["super"])[0]
+            tl_ai = qs.get("tl", ["same"])[0]
             try:
                 start = float(qs.get("start", ["0"])[0] or "0")
             except ValueError:
@@ -11358,6 +11813,7 @@ class AppHandler(BaseHTTPRequestHandler):
                         local_file=local_file,
                         start=start,
                         model=model,
+                        target_lang=tl_ai,
                         cancel_check=_is_aborted,
                     )
                 )
@@ -11652,7 +12108,7 @@ def _reclaim_local_port(port):
             headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{port}"},
             method="POST",
         )
-        urllib.request.urlopen(req, timeout=1.5).read()
+        _LOOPBACK_NO_PROXY_OPENER.open(req, timeout=1.5).read()
         time.sleep(0.5)
     except Exception:
         pass
@@ -11675,7 +12131,7 @@ def _reclaim_local_port(port):
                     pid = int(line.strip().split()[-1])
                     if pid != my_pid and pid > 0:
                         subprocess.run(
-                            ["taskkill", "/PID", str(pid), "/F"],
+                            ["taskkill", "/PID", str(pid), "/T", "/F"],
                             timeout=4,
                             **_quiet_subprocess_kwargs(),
                         )
@@ -11727,4 +12183,6 @@ if __name__ == "__main__":
         server.serve_forever()
     except KeyboardInterrupt:
         print("\nShutting down.", flush=True)
+    finally:
+        _stop_local_dialogue_llm()
         server.server_close()

@@ -1,19 +1,19 @@
 {
   "active": true,
-  "patch_id": "1.8.1-p2-1798740216",
-  "patch_number": 2,
+  "patch_id": "1.8.1-p3-1798848532",
+  "patch_number": 3,
   "target_version": "1.8.1",
-  "note": "Fix localhost _OTA_LOCK deadlock, add PHExplorer-Accurate vs PHub-Traditional Home Feed + fresh refresh rotation, WARP block detector & Parakeet-TDT/VAD CC pipeline",
+  "note": "Unified Super AI CC + Subtitle Styler, .phebackup taste/theme merge fixes, UI Inspector & Fullscreen CC polish, and SEC1-SEC5 stability fixes",
   "reload_ui": true,
-  "published_at": 1798740217,
+  "published_at": 1798848533,
   "files": {
     "index.html": {
-      "sha256": "a92c80e37c44200a441cfe6b6c468cb5afeddcd0edc126ad577cb0cd796f0fbf",
-      "size": 896872
+      "sha256": "8122e04c35eafb332f6a3f7758d8302263de96753cc12ff4b4c868c56e939131",
+      "size": 925025
     },
     "server.py": {
-      "sha256": "303647c06aa91ed852cce7ea847fa698399974d7c630652b6be727c532c3752b",
-      "size": 473787
+      "sha256": "e3ee2447bd6e436078f6663a3427de71d3afcf84aecba5cb34293ef6a932a0f3",
+      "size": 493785
     }
   }
 }

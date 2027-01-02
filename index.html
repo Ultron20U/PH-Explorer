@@ -515,21 +515,36 @@
     /* Live Interactive Cursor UI Inspector, Highlight Box & Context Popover */
     #phxInspectorBanner {
       position: fixed;
-      top: 10px;
+      bottom: 16px;
+      top: auto;
       left: 50%;
       transform: translateX(-50%);
       z-index: 10040;
-      background: #141414;
+      background: rgba(20, 20, 20, 0.96);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
       border: 1.5px solid var(--accent);
       border-radius: 999px;
-      padding: 6px 14px;
+      padding: 5px 11px;
       display: none;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
       flex-wrap: wrap;
-      box-shadow: 0 10px 32px rgba(0, 0, 0, 0.82);
-      font-size: 12px;
+      max-width: min(94vw, 680px);
+      box-shadow: 0 10px 32px rgba(0, 0, 0, 0.84);
+      font-size: 11.6px;
       color: #f4f4f5;
+    }
+
+    #phxInspectorBanner.dock-top {
+      bottom: auto;
+      top: 66px;
+    }
+
+    @media (max-width: 780px) {
+      body.mobile-bnav-on #phxInspectorBanner:not(.dock-top) {
+        bottom: 68px;
+      }
     }
 
     #phxInspectorBanner.open {
@@ -1958,12 +1973,12 @@
       touch-action: none;
     }
 
-    /* Subtitles overlay (Pornhub CC + local Whisper AI) */
+    /* Subtitles overlay (Pornhub CC + Unified Super AI CC) */
     .sub-overlay {
       position: absolute;
       left: 6%;
       right: 6%;
-      bottom: 76px;
+      bottom: calc(76px + var(--sub-bottom-extra, 0px));
       z-index: 15;
       display: flex;
       flex-direction: column;
@@ -1975,26 +1990,30 @@
 
     .player-stage.hide-cursor .sub-overlay,
     .player-stage:not(:hover):not(.paused):not(.menu-open) .sub-overlay {
-      bottom: 26px;
+      bottom: calc(26px + var(--sub-bottom-extra, 0px));
     }
 
     .sub-text {
       display: none;
       max-width: 100%;
-      padding: 4px 12px;
-      border-radius: 4px;
-      background: rgba(0, 0, 0, 0.72);
-      color: #ffffff;
-      font-size: clamp(14px, 2.1vw, 26px);
-      font-weight: 600;
+      padding: var(--sub-pad, 4px 12px);
+      border-radius: var(--sub-radius, 4px);
+      background: var(--sub-bg, rgba(0, 0, 0, 0.74));
+      border: var(--sub-border, none);
+      backdrop-filter: var(--sub-backdrop, none);
+      -webkit-backdrop-filter: var(--sub-backdrop, none);
+      color: var(--sub-color, #ffffff);
+      font-family: var(--sub-font, inherit);
+      font-size: calc(clamp(14px, 2.1vw, 26px) * var(--sub-scale, 1));
+      font-weight: var(--sub-weight, 600);
       line-height: 1.35;
       text-align: center;
-      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+      text-shadow: var(--sub-shadow, 0 1px 3px rgba(0, 0, 0, 0.92));
       white-space: pre-line;
     }
 
     .player-stage:fullscreen .sub-text {
-      font-size: clamp(20px, 2.6vw, 38px);
+      font-size: calc(clamp(20px, 2.6vw, 38px) * var(--sub-scale, 1));
     }
 
     .sub-text.visible {
@@ -3202,7 +3221,7 @@
         pointer-events: auto;
       }
       .player-stage:not(.paused):not(.menu-open):not(.touch-controls) .sub-overlay {
-        bottom: 18px;
+        bottom: calc(18px + var(--sub-bottom-extra, 0px));
       }
     }
 
@@ -3713,6 +3732,65 @@
       border: 1px solid #2c2c2c;
       border-radius: 7px;
       padding: 8px 11px;
+    }
+    .sub-styler-preview-shell {
+      margin: 6px 0 4px 0;
+      border-radius: 8px;
+      border: 1px solid #2c2c2c;
+      background: linear-gradient(135deg, #15151a 0%, #24201a 55%, #111217 100%);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .sub-styler-preview-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 5px 10px;
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: rgba(255, 255, 255, 0.5);
+      background: rgba(0, 0, 0, 0.28);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    }
+    .sub-styler-preview-stage {
+      min-height: 76px;
+      padding: 12px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    .sub-styler-slider-card {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      background: #1b1b1b;
+      border: 1px solid #2c2c2c;
+      border-radius: 7px;
+      padding: 9px 11px;
+    }
+    .sub-styler-slider-line {
+      display: grid;
+      grid-template-columns: 64px minmax(0, 1fr) 46px;
+      align-items: center;
+      gap: 10px;
+      font-size: 12px;
+    }
+    .sub-styler-slider-line input[type="range"] {
+      width: 100%;
+      min-width: 0;
+      margin: 0;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+    .sub-styler-val {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      color: #e5e7eb;
+      font-size: 11.8px;
     }
     .debug-pre {
       background: #111111;
@@ -5830,6 +5908,118 @@
         </div>
       </div>
 
+      <!-- 1B. Unified Super AI Closed Captions & Subtitle Appearance -->
+      <div class="pref-block" id="settingsSubtitlesBlock">
+        <div class="pref-title">
+          <span style="display:inline-flex; align-items:center; gap:6px;">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2.1"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 15h4M15 15h2M7 11h2M13 11h4"/></svg>
+            <span>AI Closed Captions &amp; Subtitle Appearance</span>
+          </span>
+          <span style="font-size:11.5px; color:var(--accent);" id="prefSubLangCurrentBadge">Same Language</span>
+        </div>
+        <div class="pref-desc">
+          Powered by one unified 3-stage pipeline (<strong>Parakeet-TDT 0.6B v3 Multilingual + Silero VAD + Speech Isolation</strong>). Choose whether subtitles stay in the detected spoken language or translate automatically into any language, and customize how captions look on screen.
+        </div>
+        <div class="pref-pills" id="prefSubQuickLangPills" style="margin-bottom:2px;">
+          <button type="button" class="pref-pill selected" data-sub-tl="same">Same Language</button>
+          <button type="button" class="pref-pill" data-sub-tl="en">Detected &rarr; EN</button>
+          <button type="button" class="pref-pill" data-sub-tl="ru">Detected &rarr; RU</button>
+        </div>
+        <div class="pref-row-inline" style="gap:8px;">
+          <span style="font-size:12.2px; color:var(--text-secondary); white-space:nowrap;">Output Language:</span>
+          <select class="ui-select" id="prefSubTargetLangSelect" style="height:30px; font-size:12.2px; flex:1; min-width:180px; max-width:100%;">
+            <option value="same">Same Language (Detected Original)</option>
+            <option value="en">Detected Language &rarr; English (EN)</option>
+            <option value="ru">Detected Language &rarr; Russian (RU)</option>
+            <option value="ar">Detected Language &rarr; Arabic (AR)</option>
+            <option value="es">Detected Language &rarr; Spanish (ES)</option>
+            <option value="de">Detected Language &rarr; German (DE)</option>
+            <option value="fr">Detected Language &rarr; French (FR)</option>
+            <option value="pt">Detected Language &rarr; Portuguese (PT)</option>
+            <option value="it">Detected Language &rarr; Italian (IT)</option>
+            <option value="pl">Detected Language &rarr; Polish (PL)</option>
+            <option value="uk">Detected Language &rarr; Ukrainian (UK)</option>
+            <option value="tr">Detected Language &rarr; Turkish (TR)</option>
+            <option value="nl">Detected Language &rarr; Dutch (NL)</option>
+            <option value="ja">Detected Language &rarr; Japanese (JA)</option>
+            <option value="ko">Detected Language &rarr; Korean (KO)</option>
+            <option value="zh-CN">Detected Language &rarr; Chinese (ZH)</option>
+            <option value="hi">Detected Language &rarr; Hindi (HI)</option>
+          </select>
+        </div>
+
+        <div class="sub-styler-preview-shell" id="subStylePreviewBox">
+          <div class="sub-styler-preview-head">
+            <span>Live Subtitle Preview</span>
+            <span style="text-transform:none; letter-spacing:0;">Applies to Video Player</span>
+          </div>
+          <div class="sub-styler-preview-stage">
+            <span id="subStylePreviewSample" style="display:inline-block; text-align:center; line-height:1.35; max-width:100%; word-break:break-word;">Wait a second, keep your voice down.</span>
+          </div>
+        </div>
+
+        <div class="sub-styler-slider-card">
+          <div class="sub-styler-slider-line">
+            <span style="color:var(--text-secondary);">Size</span>
+            <input type="range" id="subStyleSizeSlider" min="65" max="175" step="5" value="100" />
+            <span id="subStyleSizeVal" class="sub-styler-val">100%</span>
+          </div>
+          <div class="sub-styler-slider-line">
+            <span style="color:var(--text-secondary);">Position</span>
+            <input type="range" id="subStyleLiftSlider" min="0" max="110" step="2" value="0" />
+            <span id="subStyleLiftVal" class="sub-styler-val">+0px</span>
+          </div>
+          <div class="sub-styler-slider-line" id="subStyleOpacityWrap">
+            <span style="color:var(--text-secondary);">Opacity</span>
+            <input type="range" id="subStyleBgOpacitySlider" min="0" max="100" step="5" value="74" />
+            <span id="subStyleBgOpacityVal" class="sub-styler-val">74%</span>
+          </div>
+        </div>
+
+        <div class="pref-row-inline" style="gap:8px;">
+          <div style="display:inline-flex; align-items:center; gap:6px; font-size:12px; flex:1; min-width:170px;">
+            <span style="color:var(--text-secondary); white-space:nowrap;">Backdrop:</span>
+            <select class="ui-select" id="subStyleBgModeSelect" style="height:29px; font-size:12px; flex:1; min-width:0;">
+              <option value="box">Dark Box</option>
+              <option value="outline">Outline / Shadow Only</option>
+              <option value="glass">Frosted Glass Pill</option>
+            </select>
+          </div>
+          <div style="display:inline-flex; align-items:center; gap:6px; font-size:12px; flex:1; min-width:170px;">
+            <span style="color:var(--text-secondary); white-space:nowrap;">Font:</span>
+            <select class="ui-select" id="subStyleFontSelect" style="height:29px; font-size:12px; flex:1; min-width:0;" title="Subtitle Font Family">
+              <option value="sans">Modern Sans</option>
+              <option value="serif">Cinema Serif</option>
+              <option value="rounded">Rounded Clean</option>
+              <option value="mono">Monospace</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="pref-row-inline" style="gap:10px; align-items:center;">
+          <div style="display:inline-flex; align-items:center; gap:6px; font-size:12px;">
+            <span style="color:var(--text-secondary);">Text:</span>
+            <input type="color" id="subStyleTextColorInput" value="#ffffff" style="width:28px; height:26px; padding:0; border:1px solid var(--border-subtle); border-radius:4px; background:transparent; cursor:pointer; flex-shrink:0;" />
+            <div style="display:inline-flex; gap:5px; align-items:center;" id="subStyleColorSwatches">
+              <button type="button" data-sub-swatch="#ffffff" title="White" style="width:18px; height:18px; padding:0; border-radius:999px; border:1px solid rgba(255,255,255,0.35); background:#ffffff; cursor:pointer; flex-shrink:0;"></button>
+              <button type="button" data-sub-swatch="#ffd60a" title="Cinema Yellow" style="width:18px; height:18px; padding:0; border-radius:999px; border:1px solid rgba(255,255,255,0.35); background:#ffd60a; cursor:pointer; flex-shrink:0;"></button>
+              <button type="button" data-sub-swatch="#38bdf8" title="Cyan" style="width:18px; height:18px; padding:0; border-radius:999px; border:1px solid rgba(255,255,255,0.35); background:#38bdf8; cursor:pointer; flex-shrink:0;"></button>
+              <button type="button" data-sub-swatch="#4ade80" title="Soft Green" style="width:18px; height:18px; padding:0; border-radius:999px; border:1px solid rgba(255,255,255,0.35); background:#4ade80; cursor:pointer; flex-shrink:0;"></button>
+              <button type="button" data-sub-swatch="#ff9000" title="Accent Orange" style="width:18px; height:18px; padding:0; border-radius:999px; border:1px solid rgba(255,255,255,0.35); background:#ff9000; cursor:pointer; flex-shrink:0;"></button>
+            </div>
+          </div>
+          <label style="display:inline-flex; align-items:center; gap:5px; font-size:12px;">
+            <span style="color:var(--text-secondary);">Box:</span>
+            <input type="color" id="subStyleBgColorInput" value="#000000" style="width:28px; height:26px; padding:0; border:1px solid var(--border-subtle); border-radius:4px; background:transparent; cursor:pointer; flex-shrink:0;" />
+          </label>
+          <label style="display:inline-flex; align-items:center; gap:5px; font-size:12px; cursor:pointer;">
+            <input type="checkbox" id="subStyleBoldToggle" checked style="width:14px; height:14px; accent-color:var(--accent);" />
+            <span>Bold</span>
+          </label>
+          <button type="button" class="ui-btn" id="subStyleResetBtn" style="height:28px; font-size:11.5px; margin-left:auto;">Reset Style</button>
+        </div>
+      </div>
+
       <!-- 2. Editable Sleep Timer (Off by Default) -->
       <div class="pref-block">
         <div class="pref-title">
@@ -6275,13 +6465,14 @@
 
   <!-- ==================== LIVE INTERACTIVE CURSOR UI INSPECTOR OVERLAYS ==================== -->
   <div id="phxInspectorBanner">
-    <strong style="color:var(--accent);">UI Inspector</strong>
-    <span style="color:var(--text-secondary);" id="phxInspHintText">Hover any element · Click to customize · Arrow Up/Down for parent</span>
-    <select class="ui-select" id="phxInspGroupBrushSelect" style="height:26px; font-size:11.2px; padding:0 7px;" title="Optional Group Brush: click elements on page to toggle them into the selected Group">
-      <option value="">Mode: Inspect &amp; Edit Popover</option>
+    <strong style="color:var(--accent); white-space:nowrap;">UI Inspector</strong>
+    <span style="color:var(--text-secondary); font-size:11.2px;" id="phxInspHintText">Click element to edit &middot; &uarr;/&darr; parent</span>
+    <select class="ui-select" id="phxInspGroupBrushSelect" style="height:25px; font-size:11px; padding:0 7px;" title="Optional Group Brush: click elements on page to toggle them into the selected Group">
+      <option value="">Mode: Inspect &amp; Edit</option>
     </select>
-    <button type="button" class="ui-btn" id="phxInspOpenStudioBtn" style="height:26px; padding:0 9px; font-size:11.2px;">Studio</button>
-    <button type="button" class="ui-btn ui-btn-primary" id="phxInspExitBtn" style="height:26px; padding:0 10px; font-size:11.2px;">Done (Esc)</button>
+    <button type="button" class="ui-btn" id="phxInspDockFlipBtn" style="height:25px; padding:0 8px; font-size:10.8px;" title="Move inspector bar out of the way">Move Top</button>
+    <button type="button" class="ui-btn" id="phxInspOpenStudioBtn" style="height:25px; padding:0 9px; font-size:11px;">Studio</button>
+    <button type="button" class="ui-btn ui-btn-primary" id="phxInspExitBtn" style="height:25px; padding:0 10px; font-size:11px;">Done (Esc)</button>
   </div>
   <div id="phxInspectorHighlight"></div>
   <div id="phxInspectorTooltip"></div>
@@ -8157,24 +8348,199 @@
     const elSubStatus = document.getElementById("subStatus");
     const elSubStatusText = document.getElementById("subStatusText");
 
-    const AI_MODE_LABELS = {
-      parakeet: "Parakeet HD",
-      tiny: "EN Fast",
-      base: "EN Accurate",
-      small: "EN Ultra",
-      multi: "Same Lang",
-      translate: "Any → EN",
+    const SUB_LANG_LABELS = {
+      same: "Same Lang",
+      en: "→ EN",
+      ru: "→ RU",
+      ar: "→ AR",
+      es: "→ ES",
+      de: "→ DE",
+      fr: "→ FR",
+      pt: "→ PT",
+      it: "→ IT",
+      pl: "→ PL",
+      uk: "→ UK",
+      tr: "→ TR",
+      nl: "→ NL",
+      ja: "→ JA",
+      ko: "→ KO",
+      "zh-CN": "→ ZH",
+      hi: "→ HI",
     };
-    const ALL_AI_SUB_MODES = ["parakeet", "tiny", "base", "small", "multi", "translate"];
+
+    const SUB_STYLE_STORAGE_KEY = "phx_sub_style_v1";
+    const DEFAULT_SUB_STYLE = {
+      sizePct: 100,
+      liftPx: 0,
+      bgMode: "box", // box | outline | glass
+      bgOpacity: 74,
+      textColor: "#ffffff",
+      bgColor: "#000000",
+      fontFamily: "sans", // sans | serif | rounded | mono
+      bold: true,
+    };
+
+    function loadSubStylePrefs() {
+      try {
+        const parsed = JSON.parse(localStorage.getItem(SUB_STYLE_STORAGE_KEY) || "null");
+        if (parsed && typeof parsed === "object") {
+          return { ...DEFAULT_SUB_STYLE, ...parsed };
+        }
+      } catch (_) {}
+      return { ...DEFAULT_SUB_STYLE };
+    }
+
+    let subStyleState = loadSubStylePrefs();
+
+    function _hexToRgbaStr(hex, alpha) {
+      const clean = String(hex || "#000000").replace("#", "").trim();
+      const full = clean.length === 3 ? clean.split("").map((c) => c + c).join("") : clean.padEnd(6, "0");
+      const n = parseInt(full.slice(0, 6), 16) || 0;
+      const r = (n >> 16) & 255;
+      const g = (n >> 8) & 255;
+      const b = n & 255;
+      return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, alpha)).toFixed(2)})`;
+    }
+
+    function applySubStyleToDom() {
+      const s = subStyleState;
+      const scale = Math.max(0.65, Math.min(1.75, (Number(s.sizePct) || 100) / 100));
+      const lift = Math.max(0, Math.min(120, Number(s.liftPx) || 0));
+      const op = Math.max(0, Math.min(100, Number(s.bgOpacity) ?? 74)) / 100;
+      const fontMap = {
+        sans: "inherit",
+        serif: "Georgia, 'Times New Roman', serif",
+        rounded: "'Trebuchet MS', 'Segoe UI', system-ui, sans-serif",
+        mono: "'Consolas', 'SFMono-Regular', monospace",
+      };
+      const ff = fontMap[s.fontFamily] || "inherit";
+      const fw = s.bold ? "700" : "400";
+      let bgCss = _hexToRgbaStr(s.bgColor || "#000000", op);
+      let shadowCss = "0 1px 3px rgba(0, 0, 0, 0.92)";
+      let radiusCss = "5px";
+      let padCss = "4px 12px";
+      let borderCss = "none";
+      let backdropCss = "none";
+
+      if (s.bgMode === "outline") {
+        bgCss = "transparent";
+        padCss = "2px 6px";
+        shadowCss = "-1.5px -1.5px 0 #000, 1.5px -1.5px 0 #000, -1.5px 1.5px 0 #000, 1.5px 1.5px 0 #000, 0 2px 6px rgba(0,0,0,0.95)";
+      } else if (s.bgMode === "glass") {
+        bgCss = _hexToRgbaStr(s.bgColor || "#000000", Math.max(0.18, op * 0.65));
+        radiusCss = "999px";
+        padCss = "5px 15px";
+        borderCss = "1px solid rgba(255, 255, 255, 0.18)";
+        backdropCss = "blur(10px) saturate(140%)";
+      }
+
+      const root = document.documentElement;
+      root.style.setProperty("--sub-scale", String(scale));
+      root.style.setProperty("--sub-bottom-extra", `${lift}px`);
+      root.style.setProperty("--sub-color", s.textColor || "#ffffff");
+      root.style.setProperty("--sub-bg", bgCss);
+      root.style.setProperty("--sub-shadow", shadowCss);
+      root.style.setProperty("--sub-radius", radiusCss);
+      root.style.setProperty("--sub-pad", padCss);
+      root.style.setProperty("--sub-border", borderCss);
+      root.style.setProperty("--sub-backdrop", backdropCss);
+      root.style.setProperty("--sub-font", ff);
+      root.style.setProperty("--sub-weight", fw);
+
+      const sample = document.getElementById("subStylePreviewSample");
+      if (sample) {
+        sample.style.color = s.textColor || "#ffffff";
+        sample.style.background = bgCss;
+        sample.style.textShadow = shadowCss;
+        sample.style.borderRadius = radiusCss;
+        sample.style.padding = padCss;
+        sample.style.border = borderCss;
+        sample.style.backdropFilter = backdropCss;
+        sample.style.webkitBackdropFilter = backdropCss;
+        sample.style.fontFamily = ff;
+        sample.style.fontWeight = fw;
+        sample.style.fontSize = `${Math.min(23, Math.round(15.5 * scale))}px`;
+        sample.style.marginBottom = "0px";
+      }
+    }
+
+    function syncSubtitleSettingsControls() {
+      const tl = subs.targetLang || "same";
+      const badge = document.getElementById("prefSubLangCurrentBadge");
+      if (badge) {
+        badge.textContent = tl === "same" ? "Same Language" : `Detected ${SUB_LANG_LABELS[tl] || ("→ " + tl.toUpperCase())}`;
+      }
+      const sel = document.getElementById("prefSubTargetLangSelect");
+      if (sel) sel.value = tl;
+      const pills = document.getElementById("prefSubQuickLangPills");
+      if (pills) {
+        pills.querySelectorAll("[data-sub-tl]").forEach((b) => {
+          b.classList.toggle("selected", b.getAttribute("data-sub-tl") === tl);
+        });
+      }
+      const sz = document.getElementById("subStyleSizeSlider");
+      const szV = document.getElementById("subStyleSizeVal");
+      if (sz) sz.value = String(subStyleState.sizePct);
+      if (szV) szV.textContent = `${subStyleState.sizePct}%`;
+      const lf = document.getElementById("subStyleLiftSlider");
+      const lfV = document.getElementById("subStyleLiftVal");
+      if (lf) lf.value = String(subStyleState.liftPx);
+      if (lfV) lfV.textContent = `+${subStyleState.liftPx}px`;
+      const bm = document.getElementById("subStyleBgModeSelect");
+      if (bm) bm.value = subStyleState.bgMode;
+      const opWrap = document.getElementById("subStyleOpacityWrap");
+      if (opWrap) opWrap.style.opacity = subStyleState.bgMode === "outline" ? "0.45" : "1";
+      const op = document.getElementById("subStyleBgOpacitySlider");
+      const opV = document.getElementById("subStyleBgOpacityVal");
+      if (op) op.value = String(subStyleState.bgOpacity);
+      if (opV) opV.textContent = `${subStyleState.bgOpacity}%`;
+      const tc = document.getElementById("subStyleTextColorInput");
+      if (tc) tc.value = subStyleState.textColor || "#ffffff";
+      const bc = document.getElementById("subStyleBgColorInput");
+      if (bc) bc.value = subStyleState.bgColor || "#000000";
+      const ff = document.getElementById("subStyleFontSelect");
+      if (ff) ff.value = subStyleState.fontFamily || "sans";
+      const bd = document.getElementById("subStyleBoldToggle");
+      if (bd) bd.checked = Boolean(subStyleState.bold);
+
+      const sample = document.getElementById("subStylePreviewSample");
+      if (sample) {
+        sample.textContent =
+          tl === "ru"
+            ? "Подожди секунду, говори тише."
+            : tl === "es"
+            ? "Espera un segundo, baja la voz."
+            : tl === "ar"
+            ? "انتظر لحظة، اخفض صوتك."
+            : "Wait a second, keep your voice down.";
+      }
+      applySubStyleToDom();
+    }
+
+    function persistSubStylePrefs() {
+      try {
+        localStorage.setItem(SUB_STYLE_STORAGE_KEY, JSON.stringify(subStyleState));
+      } catch (_) {}
+      applySubStyleToDom();
+    }
 
     state.serverAiAvailable = false;
     state.serverAiModes = [];
 
+    const _rawSavedSubPref = localStorage.getItem("phx_subs_pref") || "auto";
+    const _migratedTargetLang =
+      localStorage.getItem("phx_subs_target_lang") ||
+      (_rawSavedSubPref === "translate" ? "en" : "same");
+    const _normalizedSubPref = ["auto", "ph", "ai"].includes(_rawSavedSubPref)
+      ? _rawSavedSubPref
+      : "ai";
+
     const subs = {
       enabled: localStorage.getItem("phx_subs_on") === "1",
-      pref: localStorage.getItem("phx_subs_pref") || "auto", // auto | ph | tiny | base | small | multi | translate
+      pref: _normalizedSubPref, // auto | ph | ai
+      targetLang: _migratedTargetLang, // same | en | ru | ...
       source: "off", // off | ph | ai
-      model: "base",
+      model: "super",
       cues: [],
       windows: [],
       pending: false,
@@ -8185,9 +8551,75 @@
       lastError: "",
       token: 0,
       phCues: null,
+      phCuesLang: "",
       timer: null,
       lastText: null,
     };
+
+    function setSubtitleTargetLanguage(newLang, showToastMsg = true) {
+      const clean = SUB_LANG_LABELS[newLang] ? newLang : "same";
+      subs.targetLang = clean;
+      try {
+        localStorage.setItem("phx_subs_target_lang", clean);
+      } catch (_) {}
+      subs.phCues = null;
+      subs.phCuesLang = "";
+      syncSubtitleSettingsControls();
+      renderSubOptions();
+      if (showToastMsg) {
+        showAppToast(
+          clean === "same"
+            ? "Subtitles set to Same Language (Original)"
+            : `Subtitles translation set to Detected ${SUB_LANG_LABELS[clean]}`
+        );
+      }
+      if (subs.enabled && subs.source !== "off") {
+        subsActivate(false);
+      }
+    }
+
+    async function exitAnyPlayerFullscreen() {
+      if (!elVideo.paused && state.activeView === "watch") {
+        try { elVideo.pause(); } catch (_) {}
+      }
+      if (elPlayerStage && elPlayerStage.classList.contains("pseudo-fullscreen")) {
+        if (typeof setPseudoFullscreen === "function") setPseudoFullscreen(false);
+        else {
+          elPlayerStage.classList.remove("pseudo-fullscreen");
+          document.body.style.overflow = "";
+        }
+      }
+      const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+      if (fsEl) {
+        try {
+          const p = document.exitFullscreen
+            ? document.exitFullscreen()
+            : (document.webkitExitFullscreen ? document.webkitExitFullscreen() : null);
+          if (p && typeof p.then === "function") {
+            await Promise.race([
+              p.catch(() => {}),
+              new Promise((r) => setTimeout(r, 220)),
+            ]);
+          }
+        } catch (_) {}
+      }
+      if (window.AndroidBridge && typeof window.AndroidBridge.setFullscreenLandscape === "function") {
+        try { window.AndroidBridge.setFullscreenLandscape(false); } catch (_) {}
+      }
+    }
+
+    async function openSubtitleSettingsInModal() {
+      elSettingsMenu.classList.remove("open");
+      elPlayerStage.classList.remove("menu-open");
+      await exitAnyPlayerFullscreen();
+      openAppSettings();
+      setTimeout(() => {
+        const blk = document.getElementById("settingsSubtitlesBlock");
+        if (blk) {
+          blk.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      }, 90);
+    }
 
     function subsContext() {
       if (state.isLocalWatch) return { file: state.localSubFile || "", vkey: state.localSubVkey || "" };
@@ -8257,6 +8689,7 @@
       subs.source = "off";
       subs.cues = [];
       subs.phCues = null;
+      subs.phCuesLang = "";
       subsClearAi();
       subsStopTimer();
       subsRenderText(0);
@@ -8271,7 +8704,8 @@
     async function subsFetchAiWindow(start) {
       const tok = subs.token;
       const ctx = subsContext();
-      const qs = new URLSearchParams({ start: start.toFixed(2), model: subs.model });
+      const tl = subs.targetLang || "same";
+      const qs = new URLSearchParams({ start: start.toFixed(2), model: "super", tl });
       if (ctx.file) qs.set("file", ctx.file);
       else qs.set("vkey", ctx.vkey);
       subsAbortPending();
@@ -8337,7 +8771,8 @@
         if (subs.failCount >= 3 && subs.lastError) {
           subsSetStatus(`AI subtitles error: ${subs.lastError.slice(0, 80)}`, false);
         } else {
-          subsSetStatus(`Local AI (${AI_MODE_LABELS[subs.model] || subs.model})...`);
+          const langTag = SUB_LANG_LABELS[subs.targetLang || "same"] || "Same Lang";
+          subsSetStatus(`AI CC (${langTag})...`);
         }
       } else {
         subsSetStatus("");
@@ -8370,19 +8805,22 @@
       if (!ctx.vkey && !ctx.file) return;
 
       const aiCapable = subsAiPossible();
+      const tl = subs.targetLang || "same";
       const tryPhFirst = subs.pref === "auto" || subs.pref === "ph" || !aiCapable;
 
       if (tryPhFirst && subsPhPossible()) {
-        if (!subs.phCues) {
-          subsSetStatus("Loading Pornhub captions...");
+        if (!subs.phCues || subs.phCuesLang !== tl) {
+          subsSetStatus(tl === "same" ? "Loading Pornhub captions..." : `Translating captions (${SUB_LANG_LABELS[tl] || tl})...`);
           try {
-            const resp = await fetch(apiUrl(`/api/subs/ph?vkey=${encodeURIComponent(ctx.vkey)}`));
+            const resp = await fetch(apiUrl(`/api/subs/ph?vkey=${encodeURIComponent(ctx.vkey)}&tl=${encodeURIComponent(tl)}`));
             const data = await resp.json();
             if (tok !== subs.token) return;
             subs.phCues = data.available ? data.cues || [] : [];
+            subs.phCuesLang = tl;
           } catch (_) {
             if (tok !== subs.token) return;
             subs.phCues = [];
+            subs.phCuesLang = tl;
           }
           subsSetStatus("");
         }
@@ -8391,15 +8829,20 @@
           subs.cues = subs.phCues;
           elCcBtn.classList.add("active");
           renderSubOptions();
-          if (manualTrigger) showPlayerToast("Subtitles: Pornhub captions");
+          if (manualTrigger) {
+            showPlayerToast(
+              tl === "same"
+                ? "Subtitles: Official Pornhub CC"
+                : `Subtitles: Official CC (${SUB_LANG_LABELS[tl] || tl.toUpperCase()})`
+            );
+          }
           subsStartTimer();
           return;
         }
       }
 
       if (!aiCapable) {
-        // On Android / non-AI setups, reset any stale AI pref and only toast if user manually tapped CC
-        if (ALL_AI_SUB_MODES.includes(subs.pref)) {
+        if (subs.pref === "ai") {
           subs.pref = "auto";
           localStorage.setItem("phx_subs_pref", "auto");
         }
@@ -8412,20 +8855,14 @@
         return;
       }
 
-      if (subs.pref === "ph") showPlayerToast("No Pornhub captions — using local AI");
-      const srvModes = Array.isArray(state.serverAiModes) ? state.serverAiModes : [];
-      const hasParakeet = srvModes.includes("parakeet");
-      const defaultAiModel = hasParakeet ? "parakeet" : (srvModes.includes("small") ? "small" : "base");
-      let chosenModel = ALL_AI_SUB_MODES.includes(subs.pref) ? subs.pref : defaultAiModel;
-      if (chosenModel === "parakeet" && srvModes.length && !hasParakeet) {
-        chosenModel = srvModes.includes("small") ? "small" : "base";
-      }
-      subs.model = chosenModel;
+      if (subs.pref === "ph") showPlayerToast("No Pornhub captions — using AI CC");
+      subs.model = "super";
       subs.source = "ai";
       elCcBtn.classList.add("active");
       renderSubOptions();
       if (subs.pref !== "ph" && manualTrigger) {
-        showPlayerToast(`Subtitles: Local AI (${AI_MODE_LABELS[subs.model] || subs.model})`);
+        const langTag = SUB_LANG_LABELS[tl] || "Same Lang";
+        showPlayerToast(`Subtitles: AI CC (${langTag})`);
       }
       subsStartTimer();
     }
@@ -8455,39 +8892,36 @@
     function renderSubOptions() {
       const phOk = subsPhPossible();
       const aiOk = subsAiPossible();
-      const srvModes = state.serverAiModes || [];
-      const hasParakeet = aiOk && srvModes.includes("parakeet");
-      const hasSmall = aiOk && (!srvModes.length || srvModes.includes("small"));
-      const hasWhisper = aiOk && (!srvModes.length || srvModes.some((m) => m !== "parakeet"));
-      const cur = subs.source === "off" ? "off" : subs.source === "ph" ? "ph" : subs.model;
+      const cur = subs.source === "off" ? "off" : subs.source === "ph" ? "ph" : "ai";
+      const langTag = SUB_LANG_LABELS[subs.targetLang || "same"] || "Same Lang";
       const opts = [
         { id: "off", label: "Off", ok: true },
-        { id: "ph", label: "Pornhub", ok: phOk, title: phOk ? "Official Pornhub captions" : "No Pornhub captions for this video" },
+        {
+          id: "ph",
+          label: subs.targetLang && subs.targetLang !== "same" ? `Pornhub (${langTag})` : "Pornhub",
+          ok: phOk,
+          title: phOk ? "Official Pornhub closed captions" : "No official Pornhub captions for this video",
+        },
       ];
       if (aiOk) {
-        if (hasParakeet) {
-          opts.push({
-            id: "parakeet",
-            label: "Parakeet HD",
-            ok: true,
-            title: "NVIDIA Parakeet-TDT 0.6B + Silero VAD + Speech Isolation (Best English + Accents, Zero Hallucinations)",
-          });
-        }
-        if (hasWhisper) {
-          opts.push(
-            { id: "tiny", label: "EN Fast", ok: !srvModes.length || srvModes.includes("tiny"), title: "Whisper tiny.en + Silero VAD (fastest)" },
-            { id: "base", label: "EN Accurate", ok: !srvModes.length || srvModes.includes("base"), title: "Whisper base.en + Silero VAD" },
-            { id: "small", label: "EN Ultra", ok: hasSmall, title: "Whisper small.en 244M + Silero VAD" },
-            { id: "multi", label: "Same Lang", ok: !srvModes.length || srvModes.includes("multi"), title: "Whisper small 244M 99-language auto-detect" },
-            { id: "translate", label: "Any → EN", ok: !srvModes.length || srvModes.includes("translate"), title: "Whisper small 244M foreign-to-English translation" }
-          );
-        }
+        opts.push({
+          id: "ai",
+          label: `AI CC (${langTag})`,
+          ok: true,
+          title: "Unified Super AI Pipeline (Parakeet-TDT 0.6B v3 + Silero VAD + Speech Isolation + Any-Language Translation)",
+        });
       }
+      opts.push({
+        id: "settings",
+        label: "CC Settings...",
+        ok: true,
+        title: "Configure translation language (Same Lang / Detected -> EN / RU / etc.) and subtitle styling",
+      });
       elSubOptions.innerHTML =
         opts
           .map(
             (o) =>
-              `<button type="button" class="s-opt ${o.id === cur ? "selected" : ""}" data-sub="${o.id}" ${o.ok ? "" : "disabled"} title="${esc(o.title || "")}">${o.label}</button>`
+              `<button type="button" class="s-opt ${o.id === cur ? "selected" : ""}" data-sub="${o.id}" ${o.ok ? "" : "disabled"} title="${esc(o.title || "")}">${esc(o.label)}</button>`
           )
           .join("") +
         (!aiOk
@@ -8497,6 +8931,7 @@
         btn.addEventListener("click", (e) => {
           e.stopPropagation();
           const id = btn.getAttribute("data-sub");
+          if (id === "settings") return openSubtitleSettingsInModal();
           if (id === "off") return subsSetEnabled(false, true, true);
           subs.pref = id;
           localStorage.setItem("phx_subs_pref", id);
@@ -9509,6 +9944,7 @@
 
     function openAppSettings() {
       closeSideDrawer();
+      exitAnyPlayerFullscreen();
       if (!elVideo.paused && state.activeView === "watch") elVideo.pause();
       elPrefSaveWatchHistToggle.checked = userPrefs.saveWatchHistory;
       elPrefSaveSearchHistToggle.checked = userPrefs.saveSearchHistory;
@@ -9537,6 +9973,7 @@
       syncHistoryBadges();
       applyPreferredQuality(userPrefs.preferredQuality);
       syncHomeFeedStyleSettingsUI();
+      if (typeof syncSubtitleSettingsControls === "function") syncSubtitleSettingsControls();
       if (typeof syncSleepTimerUI === "function") syncSleepTimerUI();
       if (typeof syncAppSettingsExtrasV181 === "function") syncAppSettingsExtrasV181();
       if (elSettingsDebugDetails.open) renderDebugDiagnostics();
@@ -13236,7 +13673,8 @@
       if (!ctx.vkey && !ctx.file) return showAppToast("No video loaded for subtitle export");
       const qs = new URLSearchParams({
         source: subs.source === "ai" ? "ai" : "ph",
-        model: subs.model || "base",
+        model: "super",
+        tl: subs.targetLang || "same",
       });
       if (ctx.file) qs.set("file", ctx.file);
       if (ctx.vkey) qs.set("vkey", ctx.vkey);
@@ -13501,6 +13939,11 @@
         bcastLb.classList.remove("open");
         return true;
       }
+      const bkupCodeMod = document.getElementById("pheBackupCodeModal");
+      if (bkupCodeMod && bkupCodeMod.classList.contains("open")) {
+        bkupCodeMod.classList.remove("open");
+        return true;
+      }
       if (typeof phxInspectorState !== "undefined" && phxInspectorState.active) {
         stopUiInspectorMode();
         return true;
@@ -13601,7 +14044,9 @@
         state.activeView === "downloads" ||
         state.activeView === "history" ||
         state.activeView === "collections" ||
-        state.activeView === "shorties"
+        state.activeView === "shorties" ||
+        state.activeView === "recommended" ||
+        state.activeView === "following"
       ) {
         switchMainView("browse", true);
         return "handled";
@@ -14116,6 +14561,106 @@
         btn.addEventListener("click", () => {
           applyHomeFeedStyle(btn.getAttribute("data-home-feed") || "accurate", true);
         });
+      });
+    }
+
+    // Unified Super AI Subtitles & Appearance Controls Wiring
+    const elPrefSubQuickLangPills = document.getElementById("prefSubQuickLangPills");
+    if (elPrefSubQuickLangPills) {
+      elPrefSubQuickLangPills.querySelectorAll("[data-sub-tl]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          setSubtitleTargetLanguage(btn.getAttribute("data-sub-tl") || "same", true);
+        });
+      });
+    }
+    const elPrefSubTargetLangSelect = document.getElementById("prefSubTargetLangSelect");
+    if (elPrefSubTargetLangSelect) {
+      elPrefSubTargetLangSelect.addEventListener("change", (e) => {
+        setSubtitleTargetLanguage(e.target.value || "same", true);
+      });
+    }
+    const elSubStyleSizeSlider = document.getElementById("subStyleSizeSlider");
+    if (elSubStyleSizeSlider) {
+      elSubStyleSizeSlider.addEventListener("input", (e) => {
+        subStyleState.sizePct = Number(e.target.value) || 100;
+        const vEl = document.getElementById("subStyleSizeVal");
+        if (vEl) vEl.textContent = `${subStyleState.sizePct}%`;
+        persistSubStylePrefs();
+      });
+    }
+    const elSubStyleLiftSlider = document.getElementById("subStyleLiftSlider");
+    if (elSubStyleLiftSlider) {
+      elSubStyleLiftSlider.addEventListener("input", (e) => {
+        subStyleState.liftPx = Number(e.target.value) || 0;
+        const vEl = document.getElementById("subStyleLiftVal");
+        if (vEl) vEl.textContent = `+${subStyleState.liftPx}px`;
+        persistSubStylePrefs();
+      });
+    }
+    const elSubStyleBgModeSelect = document.getElementById("subStyleBgModeSelect");
+    if (elSubStyleBgModeSelect) {
+      elSubStyleBgModeSelect.addEventListener("change", (e) => {
+        subStyleState.bgMode = e.target.value || "box";
+        const opWrap = document.getElementById("subStyleOpacityWrap");
+        if (opWrap) opWrap.style.opacity = subStyleState.bgMode === "outline" ? "0.45" : "1";
+        persistSubStylePrefs();
+      });
+    }
+    const elSubStyleBgOpacitySlider = document.getElementById("subStyleBgOpacitySlider");
+    if (elSubStyleBgOpacitySlider) {
+      elSubStyleBgOpacitySlider.addEventListener("input", (e) => {
+        subStyleState.bgOpacity = Number(e.target.value) ?? 74;
+        const vEl = document.getElementById("subStyleBgOpacityVal");
+        if (vEl) vEl.textContent = `${subStyleState.bgOpacity}%`;
+        persistSubStylePrefs();
+      });
+    }
+    const elSubStyleTextColorInput = document.getElementById("subStyleTextColorInput");
+    if (elSubStyleTextColorInput) {
+      elSubStyleTextColorInput.addEventListener("input", (e) => {
+        subStyleState.textColor = e.target.value || "#ffffff";
+        persistSubStylePrefs();
+      });
+    }
+    const elSubStyleColorSwatches = document.getElementById("subStyleColorSwatches");
+    if (elSubStyleColorSwatches) {
+      elSubStyleColorSwatches.querySelectorAll("[data-sub-swatch]").forEach((sw) => {
+        sw.addEventListener("click", () => {
+          const col = sw.getAttribute("data-sub-swatch") || "#ffffff";
+          subStyleState.textColor = col;
+          if (elSubStyleTextColorInput) elSubStyleTextColorInput.value = col;
+          persistSubStylePrefs();
+        });
+      });
+    }
+    const elSubStyleBgColorInput = document.getElementById("subStyleBgColorInput");
+    if (elSubStyleBgColorInput) {
+      elSubStyleBgColorInput.addEventListener("input", (e) => {
+        subStyleState.bgColor = e.target.value || "#000000";
+        persistSubStylePrefs();
+      });
+    }
+    const elSubStyleFontSelect = document.getElementById("subStyleFontSelect");
+    if (elSubStyleFontSelect) {
+      elSubStyleFontSelect.addEventListener("change", (e) => {
+        subStyleState.fontFamily = e.target.value || "sans";
+        persistSubStylePrefs();
+      });
+    }
+    const elSubStyleBoldToggle = document.getElementById("subStyleBoldToggle");
+    if (elSubStyleBoldToggle) {
+      elSubStyleBoldToggle.addEventListener("change", (e) => {
+        subStyleState.bold = Boolean(e.target.checked);
+        persistSubStylePrefs();
+      });
+    }
+    const elSubStyleResetBtn = document.getElementById("subStyleResetBtn");
+    if (elSubStyleResetBtn) {
+      elSubStyleResetBtn.addEventListener("click", () => {
+        subStyleState = { ...DEFAULT_SUB_STYLE };
+        persistSubStylePrefs();
+        syncSubtitleSettingsControls();
+        showAppToast("Subtitle appearance reset to default");
       });
     }
 
@@ -16230,6 +16775,7 @@
           }
         }
         const data = await resp.json();
+        if (supportState.adminSelectedUid !== uid) return;
         if (!resp.ok || data.error) throw new Error(data.error || "Could not load thread");
         const mb = data.mailbox;
         supportState.adminSelectedIsAgent = Boolean(data.is_agent);
@@ -17163,6 +17709,10 @@
       elBrowseView.style.display = "none";
       const elShortV = document.getElementById("shortiesView");
       if (elShortV) elShortV.style.display = "none";
+      const elRecV = document.getElementById("recommendedView");
+      if (elRecV) elRecV.style.display = "none";
+      const elFolV = document.getElementById("followingView");
+      if (elFolV) elFolV.style.display = "none";
       if (elCollectionsView) elCollectionsView.style.display = "none";
       elHistoryView.style.display = "none";
       elDownloadsView.style.display = "none";
@@ -17191,9 +17741,15 @@
         state.activeView = dest;
         elWatchView.style.display = "none";
         elBrowseView.style.display = dest === "browse" ? "block" : "none";
+        const elRecV = document.getElementById("recommendedView");
+        if (elRecV) elRecV.style.display = dest === "recommended" ? "block" : "none";
+        const elFolV = document.getElementById("followingView");
+        if (elFolV) elFolV.style.display = dest === "following" ? "block" : "none";
         if (elCollectionsView) elCollectionsView.style.display = dest === "collections" ? "block" : "none";
         elHistoryView.style.display = dest === "history" ? "block" : "none";
         elDownloadsView.style.display = dest === "downloads" ? "block" : "none";
+        if (dest === "recommended" && typeof enterRecommendedView === "function") enterRecommendedView();
+        if (dest === "following" && typeof enterFollowingView === "function") enterFollowingView();
         if (window.location.hash.startsWith("#watch=")) {
           history.pushState(null, "", window.location.pathname + window.location.search);
         }
@@ -20591,6 +21147,10 @@
 
     function resolveMeaningfulInspectTarget(rawEl) {
       if (!rawEl || isInspectorUiOverlay(rawEl)) return null;
+      // Clicking the transparent inner search input selects the visible Search Bar shell (.search-shell)
+      if (rawEl.id === "searchInput" && rawEl.closest(".search-shell")) {
+        return rawEl.closest(".search-shell");
+      }
       // Step out of bare <svg>/<path>/<polyline> inside buttons so clicking an icon selects the actual button/pill!
       const svgOwner = rawEl.closest("button, a, .ui-btn, .pref-pill, .drawer-item, .mbnav-btn, .vcard-fav-btn, .vcard-menu-btn");
       if (svgOwner && (rawEl.tagName === "svg" || rawEl.tagName === "SVG" || rawEl.closest("svg"))) {
@@ -20914,6 +21474,15 @@
       tip.style.top = `${Math.max(52, Math.min(window.innerHeight - 95, e.clientY + 16))}px`;
     }, true);
 
+    document.addEventListener("mousedown", (e) => {
+      if (!phxInspectorState.active) return;
+      if (isInspectorUiOverlay(e.target)) return;
+      // Prevent native <select> dropdowns or <input> focus autocomplete popups from intercepting Inspector clicks
+      if (e.target && e.target.closest && e.target.closest("input, select, textarea, label")) {
+        e.preventDefault();
+      }
+    }, true);
+
     document.addEventListener("click", (e) => {
       if (!phxInspectorState.active) return;
       if (isInspectorUiOverlay(e.target)) return;
@@ -21140,6 +21709,15 @@
     document.getElementById("tsGroupsLaunchInspectBtn").addEventListener("click", () => startUiInspectorMode(""));
     document.getElementById("settingsStartInspectBtn").addEventListener("click", () => startUiInspectorMode(""));
     document.getElementById("phxInspExitBtn").addEventListener("click", stopUiInspectorMode);
+    const elInspFlipBtn = document.getElementById("phxInspDockFlipBtn");
+    if (elInspFlipBtn) {
+      elInspFlipBtn.addEventListener("click", () => {
+        const b = document.getElementById("phxInspectorBanner");
+        if (!b) return;
+        const atTop = b.classList.toggle("dock-top");
+        elInspFlipBtn.textContent = atTop ? "Move Bottom" : "Move Top";
+      });
+    }
     document.getElementById("phxInspOpenStudioBtn").addEventListener("click", () => {
       stopUiInspectorMode();
       openThemeStudio();
@@ -21423,10 +22001,18 @@
     document.getElementById("followQuickAddForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const inp = document.getElementById("followQuickAddInput");
-      const name = (inp.value || "").trim();
-      if (!name) return;
+      const rawVal = (inp.value || "").trim();
+      if (!rawVal) return;
       inp.value = "";
-      await toggleFollowCreatorReq({ name });
+      let name = rawVal;
+      let path = "";
+      const urlMatch = rawVal.match(/(?:pornhub\.com|^)(\/(?:pornstar|model|channels|users)\/[A-Za-z0-9._%-]+)/i);
+      if (urlMatch && urlMatch[1]) {
+        path = urlMatch[1];
+        const slug = decodeURIComponent(path.split("/").filter(Boolean).pop() || "");
+        name = slug.replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) || rawVal;
+      }
+      await toggleFollowCreatorReq({ name, path });
     });
     document.getElementById("followingSortSelect").addEventListener("change", (e) => {
       followingState.sort = e.target.value || "newest";
@@ -21875,28 +22461,41 @@
             const curRaw = localStorage.getItem(THEME_STORAGE_KEY);
             const curTh = curRaw ? JSON.parse(curRaw) : null;
             if (incTh && curTh && typeof incTh === "object" && typeof curTh === "object") {
+              const curCustom = curTh.custom_themes || curTh.customThemes || [];
+              const incCustom = incTh.custom_themes || incTh.customThemes || [];
               const byTid = new Map();
-              for (const t of [...(curTh.customThemes || []), ...(incTh.customThemes || [])]) {
+              for (const t of [...curCustom, ...incCustom]) {
                 if (t && t.id) byTid.set(String(t.id), t);
               }
+              const curGroups = curTh.ui_groups || curTh.uiGroups || [];
+              const incGroups = incTh.ui_groups || incTh.uiGroups || [];
               const byGid = new Map();
-              for (const g of [...(curTh.uiGroups || []), ...(incTh.uiGroups || [])]) {
+              for (const g of [...curGroups, ...incGroups]) {
                 if (g && g.id) byGid.set(String(g.id), g);
               }
-              const useInc = (incTh.activeId && incTh.activeId !== "carbon-default") || !curTh.activeId || curTh.activeId === "carbon-default";
+              const curActiveId = curTh.active_id || curTh.activeId || "carbon-default";
+              const incActiveId = incTh.active_id || incTh.activeId || "carbon-default";
+              const curActiveToks = curTh.active_tokens || curTh.activeTokens || {};
+              const incActiveToks = incTh.active_tokens || incTh.activeTokens || {};
+              const curOv = curTh.element_overrides || curTh.elementOverrides || {};
+              const incOv = incTh.element_overrides || incTh.elementOverrides || {};
+              const useInc = (incActiveId && incActiveId !== "carbon-default") || !curActiveId || curActiveId === "carbon-default";
               localStorage.setItem(
                 THEME_STORAGE_KEY,
                 JSON.stringify({
-                  activeId: useInc ? incTh.activeId : curTh.activeId,
-                  activeTokens: useInc ? incTh.activeTokens : curTh.activeTokens,
-                  elementOverrides: { ...(curTh.elementOverrides || {}), ...(incTh.elementOverrides || {}) },
-                  uiGroups: Array.from(byGid.values()),
-                  customThemes: Array.from(byTid.values()),
+                  active_id: useInc ? incActiveId : curActiveId,
+                  active_tokens: useInc ? incActiveToks : curActiveToks,
+                  element_overrides: { ...curOv, ...incOv },
+                  ui_groups: Array.from(byGid.values()),
+                  custom_themes: Array.from(byTid.values()),
                 })
               );
               continue;
             }
           } catch (_) {}
+        } else if (k === "phx_mobile_bnav" && localStorage.getItem(k) !== null) {
+          // Preserve each device's own form-factor bottom navigation preference during cross-device Merge
+          continue;
         }
         localStorage.setItem(k, v);
       }
@@ -21992,8 +22591,9 @@
       if (f) importFullPheBackupFile(f);
     });
 
-    // Apply stored custom theme immediately before first paint completes
+    // Apply stored custom theme & subtitle appearance immediately before first paint completes
     loadThemeStudioBoot();
+    applySubStyleToDom();
 
     (function init() {
       document.body.classList.toggle("mobile-bnav-on", userPrefs.mobileBottomNav);
